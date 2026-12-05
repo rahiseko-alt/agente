@@ -1,0 +1,337 @@
+name: Guardrails
+
+on:
+  push:
+  pull_request:
+
+jobs:
+  guardrails:
+    name: リポジトリ品質・安全ガードレール検査
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: チェックアウト
+        uses: actions/checkout@v4
+
+      - name: 1. 必須ファイル存在チェック
+        run: |
+          python3 - <<'PY'
+          import sys
+          from pathlib import Path
+
+          required_files = [
+              "AGENTS.md",
+              "CLAUDE.md",
+              "CONTEXT.md",
+              "README.md",
+              ".gitignore",
+              "docs/agents/handover.md",
+              "docs/adr/0001-tool-agnostic-architecture.md",
+              "stock/README.md",
+              "skills/s/SKILL.md",
+              "skills/f/SKILL.md",
+              "skills/next-step/SKILL.md",
+              "skills/grill-with-docs/SKILL.md",
+              "skills/code-review/SKILL.md",
+              "skills/make-sellable-agent/SKILL.md",
+              "skills/make-sellable-agent/assets/agent-repo/AGENTS.md",
+              "skills/make-sellable-agent/assets/agent-repo/CLAUDE.md",
+              "skills/make-sellable-agent/assets/agent-repo/mcp-config.json",
+              "skills/make-sellable-agent/assets/agent-repo/docs/agent/handover.md",
+              "skills/make-sellable-agent/assets/agent-repo/skills/s/SKILL.md",
+              "skills/make-sellable-agent/assets/agent-repo/skills/f/SKILL.md",
+          ]
+
+          errors = []
+          for rel in required_files:
+              p = Path(rel)
+              if not p.is_file():
+                  errors.append(f"必須ファイルが見つかりません: {rel}")
+              elif not p.read_text(encoding="utf-8", errors="ignore").strip():
+                  errors.append(f"必須ファイルが空です: {rel}")
+
+          if errors:
+              for e in errors:
+                  print(f"ERROR: {e}")
+              sys.exit(1)
+
+          print(f"OK: 必須ファイル {len(required_files)} 件の存在と内容を確認しました。")
+          PY
+
+      - name: 2. 秘密情報（APIキー・トークン・.env等）混入チェック
+        run: |
+          python3 - <<'PY'
+          import os
+          import re
+          import sys
+          from pathlib import Path
+
+          root = Path(".")
+          exclude_dirs = {".git", "tailor", "node_modules"}
+          exclude_files = {".github/workflows/guardrails.yml"}
+          allowed_env_names = {".env.example", ".env.sample", ".env.template"}
+
+          secret_patterns = [
+              (re.compile(r"sk-[A-Za-z0-9_-]{20,}"), "OpenAI等のシークレットキー形式"),
+              (re.compile(r"sk-ant-[A-Za-z0-9_-]{20,}"), "Anthropic APIキー形式"),
+              (re.compile(r"sk_live_[A-Za-z0-9]{16,}"), "決済本番シークレットキー形式"),
+              (re.compile(r"rk_live_[A-Za-z0-9]{16,}"), "決済制限付きキー形式"),
+              (re.compile(r"AKIA[0-9A-Z]{16}"), "AWSアクセスキーID形式"),
+              (re.compile(r"gh[pous]_[A-Za-z0-9]{30,}"), "GitHubトークン形式"),
+              (re.compile(r"github_pat_[A-Za-z0-9_]{20,}"), "GitHub Fine-grained PAT形式"),
+              (re.compile(r"AIza[0-9A-Za-z\-_]{35}"), "Google APIキー形式"),
+              (re.compile(r"xox[baprs]-[0-9A-Za-z-]{10,}"), "Slackトークン形式"),
+              (re.compile(r"-----BEGIN (?:RSA |EC |DSA |OPENSSH |PGP )?PRIVATE KEY-----"), "秘密鍵ブロック"),
+          ]
+
+          assign_pattern = re.compile(
+              r"""(?i)\b[A-Z0-9_]*(?:API_KEY|SECRET_KEY|ACCESS_TOKEN|CLIENT_SECRET|REFRESH_TOKEN|PRIVATE_KEY|PASSWORD)\b\s*[:=]\s*["']?([A-Za-z0-9/+_.-]{16,})["']?"""
+          )
+          placeholder_hints = ("example", "sample", "dummy", "placeholder", "your_", "change_me", "xxxx", "test_")
+
+          errors = []
+
+          for dirpath, dirnames, filenames in os.walk(root):
+              dirnames[:] = [d for d in dirnames if d not in exclude_dirs]
+              for fname in filenames:
+                  fpath = Path(dirpath) / fname
+                  rel = fpath.relative_to(root).as_posix()
+                  if rel in exclude_files:
+                      continue
+
+                  if (fname == ".env" or fname.startswith(".env.")) and fname not in allowed_env_names:
+                      errors.append(f"環境変数ファイルが含まれています: {rel}")
+                      continue
+
+                  try:
+                      raw = fpath.read_bytes()
+                  except OSError as exc:
+                      errors.append(f"読み込みエラー ({rel}): {exc}")
+                      continue
+
+                  if b"\x00" in raw:
+                      continue
+
+                  try:
+                      text = raw.decode("utf-8")
+                  except UnicodeDecodeError:
+                      continue
+
+                  for lineno, line in enumerate(text.splitlines(), start=1):
+                      for regex, label in secret_patterns:
+                          if regex.search(line):
+                              errors.append(f"{rel}:{lineno}: {label} に一致する文字列を検出")
+                      for m in assign_pattern.finditer(line):
+                          val = m.group(1)
+                          low = val.lower()
+                          if any(h in low for h in placeholder_hints):
+                              continue
+                          if len(set(val)) <= 2:
+                              continue
+                          errors.append(f"{rel}:{lineno}: 秘密情報らしい生値の代入を検出")
+
+          if errors:
+              for e in errors:
+                  print(f"ERROR: {e}")
+              sys.exit(1)
+
+          print("OK: 秘密情報の混入は検出されませんでした。")
+          PY
+
+      - name: 3. ツール固有の禁止記述チェック（stock/ は除外）
+        run: |
+          python3 - <<'PY'
+          import os
+          import re
+          import sys
+          from pathlib import Path
+
+          root = Path(".")
+          exclude_dirs = {".git", "stock", "tailor", "node_modules"}
+          exclude_files = {".github/workflows/guardrails.yml"}
+
+          forbidden_patterns = [
+              (re.compile(r"\.claude/"), "ツール固有フォルダ '.claude/'"),
+              (re.compile(r"claude\s+plugin", re.IGNORECASE), "ツール固有コマンド 'claude plugin'"),
+              (re.compile(r"claude\s+in\s+chrome", re.IGNORECASE), "ツール固有ブラウザ連携 'Claude in Chrome'"),
+              (re.compile(r"@docs/"), "ツール固有参照記法 '@docs/'"),
+              (re.compile(r"handover-trim\.sh"), "禁止補助スクリプト 'handover-trim.sh'"),
+              (re.compile(r"check-extra\.sh"), "禁止補助スクリプト 'check-extra.sh'"),
+          ]
+
+          errors = []
+
+          for dirpath, dirnames, filenames in os.walk(root):
+              dirnames[:] = [d for d in dirnames if d not in exclude_dirs]
+              for fname in filenames:
+                  fpath = Path(dirpath) / fname
+                  rel = fpath.relative_to(root).as_posix()
+                  if rel in exclude_files:
+                      continue
+
+                  try:
+                      raw = fpath.read_bytes()
+                  except OSError:
+                      continue
+
+                  if b"\x00" in raw:
+                      continue
+
+                  try:
+                      text = raw.decode("utf-8")
+                  except UnicodeDecodeError:
+                      continue
+
+                  for lineno, line in enumerate(text.splitlines(), start=1):
+                      for regex, label in forbidden_patterns:
+                          if regex.search(line):
+                              errors.append(f"{rel}:{lineno}: {label} が含まれています")
+
+          if errors:
+              for e in errors:
+                  print(f"ERROR: {e}")
+              sys.exit(1)
+
+          print("OK: ツール固有の禁止記述は検出されませんでした。")
+          PY
+
+      - name: 4. CONTEXT.md の _Avoid_ 語句混入チェック
+        run: |
+          python3 - <<'PY'
+          import os
+          import re
+          import sys
+          from pathlib import Path
+
+          context_path = Path("CONTEXT.md")
+          if not context_path.is_file():
+              print("ERROR: CONTEXT.md が見つかりません。")
+              sys.exit(1)
+
+          context_text = context_path.read_text(encoding="utf-8")
+          m = re.search(r"(?im)^##\s+_Avoid_\b.*$", context_text)
+          if not m:
+              print("ERROR: CONTEXT.md に '## _Avoid_' セクションが見つかりません。")
+              sys.exit(1)
+
+          after = context_text[m.end():]
+          next_h2 = re.search(r"(?m)^##\s+", after)
+          section = after[:next_h2.start()] if next_h2 else after
+
+          # コメントとコードブロックを除外して実際の登録項目のみ抽出
+          section = re.sub(r"<!--[\s\S]*?-->", "", section)
+          section = re.sub(r"```[\s\S]*?```", "", section)
+
+          avoid_terms = []
+          for line in section.splitlines():
+              stripped = line.strip()
+              if not (stripped.startswith("- ") or stripped.startswith("* ")):
+                  continue
+              item = stripped[2:].strip()
+              if not item:
+                  continue
+              term = re.split(r"[：:(（—]", item, maxsplit=1)[0].strip()
+              term = term.strip("`\"'「」『』 ")
+              if term:
+                  avoid_terms.append(term)
+
+          if not avoid_terms:
+              print("OK: CONTEXT.md の _Avoid_ に登録された禁止語句はありません（0件）。")
+              sys.exit(0)
+
+          root = Path(".")
+          exclude_dirs = {".git", "tailor", "node_modules"}
+          exclude_files = {"CONTEXT.md", ".github/workflows/guardrails.yml"}
+
+          errors = []
+          for dirpath, dirnames, filenames in os.walk(root):
+              dirnames[:] = [d for d in dirnames if d not in exclude_dirs]
+              for fname in filenames:
+                  fpath = Path(dirpath) / fname
+                  rel = fpath.relative_to(root).as_posix()
+                  if rel in exclude_files:
+                      continue
+
+                  try:
+                      raw = fpath.read_bytes()
+                  except OSError:
+                      continue
+
+                  if b"\x00" in raw:
+                      continue
+
+                  try:
+                      text = raw.decode("utf-8")
+                  except UnicodeDecodeError:
+                      continue
+
+                  for lineno, line in enumerate(text.splitlines(), start=1):
+                      for term in avoid_terms:
+                          if term.lower() in line.lower():
+                              errors.append(f"{rel}:{lineno}: _Avoid_ 禁止語句 '{term}' が含まれています")
+
+          if errors:
+              for e in errors:
+                  print(f"ERROR: {e}")
+              sys.exit(1)
+
+          print(f"OK: _Avoid_ 禁止語句 {len(avoid_terms)} 件について混入がないことを確認しました。")
+          PY
+
+      - name: 5. stock/<製品名>/ 配下の必須構成チェック
+        run: |
+          python3 - <<'PY'
+          import os
+          import sys
+          from pathlib import Path
+
+          stock_dir = Path("stock")
+          if not stock_dir.is_dir():
+              print("ERROR: stock/ ディレクトリが見つかりません。")
+              sys.exit(1)
+
+          products = sorted(
+              p for p in stock_dir.iterdir()
+              if p.is_dir() and not p.name.startswith(".")
+          )
+
+          if not products:
+              print("OK: stock/ 配下に検査対象の製品フォルダはありません（0件）。")
+              sys.exit(0)
+
+          image_exts = {".png", ".jpg", ".jpeg", ".webp", ".gif"}
+          errors = []
+
+          for prod in products:
+              readme = prod / "README.md"
+              flow = prod / "操作フロー.md"
+              evidence = prod / "evidence"
+
+              if not readme.is_file() or not readme.read_text(encoding="utf-8", errors="ignore").strip():
+                  errors.append(f"{prod.as_posix()}: 必須ファイル README.md が不足しているか空です。")
+
+              if not flow.is_file() or not flow.read_text(encoding="utf-8", errors="ignore").strip():
+                  errors.append(f"{prod.as_posix()}: 必須ファイル 操作フロー.md が不足しているか空です。")
+
+              if not evidence.is_dir():
+                  errors.append(f"{prod.as_posix()}: 必須ディレクトリ evidence/ が見つかりません。")
+              else:
+                  images = [
+                      f for f in evidence.rglob("*")
+                      if f.is_file() and f.suffix.lower() in image_exts
+                  ]
+                  if not images:
+                      errors.append(f"{prod.as_posix()}/evidence/: 実画面画像ファイル（png/jpg/webp/gif）が1枚以上必要です。")
+
+              for dirpath, dirnames, _ in os.walk(prod):
+                  if "node_modules" in dirnames:
+                      nm_path = (Path(dirpath) / "node_modules").as_posix()
+                      errors.append(f"{nm_path}: node_modules の混入は禁止されています。")
+
+          if errors:
+              for e in errors:
+                  print(f"ERROR: {e}")
+              sys.exit(1)
+
+          print(f"OK: stock/ 配下の製品 {len(products)} 件が必須構成を満たしています。")
+          PY

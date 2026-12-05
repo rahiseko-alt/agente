@@ -1,0 +1,16 @@
+# 顧客ごとの作業フォルダ（顧客名・個別仕様・納品ZIPなど）
+tailor/
+
+# 環境変数・秘密情報
+.env
+.env.*
+
+# 依存パッケージ
+node_modules/
+
+# OS 生成ファイル
+.DS_Store
+Thumbs.db
+
+# 納品用アーカイブ
+*.zip
