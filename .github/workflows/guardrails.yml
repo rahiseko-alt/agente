@@ -27,6 +27,7 @@ jobs:
               ".gitignore",
               "docs/agents/handover.md",
               "docs/adr/0001-tool-agnostic-architecture.md",
+              "docs/adr/0002-eval-subagent-and-guardrails-boundary.md",
               "stock/README.md",
               "skills/s/SKILL.md",
               "skills/f/SKILL.md",
@@ -34,6 +35,7 @@ jobs:
               "skills/grill-with-docs/SKILL.md",
               "skills/code-review/SKILL.md",
               "skills/make-sellable-agent/SKILL.md",
+              "skills/make-sellable-agent/references/eval-judge-prompt.md",
               "skills/make-sellable-agent/assets/agent-repo/AGENTS.md",
               "skills/make-sellable-agent/assets/agent-repo/CLAUDE.md",
               "skills/make-sellable-agent/assets/agent-repo/mcp-config.json",
@@ -334,4 +336,150 @@ jobs:
               sys.exit(1)
 
           print(f"OK: stock/ 配下の製品 {len(products)} 件が必須構成を満たしています。")
+          PY
+
+      - name: 6. handover.md 最新3件以内チェック
+        run: |
+          python3 - <<'PY'
+          import re
+          import sys
+          from pathlib import Path
+
+          handover_path = Path("docs/agents/handover.md")
+          if not handover_path.is_file():
+              print("ERROR: docs/agents/handover.md が見つかりません。")
+              sys.exit(1)
+
+          lines = handover_path.read_text(encoding="utf-8-sig").splitlines()
+          sep_idx = None
+          for idx, line in enumerate(lines):
+              if line.strip() == "---":
+                  sep_idx = idx
+                  break
+
+          if sep_idx is None:
+              print("ERROR: docs/agents/handover.md にヘッダ区切り線 '---' が見つかりません。")
+              sys.exit(1)
+
+          in_code = False
+          fence_char = ""
+          fence_len = 0
+          headings = []
+
+          for lineno, line in enumerate(lines[sep_idx + 1:], start=sep_idx + 2):
+              if not in_code:
+                  m_open = re.match(r"^\s*(`{3,}|~{3,})", line)
+                  if m_open:
+                      fence = m_open.group(1)
+                      in_code = True
+                      fence_char = fence[0]
+                      fence_len = len(fence)
+                      continue
+                  if re.match(r"^##\s+", line):
+                      headings.append((lineno, line.strip()))
+              else:
+                  m_close = re.match(rf"^\s*{re.escape(fence_char)}{{{fence_len},}}\s*$", line)
+                  if m_close:
+                      in_code = False
+                      fence_char = ""
+                      fence_len = 0
+
+          count = len(headings)
+          if count > 3:
+              print(
+                  f"ERROR: docs/agents/handover.md の記録見出しが {count} 件あり、上限（最新3件）を超えています。"
+                  "4件目以降を docs/agents/handover-archive.md の '---' 直下へ移動してください。"
+              )
+              for lineno, title in headings:
+                  print(f"  - L{lineno}: {title}")
+              sys.exit(1)
+
+          print(f"OK: docs/agents/handover.md の記録件数は {count} 件（3件以内）です。")
+          PY
+
+      - name: 7. SKILL.md 構造チェック（メタ情報必須／500行超は警告のみ）
+        run: |
+          python3 - <<'PY'
+          import os
+          import re
+          import sys
+          from pathlib import Path
+
+          root = Path(".")
+          exclude_dirs = {".git", "tailor", "node_modules"}
+
+          skill_files = []
+          for dirpath, dirnames, filenames in os.walk(root):
+              dirnames[:] = [d for d in dirnames if d not in exclude_dirs]
+              for fname in filenames:
+                  if fname == "SKILL.md":
+                      fpath = Path(dirpath) / fname
+                      skill_files.append(fpath)
+
+          skill_files.sort(key=lambda p: p.relative_to(root).as_posix())
+
+          if not skill_files:
+              print("ERROR: SKILL.md が1件も見つかりません。")
+              sys.exit(1)
+
+          def has_nonempty_key(fm_lines, key):
+              pat = re.compile(rf"^{re.escape(key)}\s*:\s*(.*)$")
+              for i, ln in enumerate(fm_lines):
+                  m = pat.match(ln)
+                  if m:
+                      val = m.group(1).strip()
+                      if val in ("|", "|-", "|+", ">", ">-", ">+"):
+                          for nxt in fm_lines[i + 1:]:
+                              if nxt.startswith((" ", "\t")) and nxt.strip():
+                                  return True
+                              if nxt and not nxt.startswith((" ", "\t")):
+                                  break
+                          return False
+                      cleaned = val.strip("\"'")
+                      return bool(cleaned)
+              return False
+
+          errors = []
+          warnings = 0
+
+          for fpath in skill_files:
+              rel = fpath.relative_to(root).as_posix()
+              lines = fpath.read_text(encoding="utf-8-sig").splitlines()
+
+              if len(lines) >= 500:
+                  warnings += 1
+                  print(
+                      f"::warning file={rel}::{rel} は {len(lines)} 行あり目安（500行未満）を超えています。"
+                      "安全ルールを削らず references/ への分割を検討してください。"
+                  )
+
+              if not lines or lines[0].strip() != "---":
+                  errors.append(f"{rel}: 先頭行に YAML フロントマター開始 '---' がありません。")
+                  continue
+
+              close_idx = None
+              for i in range(1, len(lines)):
+                  if lines[i].strip() == "---":
+                      close_idx = i
+                      break
+
+              if close_idx is None:
+                  errors.append(f"{rel}: YAML フロントマターの終了 '---' が見つかりません。")
+                  continue
+
+              fm_lines = lines[1:close_idx]
+              if not has_nonempty_key(fm_lines, "name"):
+                  errors.append(f"{rel}: フロントマターに空でない 'name:' が必要です。")
+              if not has_nonempty_key(fm_lines, "description"):
+                  errors.append(f"{rel}: フロントマターに空でない 'description:' が必要です。")
+
+          if errors:
+              for e in errors:
+                  print(f"ERROR: {e}")
+              sys.exit(1)
+
+          print(
+              f"OK: 全 {len(skill_files)} 件の SKILL.md で必須メタ情報（name / description）を確認しました"
+              f"（500行目安の警告: {warnings} 件）。"
+          )
           PY
