@@ -14,8 +14,9 @@
   - 実例テスト（`evals/`）の採点は独立した「採点専用サブエージェント」＋固定指示書（`eval-judge-prompt.md`）で行う運用を標準化した（ADR-0002）。
   - 用途別の推奨モデル指針を `CONTEXT.md` の1か所に集約し、顧客向け案内にも「標準上位以上推奨・超軽量モデル非推奨」を追加した。
   - `.github/workflows/guardrails.yml` に「`handover.md` 3件以内」と「全 `SKILL.md` フロントマター必須（500行超は警告のみ）」を追加した。
+  - `main` ブランチを GitHub へ送信し、GitHub Actions（`Guardrails` 全7項目）の成功を確認した。
 - **次にやること**:
-  - 必要に応じて母艦リポジトリをリモートへ `git push` し、既存の `stock/` 製品持ち込みまたは最初の顧客案件制作へ進む。
+  - 既存の `stock/` 製品フォルダを持ち込む、または `skills/make-sellable-agent/SKILL.md` で最初の顧客案件制作を開始する（必要に応じて `CONTEXT.md` の `_Avoid_` を登録）。
 - **未解決の問題**:
   - なし
 
