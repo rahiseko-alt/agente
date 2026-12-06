@@ -11,3 +11,7 @@ Thumbs.db
 
 # 納品用アーカイブ
 *.zip
+
+# Python キャッシュ
+__pycache__/
+*.pyc

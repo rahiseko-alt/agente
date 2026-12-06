@@ -43,7 +43,11 @@ jobs:
               "skills/grill-with-docs/SKILL.md",
               "skills/code-review/SKILL.md",
               "skills/orchestrate/SKILL.md",
+              "skills/dev-flow/SKILL.md",
+              "skills/dev-flow/references/flow-template.md",
+              "skills/dev-flow/scripts/flow_gate.py",
               "skills/make-sellable-agent/SKILL.md",
+              "skills/make-sellable-agent/scripts/gate.py",
               "skills/make-sellable-agent/references/eval-judge-prompt.md",
               "skills/make-sellable-agent/references/5-handoff-and-uat.md",
               "skills/make-sellable-agent/references/6-maintenance-and-updates.md",
@@ -576,6 +580,8 @@ jobs:
               "skills/make-sellable-agent/references/1-interview.md": ["独立再調査", "使用スキル記録"],
               "skills/make-sellable-agent/references/4-check-and-package.md": ["段階移行ゲート"],
               "skills/make-sellable-agent/SKILL.md": ["使うスキルの宣言"],
+              "skills/dev-flow/SKILL.md": ["入口トリガー", "出口ゲート", "flow_gate.py", "計画立案", "スキル", "知見", "中間報告と追加確認", "モデル配分", "レビュー", "デバッグ"],
+              "skills/grill-with-docs/SKILL.md": ["決定木", "フロンティア", "GLOSSARY.md", "共通認識の最終合意"],
           }
           errors = []
           for rel, words in checks.items():
