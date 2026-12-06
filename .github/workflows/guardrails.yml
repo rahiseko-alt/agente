@@ -27,6 +27,7 @@ jobs:
               "AGENTS.md",
               "CLAUDE.md",
               "CONTEXT.md",
+              "GLOSSARY.md",
               "README.md",
               ".gitignore",
               "docs/agents/handover.md",
@@ -48,6 +49,7 @@ jobs:
               "skills/dev-flow/scripts/flow_gate.py",
               "skills/make-sellable-agent/SKILL.md",
               "skills/make-sellable-agent/scripts/gate.py",
+              "skills/make-sellable-agent/scripts/verify_agent_repo.py",
               "skills/make-sellable-agent/references/eval-judge-prompt.md",
               "skills/make-sellable-agent/references/5-handoff-and-uat.md",
               "skills/make-sellable-agent/references/6-maintenance-and-updates.md",
@@ -55,6 +57,7 @@ jobs:
               "skills/make-sellable-agent/assets/agent-repo/CLAUDE.md",
               "skills/make-sellable-agent/assets/agent-repo/VERSION",
               "skills/make-sellable-agent/assets/agent-repo/CHANGELOG.md",
+              "skills/make-sellable-agent/assets/agent-repo/PRIVACY.md",
               "skills/make-sellable-agent/assets/agent-repo/mcp-config.json",
               "skills/make-sellable-agent/assets/agent-repo/customer/settings.md",
               "skills/make-sellable-agent/assets/agent-repo/customer/rules.md",
@@ -63,6 +66,7 @@ jobs:
               "skills/make-sellable-agent/assets/agent-repo/docs/manual/02-daily-use.md",
               "skills/make-sellable-agent/assets/agent-repo/docs/manual/03-troubleshooting.md",
               "skills/make-sellable-agent/assets/agent-repo/docs/manual/04-update-guide.md",
+              "skills/make-sellable-agent/assets/agent-repo/docs/manual/manual.html",
               "skills/make-sellable-agent/assets/agent-repo/skills/s/SKILL.md",
               "skills/make-sellable-agent/assets/agent-repo/skills/f/SKILL.md",
               "skills/make-sellable-agent/assets/agent-repo/skills/doctor/SKILL.md",
@@ -620,3 +624,9 @@ jobs:
               sys.exit(1)
           print("OK: 調査・スキル記録ルールの存在を確認しました。")
           PY
+
+      - name: 12. 顧客テンプレート機械検証（verify_agent_repo.py）
+        run: |
+          python3 skills/make-sellable-agent/scripts/verify_agent_repo.py \
+            skills/make-sellable-agent/assets/agent-repo \
+            --mode template

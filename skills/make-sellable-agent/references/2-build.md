@@ -38,11 +38,12 @@ LLM の記憶や判断だけで「無い」「重い」と決めません。**�
 
 `skills/make-sellable-agent/assets/agent-repo/` の中身一式を、`<案件フォルダ>/<エージェント名>/` へ丸ごと複製します。
 
-複製直後の構成（全 15 ファイル）：
+複製直後の構成（全 17 ファイル）：
 - `assets/agent-repo/AGENTS.md`（本体ルール：更新時差し替え対象）
 - `assets/agent-repo/CLAUDE.md`（入口案内 1 行）
 - `assets/agent-repo/VERSION`（版数管理：`1.0.0`）
 - `assets/agent-repo/CHANGELOG.md`（お客様向け変更履歴）
+- `assets/agent-repo/PRIVACY.md`（データ取り扱い・学習オフ確認・3者責任分界点）
 - `assets/agent-repo/mcp-config.json`（【顧客保護領域】Google Drive 接続設定）
 - `assets/agent-repo/customer/settings.md`（【顧客保護領域】顧客ごとの設定・参照範囲・窓口）
 - `assets/agent-repo/customer/rules.md`（【顧客保護領域】2 回以上の注意を貯める自己改善ルール）
@@ -50,7 +51,8 @@ LLM の記憶や判断だけで「無い」「重い」と決めません。**�
 - `assets/agent-repo/docs/manual/01-setup.md`（初回導入マニュアル）
 - `assets/agent-repo/docs/manual/02-daily-use.md`（日常操作マニュアル）
 - `assets/agent-repo/docs/manual/03-troubleshooting.md`（トラブル対処＆不具合連絡テンプレート）
-- `assets/agent-repo/docs/manual/04-update-guide.md`（安全アップデート手順書）
+- `assets/agent-repo/docs/manual/04-update-guide.md`（安全アップデート・ロールバック・解約手順書）
+- `assets/agent-repo/docs/manual/manual.html`（オフライン完結型ブラウザマニュアル）
 - `assets/agent-repo/skills/s/SKILL.md`（開始スキル）
 - `assets/agent-repo/skills/f/SKILL.md`（終了スキル）
 - `assets/agent-repo/skills/doctor/SKILL.md`（自己診断「点検」スキル）
@@ -64,7 +66,7 @@ LLM の記憶や判断だけで「無い」「重い」と決めません。**�
    - または、`taylorwilsdon/google_workspace_mcp`（MIT）をこちら側の管理環境（Cloud Run 等）で `--transport streamable-http`・OAuth 2.1・`--tools drive --read-only` としてホストし、顧客へは接続先 URL だけを設定させます。
    - **利点**: 顧客 PC への `uv` 導入や Google Cloud Console 操作が不要で、URL 登録と Google ログインだけで動き始めます。
 2. **パターンB（クラウド経由不可・ローカル完結が必要な顧客向け）: ローカル `workspace-mcp`**
-   - テンプレート既定の `taylorwilsdon/google_workspace_mcp`（`uvx workspace-mcp --tool-tier core --tools drive --read-only`、MIT・依存チェーンを含め GPL/AGPL なし）を維持します。
+   - テンプレート既定の `taylorwilsdon/google_workspace_mcp`（`uvx workspace-mcp==2.8.0 --tool-tier core --tools drive --read-only`、MIT・版数固定・依存チェーンを含め GPL/AGPL なし）を維持します。
    - OAuth 認証用 JSON ファイルは顧客フォルダの外に置き、`GOOGLE_CLIENT_SECRET_PATH` にパスを設定する手順を `docs/manual/01-setup.md` に明記します。
    - 対応デスクトップアプリ専用のローカル配布が必要な場合は、`modelcontextprotocol/mcpb`（`.mcpb` バンドル形式、MIT / Apache-2.0）も検討できます（ただしアプリ非依存を保つため標準 `mcp-config.json` は残します）。
 3. **共通の安全ルール**:

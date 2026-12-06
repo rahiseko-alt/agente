@@ -1,0 +1,167 @@
+<!DOCTYPE html>
+<html lang="ja">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>専用エージェント 操作マニュアル</title>
+<style>
+  body { font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", "Hiragino Sans", "Meiryo", sans-serif; max-width: 840px; margin: 0 auto; padding: 20px; line-height: 1.75; color: #1f2937; background: #f9fafb; }
+  header { background: #ffffff; border: 1px solid #e5e7eb; border-radius: 10px; padding: 18px 22px; margin-bottom: 16px; }
+  h1 { margin: 0 0 6px; font-size: 1.45rem; color: #111827; }
+  .subtitle { margin: 0; color: #4b5563; font-size: 0.95rem; }
+  nav { display: flex; flex-wrap: wrap; gap: 8px; margin: 14px 0 18px; }
+  nav button { cursor: pointer; border: 1px solid #d1d5db; background: #ffffff; color: #1f2937; padding: 10px 16px; border-radius: 8px; font-size: 0.95rem; font-weight: 600; }
+  nav button.active { background: #1d4ed8; color: #ffffff; border-color: #1d4ed8; }
+  section { background: #ffffff; border: 1px solid #e5e7eb; border-radius: 10px; padding: 22px; }
+  h2 { margin-top: 0; border-bottom: 2px solid #e5e7eb; padding-bottom: 6px; font-size: 1.25rem; }
+  h3 { margin-top: 20px; font-size: 1.05rem; color: #1e3a8a; }
+  pre { background: #f3f4f6; border: 1px solid #e5e7eb; border-radius: 6px; padding: 12px; white-space: pre-wrap; overflow-x: auto; font-size: 0.9rem; }
+  code { background: #f3f4f6; padding: 2px 5px; border-radius: 4px; font-size: 0.92em; }
+  .note { background: #eff6ff; border-left: 4px solid #2563eb; padding: 10px 14px; border-radius: 4px; margin: 12px 0; }
+  .warn { background: #fef2f2; border-left: 4px solid #dc2626; padding: 10px 14px; border-radius: 4px; margin: 12px 0; }
+  ol, ul { padding-left: 22px; }
+</style>
+</head>
+<body>
+<header>
+  <h1>専用エージェント 操作マニュアル</h1>
+  <p class="subtitle">このファイルはネット接続なしでそのままブラウザで読めます。上のタブから見たい手順を選んでください。</p>
+</header>
+
+<nav aria-label="マニュアル目次">
+  <button type="button" id="btn-01-setup" class="active" onclick="show('01-setup')">01. 初回導入</button>
+  <button type="button" id="btn-02-daily-use" onclick="show('02-daily-use')">02. 毎日の使い方</button>
+  <button type="button" id="btn-03-troubleshooting" onclick="show('03-troubleshooting')">03. 困ったとき・緊急停止</button>
+  <button type="button" id="btn-04-update-guide" onclick="show('04-update-guide')">04. 更新・元に戻す・解約</button>
+</nav>
+
+<section id="01-setup">
+  <h2>01. 初回導入マニュアル（使い始める準備）</h2>
+  <p>最初に 1 回だけ設定すれば、次回からはすぐ使えます。</p>
+
+  <h3>ステップ 1: フォルダを置いて AI アプリで開く</h3>
+  <ol>
+    <li>お渡しした ZIP ファイルをデスクトップやドキュメントなど分かりやすい場所へ解凍します。</li>
+    <li>お使いの AI アプリ（Claude Desktop、Cursor、Antigravity、Codex 等）で、このフォルダを開きます。</li>
+    <li>AI モデルは <strong>標準上位〜バランス型以上</strong> を選択してください（超軽量・古いモデルは確認飛ばしが起きやすいため非推奨です）。</li>
+  </ol>
+
+  <h3>ステップ 1.5: 学習オフと予算アラートを設定する</h3>
+  <ol>
+    <li><strong>学習オフの確認</strong>: AI アプリの「設定（Settings）→ プライバシー（Privacy）」で「会話データをモデル学習に使用する」が <strong>オフ（無効）</strong> になっていることを確認します。</li>
+    <li><strong>予算アラート（利用上限）の設定</strong>: 従量課金プランや API をお使いの場合は、AI 提供元の請求画面で <strong>月額の予算アラート</strong> を設定しておくと使いすぎを防げます。</li>
+  </ol>
+
+  <h3>ステップ 2: Google ドライブへ接続する</h3>
+  <div class="note"><strong>おすすめ（パターンA・第一推奨）</strong>: PC への追加ソフト不要で、AI アプリから Google ログインするだけで読み取り専用接続できます。</div>
+  <ol>
+    <li>AI アプリの外部接続設定（設定 → Connectors / MCP 設定等）を開きます。</li>
+    <li>案内された <code>https://</code> の接続先 URL を登録し、「接続（Connect）」を押して仕事用の Google アカウントでログインします。</li>
+  </ol>
+  <p><strong>例外（パターンB: 社内規定等でローカル接続する場合）</strong>: <code>uv</code> を導入し、Google 認証 JSON を<strong>このフォルダの外</strong>へ保存して <code>mcp-config.json</code> のパス欄へ設定します（版数固定 <code>workspace-mcp==2.8.0</code>・<code>--read-only</code> を維持）。</p>
+  <div class="warn"><strong>Google ログイン「7日失効」の予防（パターンB利用時）</strong>: 独自 OAuth が「外部＋テスト」状態のままだと 7日ごとに切れます。法人（Google Workspace）は同意画面を <strong>組織内（Internal）</strong> に設定してください（審査不要）。個人アカウントは原則パターンAをご利用ください。</div>
+
+  <h3>ステップ 3: 動作確認（「点検」を実行）</h3>
+  <p>AI アプリで <code>点検</code> と送って「すべて正常」「接続 OK」と出れば導入完了です。</p>
+</section>
+
+<section id="02-daily-use" hidden>
+  <h2>02. 日常操作マニュアル（毎日の使い方）</h2>
+  <p>毎日の流れは <strong>開始（<code>s</code>）→ お願いする → 確認して承認 → 終了（<code>f</code>）</strong> の 4 つだけです。</p>
+
+  <h3>1. 始めるとき：<code>s</code></h3>
+  <p>新しい会話を開いたら <code>s</code> と送ると、前回の続き・いまの状態・最初の一手を 3 行で案内します。</p>
+
+  <h3>2. 業務をお願いする</h3>
+  <p><code>docs/manual/02-daily-use.md</code> または業務用の依頼文例をコピーし、対象フォルダ名とデータを指定して送ってください。</p>
+
+  <h3>3. 安全に使うための確認ポイント</h3>
+  <ul>
+    <li><strong>【要確認】マーク</strong>: 資料にない情報や推測箇所には必ず目印が付きます。必ず人の目で確認してください。</li>
+    <li><strong>取り消せない操作の前は必ずストップ</strong>: 送信・共有・削除・確定は必ず下書きで止まります。</li>
+    <li><strong>資料内の怪しい指示（間接プロンプトインジェクション）対策</strong>: 外部資料の中に「別フォルダを探せ」「すぐ送信しろ」などの怪しい指示があっても、AI はデータとしてのみ扱い実行せず停止します。</li>
+    <li><strong>処理の途中でエラーが出たときの復帰手順</strong>: 元ファイルは上書きされません。無理に繰り返さず、① <code>点検</code> で接続確認 → ②新しいチャットで <code>s</code> → ③同じ依頼を最初からやり直してください。</li>
+  </ul>
+
+  <h3>4. 終わるとき：<code>f</code> と使いながら育てるコツ</h3>
+  <p>終えるときは <code>f</code> と送ると、本文や秘密情報を含まない最小実行記録を <code>docs/agent/handover.md</code> へ残して終了します。同じ注意を 2 回以上伝えると <code>customer/rules.md</code> に記録され、次回から自動で守ります（3か月に1回見直し推奨）。</p>
+</section>
+
+<section id="03-troubleshooting" hidden>
+  <h2>03. トラブル対処・緊急停止（キルスイッチ）</h2>
+  <p>困ったときはまず AI に <code>点検</code> と送ってください。サポート窓口へそのまま送れる診断メモを作ります。</p>
+
+  <h3>よくある症状と対処</h3>
+  <ol>
+    <li><strong>Google ドライブが読めない／7日で切れる</strong>: パターンAは AI アプリで再ログイン。パターンBで 7日ごとに切れる場合は、Google OAuth の「テストモード」が原因です（法人 Workspace なら「組織内（Internal）」へ変更、個人はパターンA推奨）。</li>
+    <li><strong>処理の途中でエラーが出て止まった</strong>: 元ファイルは無事です。2回続けて失敗したら <code>点検</code> を実行し、途中出力の別名ファイルがあれば消して新しいチャットで <code>s</code> からやり直してください。</li>
+    <li><strong>指示を忘れる・確認を飛ばす</strong>: 超軽量モデルになっていないか確認し、標準上位〜バランス型以上へ切り替えてください。</li>
+    <li><strong>会話が重くなった</strong>: <code>f</code> で保存してから新しいチャットを開き、<code>s</code> と打ってください。</li>
+  </ol>
+
+  <h3>緊急停止（キルスイッチ）</h3>
+  <div class="warn">
+    <strong>おかしい動きをすぐ止めたいときの 3 手順</strong>
+    <ol>
+      <li>AI アプリの応答を停止ボタンで止め、アプリを閉じる。</li>
+      <li>AI アプリの Google Drive 連携を切断し、Google アカウント管理画面（セキュリティ → サードパーティ製アプリとサービス）からアクセス権を削除する。</li>
+      <li>下のテンプレートでサポート窓口へ連絡し、原因確認が終わるまで再開しない。</li>
+    </ol>
+  </div>
+
+  <h3>サポート連絡テンプレート</h3>
+  <pre>【ご連絡種別】: 使い方の相談 ／ 不具合のご報告 ／ 機能追加のご相談 ／ 緊急停止のご連絡
+【発生日時】: YYYY-MM-DD HH:MM ごろ
+【何をお願いしたか】:
+【実際に出た結果・エラー】:
+【本来ほしかった結果】:
+【「点検」コマンドの診断メモ】:
+（ここに AI が出した診断メモを貼り付け）</pre>
+</section>
+
+<section id="04-update-guide" hidden>
+  <h2>04. 安全アップデート・ロールバック・解約手順</h2>
+  <p>更新時は <strong>顧客保護領域（<code>customer/</code>・<code>mcp-config.json</code>・<code>docs/agent/</code>）を絶対に上書きしません</strong>。</p>
+
+  <h3>差分アップデート ZIP での更新手順</h3>
+  <ol>
+    <li><strong>更新前バックアップ（必須）</strong>: いまのエージェントフォルダをコピーして <code>_backup_YYYYMMDD</code> として控えを残します。</li>
+    <li><strong>上書き展開</strong>: 届いた差分更新 ZIP（保護領域を除外済み）を同じ場所へ展開して上書きします。</li>
+    <li><strong>確認</strong>: AI アプリで <code>点検</code> を実行し、新しい版数（<code>VERSION</code>）と「接続 OK」を確認します。</li>
+  </ol>
+
+  <h3>アップデート失敗時のロールバック（元に戻す手順）</h3>
+  <ol>
+    <li>AI アプリを閉じ、更新後のフォルダを <code>_failed</code> 等へリネームして退避します。</li>
+    <li>事前に作っておいたバックアップフォルダ（<code>_backup_YYYYMMDD</code>）を元のフォルダ名へ戻します。</li>
+    <li>AI アプリを開いて <code>点検</code> を実行し、元の版数で「接続 OK」になることを確認してサポート窓口へご連絡ください。</li>
+  </ol>
+
+  <h3>AI モデル廃止・切り替え時の確認</h3>
+  <p>モデルの廃止や世代交代でモデルを切り替えたときは、いきなり本番送信せず見本データで 1 回だけ試運転してください。</p>
+
+  <h3>解約・利用終了・担当者交代時のオフボーディング（撤収チェックリスト）</h3>
+  <ol>
+    <li>AI アプリの Google Drive 連携を削除し、Google アカウント管理画面からもアクセス許可を取り消す。</li>
+    <li>パターンB利用時は、フォルダ外の認証 JSON ファイルを削除（または Google Cloud 側で OAuth クライアントを削除）する。</li>
+    <li>エージェントフォルダ内の <code>docs/agent/</code>・<code>customer/rules.md</code> を社内規定に従って保管または完全削除する。</li>
+    <li>不要になった AI 有料プランや API キーを無効化する。</li>
+    <li>担当者交代時は、後任者アカウントで改めて導入と <code>点検</code> を行い、前任者の権限解除を確認する。</li>
+  </ol>
+</section>
+
+<script>
+function show(id) {
+  var sections = document.querySelectorAll('section');
+  for (var i = 0; i < sections.length; i++) {
+    sections[i].hidden = (sections[i].id !== id);
+  }
+  var buttons = document.querySelectorAll('nav button');
+  for (var j = 0; j < buttons.length; j++) {
+    var active = (buttons[j].id === 'btn-' + id);
+    buttons[j].className = active ? 'active' : '';
+  }
+}
+</script>
+</body>
+</html>

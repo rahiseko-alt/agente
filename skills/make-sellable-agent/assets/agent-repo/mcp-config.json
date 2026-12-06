@@ -3,7 +3,7 @@
     "google-drive": {
       "command": "uvx",
       "args": [
-        "workspace-mcp",
+        "workspace-mcp==2.8.0",
         "--tool-tier",
         "core",
         "--tools",
