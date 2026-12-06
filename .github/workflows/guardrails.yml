@@ -362,7 +362,7 @@ jobs:
           print(f"OK: stock/ 配下の製品 {len(products)} 件が必須構成を満たしています。")
           PY
 
-      - name: 6. handover.md 最新3件以内チェック
+      - name: 6. handover.md 最新3件以内＆最新記録の骨格チェック
         run: |
           python3 - <<'PY'
           import re
@@ -389,8 +389,10 @@ jobs:
           fence_char = ""
           fence_len = 0
           headings = []
+          latest_body_lines = []
 
-          for lineno, line in enumerate(lines[sep_idx + 1:], start=sep_idx + 2):
+          for idx, line in enumerate(lines[sep_idx + 1:], start=sep_idx + 1):
+              lineno = idx + 1
               if not in_code:
                   m_open = re.match(r"^\s*(`{3,}|~{3,})", line)
                   if m_open:
@@ -401,6 +403,9 @@ jobs:
                       continue
                   if re.match(r"^##\s+", line):
                       headings.append((lineno, line.strip()))
+                      continue
+                  if len(headings) == 1:
+                      latest_body_lines.append(line)
               else:
                   m_close = re.match(rf"^\s*{re.escape(fence_char)}{{{fence_len},}}\s*$", line)
                   if m_close:
@@ -409,16 +414,36 @@ jobs:
                       fence_len = 0
 
           count = len(headings)
+          errors = []
           if count > 3:
-              print(
-                  f"ERROR: docs/agents/handover.md の記録見出しが {count} 件あり、上限（最新3件）を超えています。"
+              errors.append(
+                  f"docs/agents/handover.md の記録見出しが {count} 件あり、上限（最新3件）を超えています。"
                   "4件目以降を docs/agents/handover-archive.md の '---' 直下へ移動してください。"
               )
               for lineno, title in headings:
-                  print(f"  - L{lineno}: {title}")
+                  errors.append(f"  - L{lineno}: {title}")
+
+          if count >= 1:
+              latest_lineno, latest_title = headings[0]
+              latest_body = "\n".join(latest_body_lines)
+              if not re.match(r"^##\s+\d{4}-\d{2}-\d{2}\b", latest_title):
+                  errors.append(f"L{latest_lineno}: 最新の引き継ぎ見出しは '## YYYY-MM-DD ...' 形式にしてください: {latest_title}")
+              if re.search(r"<未記入>|\bTODO\b|\bTBD\b", latest_body):
+                  errors.append("最新の引き継ぎ記録に未記入プレースホルダー（<未記入>/TODO/TBD）が残っています。")
+              if "【一時停止】" in latest_title:
+                  required_slots = ["目的", "次にやる1手"]
+              else:
+                  required_slots = ["決めたこと", "次にやること", "未解決の問題"]
+              for slot in required_slots:
+                  if slot not in latest_body:
+                      errors.append(f"最新の引き継ぎ記録に必須項目『{slot}』がありません。")
+
+          if errors:
+              for e in errors:
+                  print(f"ERROR: {e}")
               sys.exit(1)
 
-          print(f"OK: docs/agents/handover.md の記録件数は {count} 件（3件以内）です。")
+          print(f"OK: docs/agents/handover.md の記録件数は {count} 件（3件以内）で、最新記録の必須骨格を確認しました。")
           PY
 
       - name: 7. SKILL.md 構造チェック（メタ情報必須／500行超は警告のみ）
