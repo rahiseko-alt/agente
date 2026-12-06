@@ -39,3 +39,6 @@
 - 旧サービス名：現在は「〇〇サポート」に統一
 - 内部コードX：顧客向け資料では「自動仕分け機能」と呼ぶ
 -->
+
+- `@modelcontextprotocol/server-gdrive`：開発終了（アーカイブ・非推奨）でセキュリティ修正が入らないため使用禁止。標準テンプレートの `workspace-mcp`（MIT・Drive 読み取り専用既定）または Google 公式リモート Drive MCP を使う
+

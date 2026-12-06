@@ -1,13 +1,17 @@
 {
   "mcpServers": {
     "google-drive": {
-      "command": "npx",
+      "command": "uvx",
       "args": [
-        "-y",
-        "@modelcontextprotocol/server-gdrive"
+        "workspace-mcp",
+        "--tool-tier",
+        "core",
+        "--tools",
+        "drive",
+        "--read-only"
       ],
       "env": {
-        "GDRIVE_CREDENTIALS_PATH": ""
+        "GOOGLE_CLIENT_SECRET_PATH": ""
       }
     }
   }

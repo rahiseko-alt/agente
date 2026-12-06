@@ -19,19 +19,26 @@
 `skills/make-sellable-agent/assets/agent-repo/` の中身一式を、`tailor/<顧客名>-<仕事名>/<エージェント名>/` へ丸ごと複製します。
 
 複製直後の構成：
-- `AGENTS.md`
-- `CLAUDE.md`
-- `mcp-config.json`
-- `docs/agent/handover.md`
-- `skills/s/SKILL.md`
-- `skills/f/SKILL.md`
+- `assets/agent-repo/AGENTS.md`
+- `assets/agent-repo/CLAUDE.md`
+- `assets/agent-repo/mcp-config.json`
+- `assets/agent-repo/docs/agent/handover.md`
+- `assets/agent-repo/skills/s/SKILL.md`
+- `assets/agent-repo/skills/f/SKILL.md`
 
 ## 手順 3: `mcp-config.json` を整える
 
-1. **Google Drive 接続を標準で含める**（テンプレート既定の Google Drive 設定を維持し、顧客環境に合わせて指定フォルダ名等の案内を `README.md` に書く）。
-2. `spec.md` で採用した公式 MCP 等があれば、同じ標準 JSON 形式で追加する。
-3. **生の APIキー・トークン・パスワード・秘密鍵ファイル本体は絶対に書き込まない**（利用者が自分の環境で設定するプレースホルダまたは空欄にする）。
-4. 接続口（公式MCPやAPI）が無い外部アプリ・Webサービスを扱う場合は、無理に独自スクレイピング等を作らず、**汎用的なブラウザ操作手順または利用者への手動操作案内**として業務スキルに落とし込む。
+1. **Google Drive 接続を標準で含める（最小権限の読み取り専用が既定）**:
+   - 標準既定として、`taylorwilsdon/google_workspace_mcp`（`uvx workspace-mcp --tool-tier core --tools drive --read-only`、MIT ライセンス・依存チェーンを含め GPL/AGPL なし）を維持する。
+   - OAuth 認証用 JSON ファイルはリポジトリやエージェントフォルダの外へ置き、`GOOGLE_CLIENT_SECRET_PATH` にパスを設定する案内を `README.md` に書く。
+   - **重要**: `CONTEXT.md` の `_Avoid_` に登録された廃止済みの旧 Google Drive MCP パッケージは一切使用しない。
+2. **書き込みや他サービス連携が必要な場合のみ権限を追加する**:
+   - ファイル更新や Google Docs / Sheets / Gmail 等の追加サービスが業務上必須な場合のみ、`spec.md` に理由を記録し、対象操作の事前確認ステップを業務スキルへ組み込んだうえで `--read-only` の解除や `--tools` へのサービス追加を行う。
+3. **Google 公式リモート Drive MCP への切替案内を併記する**:
+   - 顧客組織が Google Workspace Developer Preview（または一般提供後）を利用できる場合は、ローカル起動が不要な Google 公式リモート MCP（`https://drivemcp.googleapis.com/mcp/v1`、Streamable HTTP + OAuth 2.0）へ切り替えられる手順を `README.md` に併記する。
+4. `spec.md` で採用した他の公式 MCP 等があれば、同じ標準 JSON 形式で追加する。
+5. **生の APIキー・トークン・パスワード・秘密鍵ファイル本体は絶対に書き込まない**（利用者が自分の環境で設定するプレースホルダまたは空欄にする）。
+6. 接続口（公式MCPやAPI）が無い外部アプリ・Webサービスを扱う場合は、無理に独自スクレイピング等を作らず、**汎用的なブラウザ操作手順または利用者への手動操作案内**として業務スキルに落とし込む。
 
 ## 手順 4: 顧客側 `AGENTS.md` の設定箇所を埋める
 
@@ -62,7 +69,7 @@
 
 `<エージェント名>/` 直下に次の3ファイルを作成します：
 
-1. **`README.md`**: 非エンジニアの顧客向けに、「このエージェントでできること」「使い始め方（Windows / Mac 対応）」「普段の合図（`s` で開始・業務依頼・`f` で終了）」「推奨AIモデル（標準上位〜バランス型以上を推奨。超軽量・極端に古いモデルは事前確認漏れが起きやすいため非推奨）」「困ったときの見方」を平易な日本語で書く。
+1. **`README.md`**: 非エンジニアの顧客向けに、「このエージェントでできること」「使い始め方（Windows / Mac 対応）」「Google Drive 接続の初期設定（既定の `workspace-mcp` 認証ファイル設定、および Google 公式リモート Drive MCP への切替案内）」「普段の合図（`s` で開始・業務依頼・`f` で終了）」「推奨AIモデル（標準上位〜バランス型以上を推奨。超軽量・極端に古いモデルは事前確認漏れが起きやすいため非推奨）」「困ったときの見方」を平易な日本語で書く。
 2. **`PRIVACY.md`**: 顧客資料の本文をローカルに複製保存しない方針、指定外フォルダを検索しない方針、秘密情報を保存しない方針、取り消せない操作の確認方針を明記する。
 3. **`LICENSE`**: MIT License の全文を配置する（権利者名・年号を埋める。ただし他者のコードを流用していない部分の標準ライセンスとして記載し、採用 OSS のライセンスと矛盾させない）。
 

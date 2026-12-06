@@ -8,10 +8,14 @@ jobs:
   guardrails:
     name: リポジトリ品質・安全ガードレール検査
     runs-on: ubuntu-latest
+    permissions:
+      contents: read
 
     steps:
       - name: チェックアウト
         uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
 
       - name: 1. 必須ファイル存在チェック
         run: |
@@ -29,6 +33,7 @@ jobs:
               "docs/adr/0001-tool-agnostic-architecture.md",
               "docs/adr/0002-eval-subagent-and-guardrails-boundary.md",
               "docs/adr/0003-low-latency-operations.md",
+              "docs/adr/0004-oss-guardrails-and-drive-mcp.md",
               "stock/README.md",
               "skills/s/SKILL.md",
               "skills/pause/SKILL.md",
@@ -485,3 +490,66 @@ jobs:
               f"（500行目安の警告: {warnings} 件）。"
           )
           PY
+
+      - name: 8. Gitleaks（MIT）による全コミット履歴の秘密情報スキャン
+        run: |
+          set -euo pipefail
+          VERSION="8.30.1"
+          SHA256="551f6fc83ea457d62a0d98237cbad105af8d557003051f41f3e7ca7b3f2470eb"
+          ARCHIVE="gitleaks_${VERSION}_linux_x64.tar.gz"
+          TMPDIR="$(mktemp -d)"
+          trap 'rm -rf "$TMPDIR"' EXIT
+          curl -fsSL --retry 3 --retry-delay 2 -o "$TMPDIR/$ARCHIVE" \
+            "https://github.com/gitleaks/gitleaks/releases/download/v${VERSION}/${ARCHIVE}"
+          echo "${SHA256}  ${TMPDIR}/${ARCHIVE}" | sha256sum -c -
+          tar -xzf "$TMPDIR/$ARCHIVE" -C "$TMPDIR" gitleaks
+          "$TMPDIR/gitleaks" git --redact --no-banner -v .
+
+      - name: 9. skill-validator（MIT）による Agent Skills 標準仕様・リンク・トークン検査
+        run: |
+          set -euo pipefail
+          VERSION="1.8.0"
+          SHA256="a9b4cb3436682ff8d55dd0d164376c8479d35cb58c0adc3e93170fbde8baa04f"
+          ARCHIVE="skill-validator_${VERSION}_linux_amd64.tar.gz"
+          TMPDIR="$(mktemp -d)"
+          trap 'rm -rf "$TMPDIR"' EXIT
+          curl -fsSL --retry 3 --retry-delay 2 -o "$TMPDIR/$ARCHIVE" \
+            "https://github.com/agent-ecosystem/skill-validator/releases/download/v${VERSION}/${ARCHIVE}"
+          echo "${SHA256}  ${TMPDIR}/${ARCHIVE}" | sha256sum -c -
+          tar -xzf "$TMPDIR/$ARCHIVE" -C "$TMPDIR" skill-validator
+
+          run_sv() {
+            local label="$1"
+            shift
+            echo "=== skill-validator: ${label} ==="
+            set +e
+            "$TMPDIR/skill-validator" "$@"
+            local rc=$?
+            set -e
+            if [ "$rc" -eq 0 ]; then
+              echo "OK: ${label} はエラー・警告ともに 0 件です。"
+            elif [ "$rc" -eq 2 ]; then
+              echo "::warning::${label} で警告が検出されました（ADR-0002 方針により警告のみではブロックしません）。"
+            else
+              echo "::error::${label} で構造エラーまたは実行エラーが発生しました（exit ${rc}）。"
+              exit "$rc"
+            fi
+          }
+
+          run_sv "母艦スキル群 (skills/)" validate structure --allow-nested-paths=assets/agent-repo --emit-annotations skills/
+          run_sv "顧客テンプレートスキル群" validate structure --emit-annotations skills/make-sellable-agent/assets/agent-repo/skills/
+
+      - name: 10. Cisco skill-scanner（Apache-2.0）によるスキル静的セキュリティ検査
+        run: |
+          set -euo pipefail
+          TMPDIR="$(mktemp -d)"
+          trap 'rm -rf "$TMPDIR"' EXIT
+          python3 -m venv "$TMPDIR/venv"
+          "$TMPDIR/venv/bin/pip" install --no-cache-dir --quiet "cisco-ai-skill-scanner==2.3.3"
+          "$TMPDIR/venv/bin/skill-scanner" --version
+          "$TMPDIR/venv/bin/skill-scanner" scan-all skills/ \
+            --recursive \
+            --policy low-noise \
+            --fail-on-severity high \
+            --format table
+
