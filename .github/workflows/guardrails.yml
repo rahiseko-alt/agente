@@ -580,8 +580,9 @@ jobs:
               "skills/make-sellable-agent/references/1-interview.md": ["独立再調査", "使用スキル記録"],
               "skills/make-sellable-agent/references/4-check-and-package.md": ["段階移行ゲート"],
               "skills/make-sellable-agent/SKILL.md": ["使うスキルの宣言"],
-              "skills/dev-flow/SKILL.md": ["入口トリガー", "出口ゲート", "flow_gate.py", "計画立案", "スキル", "知見", "中間報告と追加確認", "モデル配分", "レビュー", "デバッグ"],
+              "skills/dev-flow/SKILL.md": ["入口トリガー", "出口ゲート", "flow_gate.py", "導入可否", "契約境界", "ランニングコスト", "フォルダ構成", "バージョン", "中間報告と追加確認", "バッドシナリオ", "コードのみブラインドテスト", "ブラウザのみブラインドテスト", "ロールバック", "オフボーディング"],
               "skills/grill-with-docs/SKILL.md": ["決定木", "フロンティア", "GLOSSARY.md", "共通認識の最終合意"],
+              "skills/orchestrate/SKILL.md": ["専任", "動的", "依存順", "失敗"],
           }
           errors = []
           for rel, words in checks.items():
