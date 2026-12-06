@@ -1,6 +1,6 @@
 # 段階2: 既存部品探しと構築
 
-この段階では、まず車輪の再発明を避けるために既存部品を探し、採否を `spec.md` に記録したうえで、`assets/agent-repo/` を複製して顧客専用エージェントを組み立てます。
+この段階では、まず車輪の再発明を避けるために既存部品を探し、採否を `spec.md` に記録したうえで、`assets/agent-repo/` を複製して「本体領域」と「顧客保護領域」を分けた専用エージェントを組み立てます。
 
 ## 手順 1: 既存部品を探す（作る前に必ず実施）
 
@@ -18,36 +18,52 @@
 
 `skills/make-sellable-agent/assets/agent-repo/` の中身一式を、`tailor/<顧客名>-<仕事名>/<エージェント名>/` へ丸ごと複製します。
 
-複製直後の構成：
-- `assets/agent-repo/AGENTS.md`
-- `assets/agent-repo/CLAUDE.md`
-- `assets/agent-repo/mcp-config.json`
-- `assets/agent-repo/docs/agent/handover.md`
-- `assets/agent-repo/skills/s/SKILL.md`
-- `assets/agent-repo/skills/f/SKILL.md`
+複製直後の構成（全 15 ファイル）：
+- `assets/agent-repo/AGENTS.md`（本体ルール：更新時差し替え対象）
+- `assets/agent-repo/CLAUDE.md`（入口案内 1 行）
+- `assets/agent-repo/VERSION`（版数管理：`1.0.0`）
+- `assets/agent-repo/CHANGELOG.md`（お客様向け変更履歴）
+- `assets/agent-repo/mcp-config.json`（【顧客保護領域】Google Drive 接続設定）
+- `assets/agent-repo/customer/settings.md`（【顧客保護領域】顧客ごとの設定・参照範囲・窓口）
+- `assets/agent-repo/customer/rules.md`（【顧客保護領域】2 回以上の注意を貯める自己改善ルール）
+- `assets/agent-repo/docs/agent/handover.md`（【顧客保護領域】引き継ぎメモ）
+- `assets/agent-repo/docs/manual/01-setup.md`（初回導入マニュアル）
+- `assets/agent-repo/docs/manual/02-daily-use.md`（日常操作マニュアル）
+- `assets/agent-repo/docs/manual/03-troubleshooting.md`（トラブル対処＆不具合連絡テンプレート）
+- `assets/agent-repo/docs/manual/04-update-guide.md`（安全アップデート手順書）
+- `assets/agent-repo/skills/s/SKILL.md`（開始スキル）
+- `assets/agent-repo/skills/f/SKILL.md`（終了スキル）
+- `assets/agent-repo/skills/doctor/SKILL.md`（自己診断「点検」スキル）
 
-## 手順 3: `mcp-config.json` を整える
+## 手順 3: `mcp-config.json` を整える（非エンジニア配慮の 2 パターン標準）
 
-1. **Google Drive 接続を標準で含める（最小権限の読み取り専用が既定）**:
-   - 標準既定として、`taylorwilsdon/google_workspace_mcp`（`uvx workspace-mcp --tool-tier core --tools drive --read-only`、MIT ライセンス・依存チェーンを含め GPL/AGPL なし）を維持する。
-   - OAuth 認証用 JSON ファイルはリポジトリやエージェントフォルダの外へ置き、`GOOGLE_CLIENT_SECRET_PATH` にパスを設定する案内を `README.md` に書く。
-   - **重要**: `CONTEXT.md` の `_Avoid_` に登録された廃止済みの旧 Google Drive MCP パッケージは一切使用しない。
-2. **書き込みや他サービス連携が必要な場合のみ権限を追加する**:
-   - ファイル更新や Google Docs / Sheets / Gmail 等の追加サービスが業務上必須な場合のみ、`spec.md` に理由を記録し、対象操作の事前確認ステップを業務スキルへ組み込んだうえで `--read-only` の解除や `--tools` へのサービス追加を行う。
-3. **Google 公式リモート Drive MCP への切替案内を併記する**:
-   - 顧客組織が Google Workspace Developer Preview（または一般提供後）を利用できる場合は、ローカル起動が不要な Google 公式リモート MCP（`https://drivemcp.googleapis.com/mcp/v1`、Streamable HTTP + OAuth 2.0）へ切り替えられる手順を `README.md` に併記する。
-4. `spec.md` で採用した他の公式 MCP 等があれば、同じ標準 JSON 形式で追加する。
-5. **生の APIキー・トークン・パスワード・秘密鍵ファイル本体は絶対に書き込まない**（利用者が自分の環境で設定するプレースホルダまたは空欄にする）。
-6. 接続口（公式MCPやAPI）が無い外部アプリ・Webサービスを扱う場合は、無理に独自スクレイピング等を作らず、**汎用的なブラウザ操作手順または利用者への手動操作案内**として業務スキルに落とし込む。
+非エンジニアが環境構築でつまずかないよう、`spec.md` で決めた方式に合わせて設定します：
 
-## 手順 4: 顧客側 `AGENTS.md` の設定箇所を埋める
+1. **パターンA（第一推奨・非エンジニア向け）: リモート MCP＋OAuth 2.1（ログインのみ）**
+   - 顧客組織が Google Workspace Developer Preview（または一般提供後）を使える場合は Google 公式リモート Drive MCP（`https://drivemcp.googleapis.com/mcp/v1`、Streamable HTTP + OAuth 2.0）を使います。
+   - または、`taylorwilsdon/google_workspace_mcp`（MIT）をこちら側の管理環境（Cloud Run 等）で `--transport streamable-http`・OAuth 2.1・`--tools drive --read-only` としてホストし、顧客へは接続先 URL だけを設定させます。
+   - **利点**: 顧客 PC への `uv` 導入や Google Cloud Console 操作が不要で、URL 登録と Google ログインだけで動き始めます。
+2. **パターンB（クラウド経由不可・ローカル完結が必要な顧客向け）: ローカル `workspace-mcp`**
+   - テンプレート既定の `taylorwilsdon/google_workspace_mcp`（`uvx workspace-mcp --tool-tier core --tools drive --read-only`、MIT・依存チェーンを含め GPL/AGPL なし）を維持します。
+   - OAuth 認証用 JSON ファイルは顧客フォルダの外に置き、`GOOGLE_CLIENT_SECRET_PATH` にパスを設定する手順を `docs/manual/01-setup.md` に明記します。
+   - 対応デスクトップアプリ専用のローカル配布が必要な場合は、`modelcontextprotocol/mcpb`（`.mcpb` バンドル形式、MIT / Apache-2.0）も検討できます（ただしアプリ非依存を保つため標準 `mcp-config.json` は残します）。
+3. **共通の安全ルール**:
+   - **重要**: `CONTEXT.md` の `_Avoid_` に登録された廃止済みの旧 Google Drive MCP パッケージは一切使用しません。
+   - 書き込みや Google Docs / Sheets / Gmail 等の追加サービスが業務上必須な場合のみ、`spec.md` に理由を記録し、対象操作の事前確認ステップを業務スキルへ組み込んだうえで `--read-only` の解除や `--tools` へのサービス追加を行います。
+   - **生の APIキー・トークン・パスワード・秘密鍵ファイル本体は絶対に書き込まない**（利用者が自分の環境で設定するプレースホルダまたは空欄にします）。
+4. `spec.md` で採用した他の公式 MCP 等があれば同じ標準 JSON 形式で追加し、接続口が無い外部アプリは汎用的なブラウザ操作手順または手動操作案内として業務スキルへ落とし込みます。
 
-複製した `<エージェント名>/AGENTS.md` の上部にある「顧客ごとの設定」欄に、以下を1か所へ集約して記入します：
+## 手順 4: `customer/settings.md` の設定箇所を埋める
 
-- 顧客名・エージェントの目的
-- Google Drive の参照先フォルダ名（指定外は検索しない旨）
+顧客保護領域の `<エージェント名>/customer/settings.md` に、以下を記入します（`AGENTS.md` 本体は汎用ルールのまま保ち、将来のアップデートで顧客設定が消えないようにします）：
+
+- 顧客名・担当業務
+- Google Drive 接続方式（パターンA／B）と参照先フォルダ名（指定外検索禁止）
 - 文体・ルール・避ける表現
 - 取り消せない操作の確認ポイント
+- 問い合わせ窓口・受付時間
+
+`customer/rules.md` は初期状態のまま残し、`VERSION` が `1.0.0` であることを確認します。
 
 ## 手順 5: 業務スキル `skills/<動詞-ing>/SKILL.md` を作る
 
@@ -55,23 +71,28 @@
 
 必ず満たすべき条件：
 
-1. **YAML フロントマター**（`name`、`description`）を付ける。
+1. **YAML フロントマター**（`name`、`description`）を付ける（`name` はフォルダ名と一致させる）。
 2. **500行未満**に収め、読みやすく簡潔にする。
 3. **番号付き手順**（1. 〜 2. 〜 3. 〜）で迷わずたどれる構成にする。
 4. **手順の冒頭に Google Drive 参照原則**を明記する：
    - 顧客資料の本文をエージェントのフォルダ内に保存・複製しないこと
-   - 指定された Google Drive フォルダ・ファイル以外は検索しないこと
+   - `customer/settings.md` で指定された Google Drive フォルダ・ファイル以外は検索しないこと
 5. **接続口が無い道具の扱い**: 専用接続が無いツールは、汎用的なブラウザ操作または利用者へコピー＆ペースト・操作手順を案内する形にする（特定AIツール専用の拡張機能名や固有コマンドに依存しない）。
 6. **取り消せない操作の事前確認**: 送信・確定・削除・共有・公開の前に、必ず下書きや対象内容を表示して「実行してよろしいですか？」と確認するステップを入れる。
 7. **「要確認」の出力ルール**: 情報が足りない項目や推測で補った箇所は、隠さず必ず「【要確認】理由：〇〇」と明記して出力する。
 
-## 手順 6: 説明書・規約・ライセンスを作成する
+## 手順 6: 説明書・マニュアル4点・規約・ライセンスを具体化する
 
-`<エージェント名>/` 直下に次の3ファイルを作成します：
+`<エージェント名>/` 配下の以下ファイルを顧客案件に合わせて整えます：
 
-1. **`README.md`**: 非エンジニアの顧客向けに、「このエージェントでできること」「使い始め方（Windows / Mac 対応）」「Google Drive 接続の初期設定（既定の `workspace-mcp` 認証ファイル設定、および Google 公式リモート Drive MCP への切替案内）」「普段の合図（`s` で開始・業務依頼・`f` で終了）」「推奨AIモデル（標準上位〜バランス型以上を推奨。超軽量・極端に古いモデルは事前確認漏れが起きやすいため非推奨）」「困ったときの見方」を平易な日本語で書く。
-2. **`PRIVACY.md`**: 顧客資料の本文をローカルに複製保存しない方針、指定外フォルダを検索しない方針、秘密情報を保存しない方針、取り消せない操作の確認方針を明記する。
-3. **`LICENSE`**: MIT License の全文を配置する（権利者名・年号を埋める。ただし他者のコードを流用していない部分の標準ライセンスとして記載し、採用 OSS のライセンスと矛盾させない）。
+1. **`README.md`**: 非エンジニアの顧客向けに、「このエージェントでできること」「最初に開くマニュアル（`docs/manual/manual.html` または `docs/manual/01-setup.md`）」「普段の合図（`s` で開始・`点検` で診断・`f` で終了）」「推奨AIモデル（標準上位〜バランス型以上推奨・超軽量非推奨）」「困ったときの窓口」を平易にまとめる。
+2. **`docs/manual/01-setup.md` 〜 `04-update-guide.md`**:
+   - `01-setup.md` は `spec.md` で選んだ接続方式（パターンA／B）に合わせて不要な迷いを減らす。
+   - `02-daily-use.md` の「そのままコピーして使える依頼文例」をこの案件の具体例へ書き換える。
+   - `03-troubleshooting.md`・`04-update-guide.md` の連絡先・フォルダ名が `customer/settings.md` と一致していることを確認する。
+3. **`CHANGELOG.md`**: `1.0.0` の日付と初回納品内容を記入する。
+4. **`PRIVACY.md`**: 顧客資料の本文をローカルに複製保存しない方針、指定外フォルダを検索しない方針、秘密情報を保存しない方針、取り消せない操作の確認方針を明記する。
+5. **`LICENSE`**: MIT License の全文を配置する（権利者名・年号を埋める。採用 OSS のライセンスと矛盾させない）。
 
 ## 手順 7: 構成セルフチェックと進捗更新
 
