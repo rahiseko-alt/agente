@@ -566,3 +566,25 @@ jobs:
             --fail-on-severity high \
             --format table
 
+      - name: 11. 調査・スキル記録ルールが手順書から消えていないかのチェック
+        run: |
+          python3 - <<'PY'
+          import sys
+          from pathlib import Path
+          checks = {
+              "skills/make-sellable-agent/references/2-build.md": ["探し方の固定手順", "独立再調査", "ページの種類ごとの取り方"],
+              "skills/make-sellable-agent/references/1-interview.md": ["独立再調査", "使用スキル記録"],
+              "skills/make-sellable-agent/references/4-check-and-package.md": ["段階移行ゲート"],
+              "skills/make-sellable-agent/SKILL.md": ["使うスキルの宣言"],
+          }
+          errors = []
+          for rel, words in checks.items():
+              t = Path(rel).read_text(encoding="utf-8")
+              for w in words:
+                  if w not in t:
+                      errors.append(f"{rel}: 必須の記述『{w}』がありません。")
+          if errors:
+              print("\n".join("ERROR: " + e for e in errors))
+              sys.exit(1)
+          print("OK: 調査・スキル記録ルールの存在を確認しました。")
+          PY

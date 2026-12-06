@@ -4,6 +4,14 @@
 
 **注意**: この段階の合格はあくまで**「開発完了」**です。ZIP を作ったら必ず段階 5（`references/5-handoff-and-uat.md`）へ進み、顧客環境で動かして受入確認を得て**「案件完了」**にしてください。
 
+## 手順 0: 段階移行ゲート（機械チェック・省略不可）
+
+段階3以降へ進む前と、ZIP作成の前に、次を1回で実行します。1つでも失敗したら先へ進みません。
+
+```
+python3 -c "import sys,pathlib;d=pathlib.Path('tailor/<顧客名>-<仕事名>');s=(d/'spec.md').read_text(encoding='utf-8');p=(d/'progress.md').read_text(encoding='utf-8');e=[];e+=['spec.md: 独立再調査が未実施'] if '独立再調査**: 実施済み' not in s else [];e+=['spec.md: 探した場所と未確認の記録が無い'] if '探した場所と未確認' not in s else [];e+=['progress.md: 使用スキル記録が空'] if '使用スキル記録' not in p or '(例:' in p.split('使用スキル記録')[1].split('##')[0] and p.split('使用スキル記録')[1].split('##')[0].count('- ')<2 else [];print('\n'.join(e) or 'OK');sys.exit(1 if e else 0)"
+```
+
 ## 手順 1: 母艦の照合レビューを実行する
 
 まず、母艦の `skills/code-review/SKILL.md` を使って `<エージェント名>/` 一式を点検し、`CONTEXT.md` や `docs/adr/` に反する箇所がないか確認します。
