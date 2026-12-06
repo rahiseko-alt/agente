@@ -13,7 +13,7 @@
 - **決めたこと**:
   - 要望ヒアリングは誘導・実例・おすすめ案なしで白紙、技術・運用の分岐点だけ選択肢と推奨案付き（AGENTS.md・grill-with-docs・1-interview.md・CONTEXT.md を更新）。
   - OSS調査を固定手順化（探す場所4つ・検索語3つ・候補3つ・独立再調査・ページ別の取り方）。段階1〜5を1ステップずつ進め、`skills/make-sellable-agent/scripts/gate.py` で段階ゲート検査、`guardrails.yml` 11番で手順書の消失を検査。案件を仕立てる依頼は最初に手順書とグリルを読む入口の合図を AGENTS.md に追加。
-  - 動画クリエイター向け `video-editing-assist-agent` v1.0.0は独立した非公開リポジトリ `rahiseko-alt/video-editing-assist-agent`（母艦と無関係）に出した。段階1〜4は実施済みだが、新ゲートでは不合格（グリル使用記録・独立再調査・探した場所の記録・独立採点記録が未記載）。制作記録（spec.md・evals・acceptance.md・ZIP）は母艦の `tailor/`（Git管理外）にあり、保存先が未決定。母艦の手順書は「案件フォルダは母艦の外に作る」に修正済み。
+  - 動画クリエイター向け `video-editing-assist-agent` v1.0.0は独立した非公開リポジトリ `rahiseko-alt/video-editing-assist-agent`（母艦と無関係）に出した。段階1〜4は実施済みだが、新ゲートでは不合格（グリル使用記録・独立再調査・探した場所の記録・独立採点記録が未記載）。制作記録（spec.md・evals・acceptance.md・ZIP）は独立した非公開リポジトリ `rahiseko-alt/video-editing-assist-build-records` に保存済み（母艦の `tailor/` の写しは不要）。母艦の手順書は「案件フォルダは母艦の外に作る」に修正済み。
 - **次にやること**:
   - 案件の記録を事実どおり書き足し、独立再調査（未確認のPyPI・MCP一覧・公式レジストリ）を別の調査役で行い、ゲートを通す。
   - 調査で出た `faster-whisper` / `whisper.cpp`（文字起こし）、`srt`（MIT、`pysrt` は GPL で不採用）を設計に足すか利用者と決める。
