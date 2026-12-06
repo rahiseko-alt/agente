@@ -89,7 +89,7 @@ jobs:
           from pathlib import Path
 
           root = Path(".")
-          exclude_dirs = {".git", "tailor", "node_modules"}
+          exclude_dirs = {".git", "node_modules"}
           exclude_files = {".github/workflows/guardrails.yml"}
           allowed_env_names = {".env.example", ".env.sample", ".env.template"}
 
@@ -169,7 +169,7 @@ jobs:
           from pathlib import Path
 
           root = Path(".")
-          exclude_dirs = {".git", "stock", "tailor", "node_modules"}
+          exclude_dirs = {".git", "stock", "node_modules"}
           exclude_files = {".github/workflows/guardrails.yml"}
 
           forbidden_patterns = [
@@ -262,7 +262,7 @@ jobs:
               sys.exit(0)
 
           root = Path(".")
-          exclude_dirs = {".git", "tailor", "node_modules"}
+          exclude_dirs = {".git", "node_modules"}
           exclude_files = {"CONTEXT.md", ".github/workflows/guardrails.yml"}
 
           errors = []
@@ -426,7 +426,7 @@ jobs:
           from pathlib import Path
 
           root = Path(".")
-          exclude_dirs = {".git", "tailor", "node_modules"}
+          exclude_dirs = {".git", "node_modules"}
 
           skill_files = []
           for dirpath, dirnames, filenames in os.walk(root):
