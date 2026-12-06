@@ -2,7 +2,7 @@
 
 - **作成日**: 2026-12-05
 - **関連 ADR**: `docs/adr/0005-delivery-lifecycle-and-orchestration.md`
-- **目的**: 「開発完了（ZIP作成）」から一歩進め、顧客導入・受入確認（案件完了）・顧客保護領域を守った差分アップデート・マニュアル 4 点＋自己診断 `doctor`・agente側並列オーケストレーション標準（`skills/orchestrate/`）を整備する。
+- **目的**: 「開発完了（ZIP作成）」から一歩進め、顧客導入・受入確認（案件完了）・顧客保護領域を守った差分アップデート・マニュアル 4 点＋自己診断 `doctor`・agente並列オーケストレーション標準（`skills/orchestrate/`）を整備する。
 
 ## 実施内容
 
@@ -11,7 +11,7 @@
 2. **`skills/make-sellable-agent/` の 6 段階化**
    - `SKILL.md` および `references/1-interview.md`〜`4-check-and-package.md` を更新し、`5-handoff-and-uat.md`（段階 5：導入・UAT＝案件完了）と `6-maintenance-and-updates.md`（段階 6：3 区分トリアージ・回帰テスト・差分アップデート ZIP）を新設する（旧 `5-improve-in-use.md` は統合削除）。
    - Google Drive 接続の 2 パターン標準（リモート MCP＋OAuth 2.1 第一推奨／ローカル `workspace-mcp`）および `promptfoo`・`@modelcontextprotocol/inspector`（MIT）の装備手順を組み込む。
-3. **agente側の並列オーケストレーション標準と関連文書更新**
+3. **agenteの並列オーケストレーション標準と関連文書更新**
    - `skills/orchestrate/SKILL.md` を新設し、`AGENTS.md`、`skills/code-review/SKILL.md`、`README.md`、`.github/workflows/guardrails.yml`（必須 38 ファイル）、`docs/agents/handover-archive.md`、`docs/agents/handover.md`（最新 3 件維持）を更新する。
 
 ## 検証方法
