@@ -9,7 +9,7 @@
 段階3以降へ進む前と、ZIP作成の前に、次を1回で実行します。1つでも失敗したら先へ進みません。
 
 ```
-python3 -c "import sys,pathlib;d=pathlib.Path('tailor/<顧客名>-<仕事名>');s=(d/'spec.md').read_text(encoding='utf-8');p=(d/'progress.md').read_text(encoding='utf-8');e=[];e+=['spec.md: 独立再調査が未実施'] if '独立再調査**: 実施済み' not in s else [];e+=['spec.md: 探した場所と未確認の記録が無い'] if '探した場所と未確認' not in s else [];e+=['progress.md: 使用スキル記録が空'] if '使用スキル記録' not in p or '(例:' in p.split('使用スキル記録')[1].split('##')[0] and p.split('使用スキル記録')[1].split('##')[0].count('- ')<2 else [];print('\n'.join(e) or 'OK');sys.exit(1 if e else 0)"
+python3 -c "import sys,pathlib;d=pathlib.Path('<案件フォルダ>');s=(d/'spec.md').read_text(encoding='utf-8');p=(d/'progress.md').read_text(encoding='utf-8');e=[];e+=['spec.md: 独立再調査が未実施'] if '独立再調査**: 実施済み' not in s else [];e+=['spec.md: 探した場所と未確認の記録が無い'] if '探した場所と未確認' not in s else [];e+=['progress.md: 使用スキル記録が空'] if '使用スキル記録' not in p or '(例:' in p.split('使用スキル記録')[1].split('##')[0] and p.split('使用スキル記録')[1].split('##')[0].count('- ')<2 else [];print('\n'.join(e) or 'OK');sys.exit(1 if e else 0)"
 ```
 
 ## 手順 1: 母艦の照合レビューを実行する
@@ -45,16 +45,16 @@ python3 -c "import sys,pathlib;d=pathlib.Path('tailor/<顧客名>-<仕事名>');
 
 1. **HTML マニュアル作成（`docs/manual/manual.html`）**:
    - 非エンジニアが `.md` ファイルを開きにくい環境でも迷わないよう、`<エージェント名>/docs/manual/` 内の 4 つのマニュアル（`01-setup`〜`04-update-guide`）と業務別の依頼文例を 1 枚の綺麗な単体 HTML（CSS/JS 完結・外部通信なし・図解フローつき）にまとめた `docs/manual/manual.html` を生成する。
-2. **受入確認書の準備（`tailor/<顧客名>-<仕事名>/acceptance.md`）**:
+2. **受入確認書の準備（`<案件フォルダ>/acceptance.md`）**:
    - `references/5-handoff-and-uat.md` のひな形を使って `acceptance.md` を作成し、段階 5 ですぐ使える状態にする。
 
 ## 手順 4: 初回納品用 ZIP を作成する
 
-`tailor/<顧客名>-<仕事名>/<エージェント名>/` を固め、テスト用の `evals/` や OS 不要ファイル（`.DS_Store`、`Thumbs.db`、`.env*`、`node_modules`）は**必ず除外**します。出力先は `tailor/<顧客名>-<仕事名>/<エージェント名>-v1.0.0.zip`（または `<エージェント名>.zip`）とします。
+`<案件フォルダ>/<エージェント名>/` を固め、テスト用の `evals/` や OS 不要ファイル（`.DS_Store`、`Thumbs.db`、`.env*`、`node_modules`）は**必ず除外**します。出力先は `<案件フォルダ>/<エージェント名>-v1.0.0.zip`（または `<エージェント名>.zip`）とします。
 
 ### macOS / Linux の手順
 
-作業対象フォルダの親（`tailor/<顧客名>-<仕事名>/`）で実行します：
+作業対象フォルダの親（`<案件フォルダ>/`）で実行します：
 
 ```bash
 zip -r "<エージェント名>-v1.0.0.zip" "<エージェント名>" \
