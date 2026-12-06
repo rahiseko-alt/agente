@@ -549,7 +549,7 @@ jobs:
             fi
           }
 
-          run_sv "母艦スキル群 (skills/)" validate structure --allow-nested-paths=assets/agent-repo --emit-annotations skills/
+          run_sv "agenteスキル群 (skills/)" validate structure --allow-nested-paths=assets/agent-repo --emit-annotations skills/
           run_sv "顧客テンプレートスキル群" validate structure --emit-annotations skills/make-sellable-agent/assets/agent-repo/skills/
 
       - name: 10. Cisco skill-scanner（Apache-2.0）によるスキル静的セキュリティ検査

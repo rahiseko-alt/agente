@@ -6,7 +6,7 @@
 
 ## 背景
 
-母艦のツール・モデル・OS非依存（ADR-0001〜0003）とライセンス基準（MIT / Apache-2.0 等の安全な OSS 優先、ライセンス不明・GPL/AGPL 同梱禁止）を維持したまま基盤をさらに強化するため、既存構成の棚卸しと OSS 調査を行った結果、次の3つの課題が判明した。
+agenteのツール・モデル・OS非依存（ADR-0001〜0003）とライセンス基準（MIT / Apache-2.0 等の安全な OSS 優先、ライセンス不明・GPL/AGPL 同梱禁止）を維持したまま基盤をさらに強化するため、既存構成の棚卸しと OSS 調査を行った結果、次の3つの課題が判明した。
 
 1. **納品テンプレートの Google Drive MCP が廃止済みパッケージだった**: 既定の `mcp-config.json` に記載されていた旧参照パッケージは開発終了（アーカイブ・非推奨）となっており、セキュリティ修正が提供されないうえ、AI が過去の学習記憶から同じ旧パッケージを選び続ける問題も知られていた。
 2. **秘密情報検査の網羅性不足**: 既存の自作検査は特定パターンの最新ファイルのみを対象としており、過去コミット履歴に残った認証情報や多様なキー形式の検出には専用の秘密情報スキャナが必要だった。
@@ -28,7 +28,7 @@
 1. **ステップ 8: `gitleaks/gitleaks` 本体 CLI `v8.30.1`（MIT）による全履歴スキャン**
    - `actions/checkout@v4` に `fetch-depth: 0` を指定し、公式アーカイブを SHA-256 検証のうえ実行して全コミット履歴の秘密情報混入をブロックする。
 2. **ステップ 9: `agent-ecosystem/skill-validator` `v1.8.0`（MIT）による Agent Skills 標準検査**
-   - 母艦 `skills/`（`--allow-nested-paths=assets/agent-repo` 指定）と顧客テンプレート配下 `skills/make-sellable-agent/assets/agent-repo/skills/` の両方を検査する。
+   - agente `skills/`（`--allow-nested-paths=assets/agent-repo` 指定）と顧客テンプレート配下 `skills/make-sellable-agent/assets/agent-repo/skills/` の両方を検査する。
    - 構造エラー・閉じ忘れコードブロック・リンク切れ（exit 1/3）は強制ブロックし、警告（exit 2）は ADR-0002 の境界方針に従い `::warning` 通知のみで通過させる。
 3. **ステップ 10: `cisco-ai-defense/skill-scanner` `2.3.3`（Apache-2.0）による静的セキュリティ検査**
    - 外部 LLM API キーを必須としない静的解析モード（`scan-all skills/ --recursive --policy low-noise --fail-on-severity high`）で、情報抜き取りや危険な指示パターンを検査し、HIGH 以上または設定エラーをブロックする。

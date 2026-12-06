@@ -12,9 +12,9 @@
 python3 -c "import sys,pathlib;d=pathlib.Path('<案件フォルダ>');s=(d/'spec.md').read_text(encoding='utf-8');p=(d/'progress.md').read_text(encoding='utf-8');e=[];e+=['spec.md: 独立再調査が未実施'] if '独立再調査**: 実施済み' not in s else [];e+=['spec.md: 探した場所と未確認の記録が無い'] if '探した場所と未確認' not in s else [];e+=['progress.md: 使用スキル記録が空'] if '使用スキル記録' not in p or '(例:' in p.split('使用スキル記録')[1].split('##')[0] and p.split('使用スキル記録')[1].split('##')[0].count('- ')<2 else [];print('\n'.join(e) or 'OK');sys.exit(1 if e else 0)"
 ```
 
-## 手順 1: 母艦の照合レビューを実行する
+## 手順 1: agenteの照合レビューを実行する
 
-まず、母艦の `skills/code-review/SKILL.md` を使って `<エージェント名>/` 一式を点検し、`CONTEXT.md` や `docs/adr/` に反する箇所がないか確認します。
+まず、agenteの `skills/code-review/SKILL.md` を使って `<エージェント名>/` 一式を点検し、`CONTEXT.md` や `docs/adr/` に反する箇所がないか確認します。
 
 ## 手順 2: 開発完了チェックリスト（全項目合格が必須）
 

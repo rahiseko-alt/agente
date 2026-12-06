@@ -1,6 +1,6 @@
-# AGENTS.md — 顧客専用エージェント仕立て母艦の運用ルール
+# AGENTS.md — 顧客専用エージェント仕立てリポジトリ（agente）の運用ルール
 
-このリポジトリは、特定のAIツール（Antigravity、Claude Code、Cursor、Codex 等）・AIモデル・OS（Windows / macOS / Linux）に依存せず、非エンジニアの顧客向けに「そのまま渡してすぐ使える専用エージェント」を仕立てるための母艦です。
+このリポジトリは、特定のAIツール（Antigravity、Claude Code、Cursor、Codex 等）・AIモデル・OS（Windows / macOS / Linux）に依存せず、非エンジニアの顧客向けに「そのまま渡してすぐ使える専用エージェント」を仕立てるためのagenteです。
 
 ## 最初に必ず開くファイル
 
@@ -44,7 +44,7 @@
 
 **入口の合図**: 「顧客向けエージェントを作る」「案件を仕立てる」「新規案件」「要件定義」「ヒアリング」の依頼が来たら、最初の質問より前に必ず `skills/make-sellable-agent/SKILL.md` と、段階1の `skills/grill-with-docs/SKILL.md` を開いて読みます。以降は段階ごとに `skills/make-sellable-agent/scripts/gate.py` のゲートを通してから次へ進みます（ゲート未通過で次の段階に進まない）。
 
-顧客向けの専用エージェントや母艦内の機能を制作するときは、次の流れで進めます（顧客案件一式を仕立てるときは `skills/make-sellable-agent/SKILL.md` を起点にし、母艦側で複数作業を安全に分担したいときは `skills/orchestrate/SKILL.md` に従って指揮者＋2〜3役のサブで進めます）。
+顧客向けの専用エージェントやagente内の機能を制作するときは、次の流れで進めます（顧客案件一式を仕立てるときは `skills/make-sellable-agent/SKILL.md` を起点にし、agente側で複数作業を安全に分担したいときは `skills/orchestrate/SKILL.md` に従って指揮者＋2〜3役のサブで進めます）。
 
 1. **要件定義**: `skills/grill-with-docs/SKILL.md` を使い、要望ヒアリングは誘導・実例なしで白紙から聞き取り、技術・運用の分岐点（接続方式・確認境界・受入条件・保守窓口）は1回2問・推奨案付きで詰めて合意内容をドキュメントに残す。
 2. **既存部品探し**: 公式MCP・API・安全な OSS を調査し、採否理由を `spec.md` に記録する。
