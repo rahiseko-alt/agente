@@ -773,7 +773,8 @@
       document.getElementById("stageTag").textContent = (custom && custom.tag) || st.tag;
       document.getElementById("stageTitle").textContent = (custom && custom.title) || st.title;
       document.getElementById("stageSub").textContent = (custom && custom.sub) || st.sub;
-      document.body.classList.toggle("stage-focus", st.focus);
+      const shouldFocus = custom && custom.keepChatOpen ? false : st.focus;
+      document.body.classList.toggle("stage-focus", shouldFocus);
       document.getElementById("doneAction").classList.toggle("visible", key === "done");
       document.querySelectorAll("[data-mode]").forEach((b) => {
         b.classList.toggle("active", b.dataset.mode === key);
@@ -794,10 +795,27 @@
 
     const chatHistory = [];
     let liveBackendAvailable = false;
+    let currentStageKey = "idle";
     const SYS_PROMPT =
-      "あなたは非エンジニア向けに専用エージェントや業務システムを仕立てる制作AIです。" +
-      "専門用語を避け、平易な日本語で結論から短く答えてください。" +
-      "ヒアリングの質問は1回2問まで・1問2行以内で簡潔に聞いてください。";
+      "あなたは非エンジニア向けに専用エージェントや業務システムを仕立てる制作AI（agente）です。\n" +
+      "専門用語を避け、平易な日本語で結論から短く答えてください。\n" +
+      "【厳守する進め方】\n" +
+      "- 最初の1言でいきなり構築・完了してはいけません。必ずステップを順に踏んで会話しながら進めてください。\n" +
+      "- ヒアリング質問は1回2問まで・1問2行以内で簡潔に聞いてください。\n" +
+      "- すべての返答の1行目に、現在の工程を表すタグを必ず1つだけ付けてください（ユーザーには自動非表示になります）：\n" +
+      "  [STAGE:idle]       = ヒアリング中（要望・条件を聞いている段階。最初に必ずここから始める）\n" +
+      "  [STAGE:thinking]   = 探索・要件整理・設計提案中（条件が揃い、設計や構成を提案して合意を取る段階）\n" +
+      "  [STAGE:running]    = 0から構築・実装中（設計合意のあと、実際にコードや仕組みを作っている段階）\n" +
+      "  [STAGE:verifying]  = デバッグ・安全検証中（作った内容のテスト・不具合チェック・修正をしている段階）\n" +
+      "  [STAGE:done]       = 全工程完了（検証まで終わり、完成物を提示する最終段階）";
+
+    function parseStageFromReply(raw) {
+      const m = raw.match(/^\s*\[STAGE:(idle|thinking|running|verifying|done)\]\s*/i);
+      if (m) {
+        return { stage: m[1].toLowerCase(), cleanText: raw.slice(m[0].length).trim() };
+      }
+      return { stage: null, cleanText: raw.trim() };
+    }
 
     function getSavedKey() {
       try {
@@ -836,7 +854,7 @@
             ? baseUrl || "https://openrouter.ai/api/v1/chat/completions"
             : "https://api.openai.com/v1/chat/completions";
         const msgs = [{ role: "system", content: SYS_PROMPT }];
-        chatHistory.slice(-10).forEach((t) => msgs.push({ role: t.role === "user" ? "user" : "assistant", content: t.text }));
+        chatHistory.slice(-12).forEach((t) => msgs.push({ role: t.role === "user" ? "user" : "assistant", content: t.text }));
         msgs.push({ role: "user", content: text });
         const r = await fetch(endpoint, {
           method: "POST",
@@ -848,7 +866,7 @@
         return ((d.choices && d.choices[0] && d.choices[0].message && d.choices[0].message.content) || "").trim();
       }
       // Google Gemini direct browser API
-      const contents = chatHistory.slice(-10).map((t) => ({
+      const contents = chatHistory.slice(-12).map((t) => ({
         role: t.role === "user" ? "user" : "model",
         parts: [{ text: t.text }],
       }));
@@ -880,9 +898,14 @@
           });
           const data = await res.json();
           chatHistory.push({ role: "user", text });
-          const reply = data.reply || data.error || "（応答を取得できませんでした）";
-          chatHistory.push({ role: "ai", text: reply });
-          addMsg("ai", reply);
+          const rawReply = data.reply || data.error || "（応答を取得できませんでした）";
+          const { stage, cleanText } = parseStageFromReply(rawReply);
+          chatHistory.push({ role: "ai", text: cleanText });
+          if (stage) {
+            currentStageKey = stage;
+            setStage(stage, { keepChatOpen: true });
+          }
+          addMsg("ai", cleanText);
           return;
         } catch (err) {
           addMsg("ai", `通信エラー: ${err.message}`);
@@ -893,40 +916,35 @@
       // 2. Direct browser AI call (GitHub Pages / any external browser on any PC!)
       const { provider, baseUrl, model, key } = getSavedKey();
       if (key) {
-        const isBuild = /進め|作っ|構築|実装|直し|修正|検証|テスト|おｋ|おk|はい|ご|^go$|^ok$/i.test(text);
-        setStage(isBuild ? "running" : "thinking", {
-          tag: isBuild ? "CONSTRUCTING" : "EXPLORING",
-          title: isBuild ? "0から構築・生成中" : "探索・要件整理中",
+        // While waiting for AI reply, gently animate current stage (never jump ahead to build!)
+        const pendingStage = currentStageKey === "idle" ? "thinking" : currentStageKey;
+        setStage(pendingStage, {
+          tag: pendingStage === "thinking" ? "THINKING" : STAGES[pendingStage].tag,
+          title: "AIが回答を考えています...",
+          sub: "現在の工程に合わせて内容を整理中",
+          keepChatOpen: true,
         });
         try {
-          const reply = await callDirectBrowserAI(text, provider, model, key, baseUrl);
+          const rawReply = await callDirectBrowserAI(text, provider, model, key, baseUrl);
+          const { stage, cleanText } = parseStageFromReply(rawReply);
+          const nextStage = stage || currentStageKey;
+          currentStageKey = nextStage;
           chatHistory.push({ role: "user", text });
-          chatHistory.push({ role: "ai", text: reply });
-          if (isBuild) {
-            setStage("verifying", { tag: "DEBUGGING // QA", title: "レーザー走査・最終チェック中" });
-            timers.push(setTimeout(() => {
-              setStage("done", { tag: "COMPLETED", title: "完了しました" });
-              addMsg("ai", reply);
-            }, 1400));
-          } else {
-            setStage("idle");
-            addMsg("ai", reply);
-          }
+          chatHistory.push({ role: "ai", text: cleanText });
+          // Switch WebGL scene strictly to the real AI's declared stage, keeping chat open so conversation continues smoothly
+          setStage(nextStage, { keepChatOpen: true });
+          addMsg("ai", cleanText);
           return;
         } catch (err) {
-          setStage("idle");
+          setStage(currentStageKey, { keepChatOpen: true });
           addMsg("ai", `AI接続エラー: ${err.message}（右上の「⚙ AIキー設定」を確認してください）`);
           return;
         }
       }
 
-      // 3. No key yet -> guide user to top-right key button (and allow stage preview)
-      if (/進|おｋ|ok|はい|ご|go|スタート/i.test(text)) {
-        playFullPipeline();
-      } else {
-        setStage("idle");
-        addMsg("ai", "右上の「⚙ AIキー設定」でモデル（Gemini 4 Neon 等）と API キーを保存すると、この画面でそのまま本物のAIと会話＆構築できます。");
-      }
+      // 3. No key yet -> guide user to top-right key button
+      setStage("idle", { keepChatOpen: true });
+      addMsg("ai", "右上の「⚙ AIキー設定」でモデル（Gemini 4 Neon 等）と API キーを保存すると、会話しながら各ステップ（ヒアリング→探索→0から構築→デバッグ→完成）が WebGL と連動して進みます。");
     }
 
     // Key settings modal wiring
