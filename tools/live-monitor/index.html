@@ -483,10 +483,28 @@
       .step-conn { width: 8px; }
       .chat-stage { width: min(340px, 44vw); }
     }
+    #embedStage {
+      position: fixed;
+      inset: 0;
+      width: 100%;
+      height: 100%;
+      z-index: 1;
+      display: none;
+      background: #04060b;
+    }
+    #embedStage.active { display: block; }
+    #embedStage iframe, #embedStage spline-viewer, #embedStage canvas, #embedStage > div {
+      width: 100%;
+      height: 100%;
+      border: 0;
+      display: block;
+    }
+    .modal-box { max-height: 90vh; overflow-y: auto; }
   </style>
 </head>
 <body>
   <div id="stage3d"></div>
+  <div id="embedStage"></div>
 
   <header class="topbar">
     <div class="brand-spacer">
@@ -513,7 +531,7 @@
     </nav>
 
     <div class="top-actions">
-      <button type="button" class="key-btn" id="btnKeySettings">⚙ AI・Drive設定</button>
+      <button type="button" class="key-btn" id="btnKeySettings">⚙ 設定</button>
     </div>
   </header>
 
@@ -542,9 +560,9 @@
   </div>
 
   <!-- Settings Modal -->
-  <div class="modal-backdrop" id="keyModal" role="dialog" aria-modal="true" aria-label="AI・Drive設定">
+  <div class="modal-backdrop" id="keyModal" role="dialog" aria-modal="true" aria-label="設定">
     <div class="modal-box">
-      <h3>ブラウザ内 AI・Googleドライブ接続設定</h3>
+      <h3>AI・Googleドライブ・映像エンジン設定</h3>
       <p>入力したキーはこのブラウザ内（localStorage）だけに保存され、GitHub や外部中継サーバには一切送信されません。</p>
       <label for="aiProvider">AIプロバイダ</label>
       <select id="aiProvider">
@@ -582,6 +600,24 @@
       <label for="gdriveClientId">Googleドライブ連携用 OAuthクライアントID（任意・読み取り専用）</label>
       <input type="text" id="gdriveClientId" placeholder="xxxx.apps.googleusercontent.com" autocomplete="off">
       <div class="key-hint">※ 承認済みJavaScript生成元：<code>https://rahiseko-alt.github.io</code></div>
+
+      <label for="visualEngine" style="margin-top:14px;padding-top:10px;border-top:1px solid rgba(148,163,184,0.16);">映像エンジン（8工程と自動連動）</label>
+      <select id="visualEngine">
+        <option value="builtin">内蔵3D（AIロボ装備・pmndrs AgX）</option>
+        <option value="unicorn">Unicorn Studio（プロジェクトID / JSON URL）</option>
+        <option value="spline">Spline（.splinecode / my.spline.design URL）</option>
+        <option value="rive">Rive（.riv URL・State Machine 連動）</option>
+      </select>
+      <div id="visualSrcWrap" style="display:none;">
+        <label for="visualSrc" id="visualSrcLabel">シーンID または URL</label>
+        <input type="text" id="visualSrc" placeholder="例: Unicorn Project ID / https://prod.spline.design/.../scene.splinecode / https://.../anim.riv" autocomplete="off">
+        <div id="riveSmWrap" style="display:none;">
+          <label for="riveStateMachine">Rive State Machine 名（任意・空欄なら既定）</label>
+          <input type="text" id="riveStateMachine" placeholder="例: State Machine 1" autocomplete="off">
+        </div>
+        <div class="key-hint" id="visualHint">※ 外部エンジン使用時は内蔵3Dを自動停止するため超軽量に動作します。</div>
+      </div>
+
       <div class="modal-actions">
         <button type="button" class="del-btn" id="btnClearKey">キー削除</button>
         <button type="button" id="btnCloseKey">閉じる</button>
@@ -1056,91 +1092,114 @@
     scene.add(studioRoot);
 
     // =========================================================================
-    // HERO SOLO CRYSTAL CORE (48-Facet Brilliant-Cut Diamond + Real RGB Dispersion!)
+    // HERO BARE-BONES HUMBLE AI ROBOT (貧相なAIロボ → 武器・装甲パーツを装備していく！)
     // =========================================================================
-    const coreAnchor = new THREE.Vector3(0.0, -0.55, 1.8);
+    const coreAnchor = new THREE.Vector3(0.0, -1.05, 1.8);
     const coreGroup = new THREE.Group();
     coreGroup.position.copy(coreAnchor);
     studioRoot.add(coreGroup);
 
-    // Inner blazing HDR energy filament (unclamped > 1.0 -> creamy pmndrs mipmapBlur bloom!)
+    const chassisMat = new THREE.MeshStandardMaterial({
+      color: 0x1e2636,
+      metalness: 0.72,
+      roughness: 0.36,
+    });
+    const jointMat = new THREE.MeshStandardMaterial({
+      color: 0x0f141e,
+      metalness: 0.85,
+      roughness: 0.28,
+    });
+    const visorMat = new THREE.MeshStandardMaterial({
+      color: 0xffffff,
+      emissive: 0x60a5fa,
+      emissiveIntensity: 0.9,
+      roughness: 0.08,
+      metalness: 0.1,
+      toneMapped: false,
+    });
     const seedMat = new THREE.MeshStandardMaterial({
       color: 0xffffff,
-      emissive: 0x93c5fd,
-      emissiveIntensity: 0.85,
-      roughness: 0.04,
+      emissive: 0x60a5fa,
+      emissiveIntensity: 0.75,
+      roughness: 0.06,
       metalness: 0.0,
       toneMapped: false,
     });
-    const seedMesh = new THREE.Mesh(new THREE.OctahedronGeometry(0.34, 0), seedMat);
-    coreGroup.add(seedMesh);
 
-    // Sculpted 48-Facet Brilliant-Cut Quartz/Diamond Geometry (12-sided crown, girdle, pavilion)
-    const diamondProfile = [
-      new THREE.Vector2(0.0,  -1.45), // bottom pavilion tip
-      new THREE.Vector2(0.56, -0.62), // lower pavilion bevel
-      new THREE.Vector2(0.92, -0.06), // lower girdle
-      new THREE.Vector2(0.92,  0.12), // upper girdle
-      new THREE.Vector2(0.64,  0.76), // crown shoulder
-      new THREE.Vector2(0.28,  1.22), // upper crown bevel
-      new THREE.Vector2(0.0,   1.38), // apex tip
-    ];
-    const crystalGeo = new THREE.LatheGeometry(diamondProfile, 12);
-    crystalGeo.computeVertexNormals();
-    const crystalMat = new THREE.MeshPhysicalMaterial({
-      color: 0xf0f9ff,
-      transmission: 0.96,
-      ior: 2.42, // true diamond refractive index!
-      dispersion: 5.5, // real Three.js RGB chromatic prism splitting!
-      thickness: 2.6,
-      attenuationColor: new THREE.Color(0x38bdf8),
-      attenuationDistance: 2.0,
-      iridescence: 1.0,
-      iridescenceIOR: 1.48,
-      roughness: 0.02,
-      metalness: 0.0,
-      clearcoat: 1.0,
-      clearcoatRoughness: 0.015,
-      flatShading: true,
-      envMapIntensity: 2.4,
-    });
-    const crystalMesh = new THREE.Mesh(crystalGeo, crystalMat);
-    coreGroup.add(crystalMesh);
+    const robotGroup = new THREE.Group();
+    coreGroup.add(robotGroup);
 
-    // Custom GLSL Fresnel Iridescent Rim Halo on the Crystal (razor-sharp grazing edge light!)
-    const fresnelUniforms = {
-      uColor: { value: new THREE.Color(0x7dd3fc) },
-      uPower: { value: 0.65 },
-    };
-    const fresnelMat = new THREE.ShaderMaterial({
-      uniforms: fresnelUniforms,
-      transparent: true,
-      depthWrite: false,
-      blending: THREE.AdditiveBlending,
-      vertexShader: `
-        varying vec3 vNorm;
-        varying vec3 vView;
-        void main() {
-          vec4 mv = modelViewMatrix * vec4(position, 1.0);
-          vNorm = normalize(normalMatrix * normal);
-          vView = normalize(-mv.xyz);
-          gl_Position = projectionMatrix * mv;
-        }
-      `,
-      fragmentShader: `
-        uniform vec3 uColor;
-        uniform float uPower;
-        varying vec3 vNorm;
-        varying vec3 vView;
-        void main() {
-          float f = pow(1.0 - max(dot(normalize(vNorm), normalize(vView)), 0.0), 3.0);
-          gl_FragColor = vec4(uColor * (1.2 + uPower * 1.4), f * (0.35 + uPower * 0.65));
-        }
-      `,
+    // Humble bare-bones head + single glowing AI visor eye
+    const robotHead = new THREE.Group();
+    robotHead.position.set(0, 1.38, 0);
+    const headShell = new THREE.Mesh(new RoundedBoxGeometry(0.56, 0.44, 0.48, 4, 0.12), chassisMat);
+    robotHead.add(headShell);
+    const visorBar = new THREE.Mesh(new RoundedBoxGeometry(0.42, 0.11, 0.06, 2, 0.03), visorMat);
+    visorBar.position.set(0, 0.02, 0.23);
+    robotHead.add(visorBar);
+    const neck = new THREE.Mesh(new THREE.CylinderGeometry(0.11, 0.13, 0.22, 16), jointMat);
+    neck.position.set(0, -0.28, 0);
+    robotHead.add(neck);
+    robotGroup.add(robotHead);
+
+    // Bare slender torso + dimmed chest reactor socket
+    const torso = new THREE.Mesh(new RoundedBoxGeometry(0.68, 0.92, 0.42, 4, 0.1), chassisMat);
+    torso.position.set(0, 0.62, 0);
+    robotGroup.add(torso);
+    const chestRing = new THREE.Mesh(new THREE.TorusGeometry(0.18, 0.025, 12, 32), jointMat);
+    chestRing.position.set(0, 0.68, 0.215);
+    robotGroup.add(chestRing);
+    const seedMesh = new THREE.Mesh(new THREE.CylinderGeometry(0.14, 0.14, 0.05, 24), seedMat);
+    seedMesh.rotation.x = Math.PI / 2;
+    seedMesh.position.set(0, 0.68, 0.21);
+    robotGroup.add(seedMesh);
+
+    // Slender waist & pelvis
+    const waist = new THREE.Mesh(new THREE.CylinderGeometry(0.18, 0.22, 0.24, 16), jointMat);
+    waist.position.set(0, 0.08, 0);
+    robotGroup.add(waist);
+    const pelvis = new THREE.Mesh(new RoundedBoxGeometry(0.54, 0.26, 0.34, 3, 0.07), chassisMat);
+    pelvis.position.set(0, -0.14, 0);
+    robotGroup.add(pelvis);
+
+    // Bare spindly arms (left & right) waiting for shoulder armor & forearm weapons!
+    function makeLimb(xSide, yTop, upperLen, lowerLen, rUpper, rLower) {
+      const g = new THREE.Group();
+      g.position.set(xSide, yTop, 0);
+      const j1 = new THREE.Mesh(new THREE.SphereGeometry(rUpper * 1.25, 14, 14), jointMat);
+      g.add(j1);
+      const upper = new THREE.Mesh(new THREE.CylinderGeometry(rUpper, rUpper * 0.9, upperLen, 14), chassisMat);
+      upper.position.y = -upperLen * 0.5;
+      g.add(upper);
+      const j2 = new THREE.Mesh(new THREE.SphereGeometry(rLower * 1.2, 14, 14), jointMat);
+      j2.position.y = -upperLen;
+      g.add(j2);
+      const lower = new THREE.Mesh(new THREE.CylinderGeometry(rLower, rLower * 0.85, lowerLen, 14), chassisMat);
+      lower.position.y = -upperLen - lowerLen * 0.5;
+      g.add(lower);
+      return g;
+    }
+    const leftArm = makeLimb(-0.48, 0.96, 0.52, 0.48, 0.075, 0.065);
+    leftArm.rotation.z = -0.12;
+    robotGroup.add(leftArm);
+    const rightArm = makeLimb(0.48, 0.96, 0.52, 0.48, 0.075, 0.065);
+    rightArm.rotation.z = 0.12;
+    robotGroup.add(rightArm);
+
+    // Bare slender legs & simple feet standing on the obsidian plaza
+    const leftLeg = makeLimb(-0.20, -0.26, 0.72, 0.72, 0.095, 0.08);
+    robotGroup.add(leftLeg);
+    const rightLeg = makeLimb(0.20, -0.26, 0.72, 0.72, 0.095, 0.08);
+    robotGroup.add(rightLeg);
+    [-0.20, 0.20].forEach((fx) => {
+      const foot = new THREE.Mesh(new RoundedBoxGeometry(0.22, 0.12, 0.42, 3, 0.04), jointMat);
+      foot.position.set(fx, -1.78, 0.08);
+      robotGroup.add(foot);
     });
-    const fresnelShell = new THREE.Mesh(crystalGeo, fresnelMat);
-    fresnelShell.scale.setScalar(1.015);
-    coreGroup.add(fresnelShell);
+
+    // Keep lightweight references for stage animation
+    const crystalMat = { attenuationColor: new THREE.Color(0x38bdf8) };
+    const fresnelUniforms = { uColor: { value: new THREE.Color(0x7dd3fc) }, uPower: { value: 0.2 } };
 
     // Precision Optical Gimbal Rings (Requirements blueprint & Review inspection)
     const gimbalMatA = new THREE.MeshStandardMaterial({
@@ -1315,24 +1374,24 @@
     let currentPartsData = { oss: [], skill: [], lib: [], mcp: [] };
     let hasRealDiscoveredParts = false;
 
-    // Precision 3D Cube-Matrix docking offsets around the central Crystal Core
+    // Anatomical Mech Equipment Hardpoints on the Humble AI Robot (肩・胸・腕武器・背中翼・頭部・脚・ファンネル!)
     const CORE_SLOTS = [
-      new THREE.Vector3(-0.96,  0.96,  0.96),
-      new THREE.Vector3( 0.96,  0.96,  0.96),
-      new THREE.Vector3(-0.96, -0.96,  0.96),
-      new THREE.Vector3( 0.96, -0.96,  0.96),
-      new THREE.Vector3(-0.96,  0.96, -0.96),
-      new THREE.Vector3( 0.96,  0.96, -0.96),
-      new THREE.Vector3(-0.96, -0.96, -0.96),
-      new THREE.Vector3( 0.96, -0.96, -0.96),
-      new THREE.Vector3( 0.0,   1.36,  0.0),
-      new THREE.Vector3( 0.0,  -1.36,  0.0),
-      new THREE.Vector3(-1.36,  0.0,   0.0),
-      new THREE.Vector3( 1.36,  0.0,   0.0),
-      new THREE.Vector3( 0.0,   0.0,   1.36),
-      new THREE.Vector3( 0.0,   0.0,  -1.36),
-      new THREE.Vector3(-1.36,  0.96,  0.0),
-      new THREE.Vector3( 1.36,  0.96,  0.0),
+      new THREE.Vector3( 0.72,  0.96,  0.04), // Right Shoulder Pauldron
+      new THREE.Vector3(-0.72,  0.96,  0.04), // Left Shoulder Pauldron
+      new THREE.Vector3( 0.00,  0.66,  0.42), // Chest Reactor Armor
+      new THREE.Vector3( 0.86,  0.22,  0.28), // Right Forearm Energy Cannon
+      new THREE.Vector3(-0.86,  0.22,  0.28), // Left Forearm Shield Gauntlet
+      new THREE.Vector3( 0.82,  1.15, -0.52), // Right Back Thruster Wing
+      new THREE.Vector3(-0.82,  1.15, -0.52), // Left Back Thruster Wing
+      new THREE.Vector3( 0.00,  1.72,  0.06), // Head Tactical Crest
+      new THREE.Vector3( 0.34, -0.82,  0.18), // Right Leg Greave
+      new THREE.Vector3(-0.34, -0.82,  0.18), // Left Leg Greave
+      new THREE.Vector3( 1.38,  1.45, -0.45), // Right Upper Wing Fin
+      new THREE.Vector3(-1.38,  1.45, -0.45), // Left Upper Wing Fin
+      new THREE.Vector3( 1.48,  0.45, -0.15), // Right Orbital Funnel Bit
+      new THREE.Vector3(-1.48,  0.45, -0.15), // Left Orbital Funnel Bit
+      new THREE.Vector3( 0.65, -0.15, -0.48), // Right Hip Booster
+      new THREE.Vector3(-0.65, -0.15, -0.48), // Left Hip Booster
     ];
 
     function rebuildPartModules(partsObj) {
@@ -1510,11 +1569,150 @@
     });
 
     // =========================================================================
-    // 3. 8-STAGE COSMIC CHOREOGRAPHY & 60FPS ANIMATION LOOP
+    // 3. EXTERNAL VISUAL ENGINE (UNICORN / SPLINE / RIVE) & 8-STAGE ANIMATION
     // =========================================================================
     let currentStage = "hearing";
     let stageEnteredAt = performance.now();
     let demoTimers = [];
+    let externalVisualActive = false;
+    let activeRiveInstance = null;
+    let activeUnicornScenes = [];
+    const embedStageEl = document.getElementById("embedStage");
+    const loadedExternalScripts = new Map();
+
+    function loadExternalScript(src, isModule = false) {
+      if (loadedExternalScripts.has(src)) return loadedExternalScripts.get(src);
+      const p = new Promise((resolve, reject) => {
+        const s = document.createElement("script");
+        s.src = src;
+        if (isModule) s.type = "module";
+        s.async = true;
+        s.onload = () => resolve();
+        s.onerror = () => {
+          loadedExternalScripts.delete(src);
+          reject(new Error(`外部ランタイムの読み込みに失敗しました: ${src}`));
+        };
+        document.head.appendChild(s);
+      });
+      loadedExternalScripts.set(src, p);
+      return p;
+    }
+
+    function syncExternalStage(stageKey, idx) {
+      embedStageEl.dataset.stage = stageKey;
+      embedStageEl.dataset.stageIdx = String(idx);
+      if (!externalVisualActive) return;
+
+      // Unicorn Studio scenes
+      const scenes = activeUnicornScenes.length
+        ? activeUnicornScenes
+        : (window.UnicornStudio && Array.isArray(window.UnicornStudio.scenes) ? window.UnicornStudio.scenes : []);
+      scenes.forEach((sc) => {
+        try { if (typeof sc.setVariable === "function") sc.setVariable("stage", idx); } catch (_) {}
+        try { if (typeof sc.setPreset === "function") sc.setPreset(stageKey); } catch (_) {}
+      });
+
+      // Rive State Machine inputs
+      if (activeRiveInstance && typeof activeRiveInstance.stateMachineInputs === "function") {
+        try {
+          const names = activeRiveInstance.stateMachineNames || [];
+          names.forEach((smName) => {
+            const inputs = activeRiveInstance.stateMachineInputs(smName) || [];
+            inputs.forEach((inp) => {
+              const nm = String(inp.name || "").toLowerCase();
+              if (nm === "stage" || nm === "step" || nm === "index") {
+                inp.value = idx;
+              } else if (Object.prototype.hasOwnProperty.call(STAGE_META, nm)) {
+                inp.value = nm === stageKey;
+              }
+            });
+          });
+        } catch (_) {}
+      }
+    }
+
+    function teardownExternalVisual() {
+      if (activeRiveInstance) {
+        try { activeRiveInstance.cleanup(); } catch (_) {}
+        activeRiveInstance = null;
+      }
+      if (activeUnicornScenes.length && window.UnicornStudio && typeof window.UnicornStudio.destroy === "function") {
+        try { window.UnicornStudio.destroy(); } catch (_) {}
+      }
+      activeUnicornScenes = [];
+      embedStageEl.innerHTML = "";
+    }
+
+    async function mountExternalVisualEngine() {
+      const { visualEngine, visualSrc, riveStateMachine } = getSavedKey();
+      teardownExternalVisual();
+
+      if (!visualEngine || visualEngine === "builtin" || !visualSrc) {
+        externalVisualActive = false;
+        embedStageEl.classList.remove("active");
+        container.style.display = "";
+        return;
+      }
+
+      const isSafeUrl = (u) => /^https?:\/\//i.test(u) || u.startsWith("./") || u.startsWith("/");
+      try {
+        externalVisualActive = true;
+        container.style.display = "none";
+        embedStageEl.classList.add("active");
+
+        if (visualEngine === "unicorn") {
+          await loadExternalScript("https://cdn.jsdelivr.net/gh/hiunicornstudio/unicornstudio.js@v1.4.29/dist/unicornStudio.umd.js");
+          const host = document.createElement("div");
+          host.style.width = "100%";
+          host.style.height = "100%";
+          if (isSafeUrl(visualSrc)) host.setAttribute("data-us-project-src", visualSrc);
+          else host.setAttribute("data-us-project", visualSrc);
+          embedStageEl.appendChild(host);
+          if (window.UnicornStudio && typeof window.UnicornStudio.init === "function") {
+            const res = await window.UnicornStudio.init();
+            if (Array.isArray(res)) activeUnicornScenes = res;
+          }
+        } else if (visualEngine === "spline") {
+          if (!isSafeUrl(visualSrc)) throw new Error("Spline URL は https:// で始まるURLを指定してください。");
+          if (/\.splinecode(\?|$)/i.test(visualSrc)) {
+            await loadExternalScript("https://unpkg.com/@splinetool/viewer@1.10.2/build/spline-viewer.js", true);
+            const viewer = document.createElement("spline-viewer");
+            viewer.setAttribute("url", visualSrc);
+            viewer.setAttribute("background", "#04060b");
+            embedStageEl.appendChild(viewer);
+          } else {
+            const iframe = document.createElement("iframe");
+            iframe.src = visualSrc;
+            iframe.allow = "fullscreen; autoplay";
+            iframe.referrerPolicy = "no-referrer";
+            embedStageEl.appendChild(iframe);
+          }
+        } else if (visualEngine === "rive") {
+          if (!isSafeUrl(visualSrc)) throw new Error("Rive URL は https:// で始まる .riv URL を指定してください。");
+          await loadExternalScript("https://unpkg.com/@rive-app/canvas@2.41.0");
+          const canvas = document.createElement("canvas");
+          embedStageEl.appendChild(canvas);
+          const riveOpts = {
+            src: visualSrc,
+            canvas,
+            autoplay: true,
+            onLoad: () => {
+              try { activeRiveInstance && activeRiveInstance.resizeDrawingSurfaceToCanvas(); } catch (_) {}
+              syncExternalStage(currentStage, STAGE_META[currentStage].idx);
+            },
+          };
+          if (riveStateMachine) riveOpts.stateMachines = riveStateMachine;
+          activeRiveInstance = new window.rive.Rive(riveOpts);
+        }
+        syncExternalStage(currentStage, STAGE_META[currentStage].idx);
+      } catch (err) {
+        teardownExternalVisual();
+        externalVisualActive = false;
+        embedStageEl.classList.remove("active");
+        container.style.display = "";
+        addMsg("ai", `映像エンジンの読み込みに失敗したため内蔵3Dへ戻しました: ${err.message}`);
+      }
+    }
 
     function clearDemoTimers() {
       demoTimers.forEach(clearTimeout);
@@ -1522,14 +1720,14 @@
     }
 
     const STAGE_CAM = [
-      { yaw: -0.04, pitch: 0.18, dist: 10.2 }, // 1. ヒアリング（核のクリスタルだけ・静かな近い距離）
-      { yaw:  0.08, pitch: 0.22, dist: 11.0 }, // 2. 要件定義（輪郭が目覚める）
-      { yaw:  0.00, pitch: 0.24, dist: 16.8 }, // 3. 探索（宇宙空間へワイドに引き、遠くから広場へ飛来！）
-      { yaw: -0.22, pitch: 0.24, dist: 14.2 }, // 4. 計画（広場で採用キューブが金色に浮く）
-      { yaw:  0.14, pitch: 0.18, dist: 10.8 }, // 5. 構築（中央クリスタルへ合体）
-      { yaw:  0.00, pitch: 0.24, dist: 11.4 }, // 6. レビュー（軌道スイープ検査）
-      { yaw: -0.10, pitch: 0.16, dist: 11.0 }, // 7. デバッグ（エメラルド走査）
-      { yaw:  0.04, pitch: 0.19, dist: 12.2 }, // 8. 完成（光の柱＋完成体モノリスを堂々と見せる）
+      { yaw: -0.04, pitch: 0.14, dist: 9.6 },  // 1. ヒアリング（貧相なAIロボ単体・静かな近い距離）
+      { yaw:  0.08, pitch: 0.16, dist: 10.4 }, // 2. 要件定義（輪郭と設計リングが目覚める）
+      { yaw:  0.00, pitch: 0.22, dist: 16.4 }, // 3. 探索（宇宙空間へワイドに引き、パーツが飛来！）
+      { yaw: -0.22, pitch: 0.22, dist: 14.0 }, // 4. 計画（採用装備パーツが金色に浮く）
+      { yaw:  0.14, pitch: 0.15, dist: 10.2 }, // 5. 構築（AIロボの肩・腕・胸・翼へ合体装備！）
+      { yaw:  0.00, pitch: 0.20, dist: 10.8 }, // 6. レビュー（軌道スイープ検査）
+      { yaw: -0.10, pitch: 0.14, dist: 10.4 }, // 7. デバッグ（エメラルド走査）
+      { yaw:  0.04, pitch: 0.16, dist: 11.4 }, // 8. 完成（フル装備AIロボ浮上＋光の柱）
     ];
 
     function setStage(stageKey, customSub = null) {
@@ -1557,6 +1755,7 @@
         b.classList.toggle("passed", i < meta.idx);
       });
       conns.forEach((c, i) => c.classList.toggle("passed", i < meta.idx));
+      syncExternalStage(stageKey, meta.idx);
     }
 
     const tmpVec = new THREE.Vector3();
@@ -1576,6 +1775,8 @@
     function animate() {
       requestAnimationFrame(animate);
       const dt = Math.min(clock.getDelta(), 0.05);
+      if (externalVisualActive) return;
+
       const t = clock.elapsedTime;
       const stSec = (performance.now() - stageEnteredAt) / 1000;
       const idx = STAGE_META[currentStage].idx;
@@ -1634,7 +1835,7 @@
       shockMat.opacity = idx > 0 && stSec < 0.95 ? Math.pow(1.0 - shockT, 1.7) * 0.72 : 0.0;
       bloomEffect.intensity = damp(bloomEffect.intensity, idx > 0 && stSec < 0.35 ? wantBloom + 0.35 : wantBloom, 5.0, dt);
 
-      // Crystal Plaza Floor
+      // Plaza Floor
       floorUniforms.uTime.value = t;
       floorUniforms.uCoreColor.value.lerp(colPrimary, 1 - Math.exp(-3.8 * dt));
       floorUniforms.uAccentColor.value.lerp(colAccent, 1 - Math.exp(-3.8 * dt));
@@ -1645,14 +1846,28 @@
       coreLight.color.lerp(isDone ? champagneGold : colPrimary, 1 - Math.exp(-4.0 * dt));
       coreLight.intensity = damp(coreLight.intensity, wantLight, 4.0, dt);
 
-      // SOLO CRYSTAL CORE (核のクリスタル)
-      coreGroup.rotation.y += dt * (isDone ? 0.3 : idx >= 4 ? 0.42 : 0.14);
-      coreGroup.position.y = coreAnchor.y + Math.sin(t * 1.2) * 0.08;
-      seedMesh.rotation.x = t * (idx === 0 ? 0.25 : 0.7);
-      seedMesh.rotation.y = -t * (idx === 0 ? 0.35 : 0.9);
-      seedMat.emissive.lerp(isDone ? champagneGold : isDebug ? emeraldColor : sapphireColor, 1 - Math.exp(-4.5 * dt));
-      const wantSeedGlow = [0.75, 1.4, 2.2, 2.6, 3.8, 3.2, 3.6, 5.5][idx];
-      seedMat.emissiveIntensity = damp(seedMat.emissiveIntensity, wantSeedGlow + 0.4 * Math.sin(t * 2.5), 4.5, dt);
+      // ARTICULATED HUMBLE AI ROBOT -> HEROIC ARMORED MECH!
+      if (idx >= 4) {
+        coreGroup.rotation.y += dt * (isDone ? 0.32 : 0.22);
+      } else {
+        coreGroup.rotation.y = damp(coreGroup.rotation.y, Math.sin(t * 0.42) * 0.22, 3.5, dt);
+      }
+      const wantRobotY = isDone ? coreAnchor.y + 0.36 + Math.sin(t * 1.8) * 0.09 : coreAnchor.y + Math.sin(t * 1.4) * 0.025;
+      coreGroup.position.y = damp(coreGroup.position.y, wantRobotY, 4.0, dt);
+
+      robotHead.rotation.y = Math.sin(t * 0.85) * (isDone ? 0.12 : 0.24);
+      robotHead.rotation.x = Math.sin(t * 0.55) * 0.06 + (isDone ? -0.07 : 0.03);
+      const armSpread = idx >= 4 ? (isDone ? 0.30 : 0.24) : 0.09;
+      leftArm.rotation.z = damp(leftArm.rotation.z, -armSpread - Math.sin(t * 1.6) * 0.025, 4.0, dt);
+      rightArm.rotation.z = damp(rightArm.rotation.z, armSpread + Math.sin(t * 1.6) * 0.025, 4.0, dt);
+
+      const reactorCol = isDone ? champagneGold : isDebug ? emeraldColor : sapphireColor;
+      visorMat.emissive.lerp(reactorCol, 1 - Math.exp(-4.5 * dt));
+      visorMat.emissiveIntensity = damp(visorMat.emissiveIntensity, [0.7, 1.3, 1.8, 2.2, 2.8, 2.6, 3.0, 3.8][idx], 4.5, dt);
+
+      seedMat.emissive.lerp(reactorCol, 1 - Math.exp(-4.5 * dt));
+      const wantSeedGlow = [0.55, 1.2, 2.0, 2.5, 3.6, 3.2, 3.6, 5.2][idx];
+      seedMat.emissiveIntensity = damp(seedMat.emissiveIntensity, wantSeedGlow + 0.35 * Math.sin(t * 2.5), 4.5, dt);
 
       crystalMat.attenuationColor.lerp(isDone ? emeraldColor : colPrimary, 1 - Math.exp(-4.0 * dt));
       fresnelUniforms.uColor.value.lerp(isDone ? champagneGold : colAccent, 1 - Math.exp(-4.0 * dt));
@@ -1689,7 +1904,7 @@
       crownMat.opacity = damp(crownMat.opacity, isDone ? 0.92 : 0.0, 3.5, dt);
       crownRing.scale.setScalar(1.0 + Math.sin(t * 1.8) * 0.03);
 
-      // Animate Luxury Artifact Cubes: Deep-Space Discovery -> Flight to Crystal Plaza -> Curation -> Docking -> Fused Finale!
+      // Animate Weapon/Armor Parts: Deep-Space Discovery -> Flight -> Curation -> Equipping onto the AI Robot!
       partModules.forEach((m) => {
         m.innerPrism.rotation.x = t * 1.1 + m.phase;
         m.innerPrism.rotation.y = t * 1.4 + m.phase;
@@ -1702,14 +1917,14 @@
         let bobY = Math.sin(t * 1.4 + m.phase) * 0.06;
 
         if (idx <= 1) {
-          // Hearing & Requirements: ZERO blocks visible! Solo crystal core only!
+          // Hearing & Requirements: ZERO blocks visible! Humble bare-bones AI robot only!
           targetPos = m.cosmosPos;
           targetScale = 0.2;
           targetGlassOp = 0.0;
           targetLabelOp = 0.0;
           bobY = 0;
         } else if (isExplore) {
-          // Explore: Ignite far out in the cosmos (discovery flare!) -> sweep into the Crystal Plaza!
+          // Explore: Ignite far out in the cosmos (discovery flare!) -> sweep into the Plaza!
           const discovered = stSec > m.discoverAt;
           const flyingIn = stSec > m.flyAt;
           targetPos = flyingIn ? m.homePos : m.cosmosPos;
@@ -1719,7 +1934,7 @@
           m.innerMat.emissive.setHex(m.catColor);
           m.innerMat.emissiveIntensity = !flyingIn && discovered ? 4.2 : 2.2;
         } else if (idx === 3) {
-          // Plan: Adopted cubes shine warm champagne-gold & step forward; unused stay back in outer plaza
+          // Plan: Adopted equipment shines warm champagne-gold & steps forward; unused stay back
           targetPos = m.planPos;
           targetScale = m.keep ? 1.06 : 0.88;
           targetGlassOp = m.keep ? 0.88 : 0.28;
@@ -1728,30 +1943,30 @@
           m.innerMat.emissiveIntensity = m.keep ? 3.0 : 0.05;
         } else {
           // Build (4) / Review (5) / Debug (6) / Done (7):
-          // Adopted cubes dock directly onto the Crystal Core; unused cubes remain quietly in the outer Crystal Plaza!
+          // Adopted weapon/armor parts snap onto the AI Robot's hardpoints (shoulders, chest, arms, wings, head, legs)!
           if (m.keep) {
-            const tighten = isDone ? 0.84 : 1.0;
+            const tighten = isDone ? 0.95 : 1.0;
             const rotOff = m.slotOffset.clone().multiplyScalar(tighten).applyAxisAngle(yAxis, coreGroup.rotation.y);
             targetPos = coreGroup.position.clone().add(rotOff);
-            targetScale = isDone ? 0.74 : 0.70;
-            targetGlassOp = 0.88;
-            targetLabelOp = isDone ? 0.75 : 0.92;
+            targetScale = isDone ? 0.50 : 0.48;
+            targetGlassOp = 0.90;
+            targetLabelOp = isDone ? 0.78 : 0.92;
             targetRotY = coreGroup.rotation.y;
             bobY = 0;
             m.innerMat.emissive.lerp(isDone ? champagneGold : isDebug ? emeraldColor : sapphireColor, 1 - Math.exp(-4.5 * dt));
             m.innerMat.emissiveIntensity = isDone ? 3.6 : 2.4;
           } else {
             targetPos = m.homePos;
-            targetScale = 0.88;
-            targetGlassOp = isDone ? 0.18 : 0.30;
-            targetLabelOp = isDone ? 0.32 : 0.52;
+            targetScale = 0.84;
+            targetGlassOp = isDone ? 0.16 : 0.28;
+            targetLabelOp = isDone ? 0.30 : 0.50;
             targetRotY = m.homeRotY;
             bobY = Math.sin(t * 1.0 + m.phase) * 0.02;
             m.innerMat.emissiveIntensity = 0.03;
           }
         }
 
-        const posLambda = isExplore ? 3.2 : idx === 4 || isDone ? 4.2 : 5.5;
+        const posLambda = isExplore ? 3.2 : idx === 4 || isDone ? 4.4 : 5.5;
         tmpVec.copy(targetPos);
         tmpVec.y += bobY;
         m.group.position.lerp(tmpVec, 1 - Math.exp(-posLambda * dt));
@@ -1913,9 +2128,12 @@
           model: (localStorage.getItem("agente_ai_model") || defaultModel).trim(),
           key: (localStorage.getItem("agente_ai_key") || "").trim(),
           gdriveClientId: (localStorage.getItem("agente_gdrive_client_id") || "").trim(),
+          visualEngine: localStorage.getItem("agente_visual_engine") || "builtin",
+          visualSrc: (localStorage.getItem("agente_visual_src") || "").trim(),
+          riveStateMachine: (localStorage.getItem("agente_rive_sm") || "").trim(),
         };
       } catch (_) {
-        return { provider: "gemini", baseUrl: "", model: "gemini-4-neon", key: "", gdriveClientId: "" };
+        return { provider: "gemini", baseUrl: "", model: "gemini-4-neon", key: "", gdriveClientId: "", visualEngine: "builtin", visualSrc: "", riveStateMachine: "" };
       }
     }
 
@@ -2169,10 +2387,33 @@
     const aiBaseUrlEl = document.getElementById("aiBaseUrl");
     const gdriveClientIdEl = document.getElementById("gdriveClientId");
     const customUrlWrap = document.getElementById("customUrlWrap");
+    const visualEngineEl = document.getElementById("visualEngine");
+    const visualSrcEl = document.getElementById("visualSrc");
+    const visualSrcWrap = document.getElementById("visualSrcWrap");
+    const visualSrcLabel = document.getElementById("visualSrcLabel");
+    const riveSmWrap = document.getElementById("riveSmWrap");
+    const riveStateMachineEl = document.getElementById("riveStateMachine");
 
     function syncCustomUrlVisibility() {
       customUrlWrap.style.display = aiProviderEl.value === "custom" ? "block" : "none";
     }
+
+    function syncVisualEngineVisibility() {
+      const eng = visualEngineEl.value;
+      visualSrcWrap.style.display = eng === "builtin" ? "none" : "block";
+      riveSmWrap.style.display = eng === "rive" ? "block" : "none";
+      if (eng === "unicorn") {
+        visualSrcLabel.textContent = "Unicorn Studio プロジェクトID または JSON URL";
+        visualSrcEl.placeholder = "例: AbCdEf123456 または https://.../scene.json";
+      } else if (eng === "spline") {
+        visualSrcLabel.textContent = "Spline URL（.splinecode または my.spline.design）";
+        visualSrcEl.placeholder = "例: https://prod.spline.design/.../scene.splinecode";
+      } else if (eng === "rive") {
+        visualSrcLabel.textContent = "Rive アニメーションURL（.riv）";
+        visualSrcEl.placeholder = "例: https://.../robot.riv";
+      }
+    }
+    visualEngineEl.addEventListener("change", syncVisualEngineVisibility);
 
     async function fetchGeminiModels(apiKey, silent = false) {
       if (!apiKey || aiProviderEl.value !== "gemini") return;
@@ -2216,13 +2457,17 @@
     });
 
     function openKeyModal(focusDrive = false) {
-      const { provider, baseUrl, model, key, gdriveClientId } = getSavedKey();
+      const { provider, baseUrl, model, key, gdriveClientId, visualEngine, visualSrc, riveStateMachine } = getSavedKey();
       aiProviderEl.value = provider;
       aiBaseUrlEl.value = baseUrl;
       if ([...aiModelEl.options].some((o) => o.value === model)) aiModelEl.value = model;
       document.getElementById("aiApiKey").value = key;
       gdriveClientIdEl.value = gdriveClientId;
+      visualEngineEl.value = visualEngine;
+      visualSrcEl.value = visualSrc;
+      riveStateMachineEl.value = riveStateMachine;
       syncCustomUrlVisibility();
+      syncVisualEngineVisibility();
       keyModal.classList.add("open");
       if (provider === "gemini" && key) fetchGeminiModels(key, true);
       if (focusDrive) setTimeout(() => gdriveClientIdEl.focus(), 60);
@@ -2237,10 +2482,15 @@
         localStorage.setItem("agente_ai_model", aiModelEl.value.trim());
         localStorage.setItem("agente_ai_key", document.getElementById("aiApiKey").value.trim());
         localStorage.setItem("agente_gdrive_client_id", gdriveClientIdEl.value.trim());
+        localStorage.setItem("agente_visual_engine", visualEngineEl.value);
+        localStorage.setItem("agente_visual_src", visualSrcEl.value.trim());
+        localStorage.setItem("agente_rive_sm", riveStateMachineEl.value.trim());
       } catch (_) {}
       refreshKeyBadge();
+      mountExternalVisualEngine();
       keyModal.classList.remove("open");
-      addMsg("ai", `${aiModelEl.value.trim() || "モデル"} の設定を保存しました。`);
+      const engLabel = visualEngineEl.options[visualEngineEl.selectedIndex]?.textContent || "内蔵3D";
+      addMsg("ai", `${aiModelEl.value.trim() || "モデル"} / 映像エンジン（${engLabel}）の設定を保存しました。`);
     });
     document.getElementById("btnClearKey").addEventListener("click", () => {
       try {
@@ -2255,6 +2505,7 @@
     });
 
     refreshKeyBadge();
+    mountExternalVisualEngine();
     {
       const saved = getSavedKey();
       if (saved.provider === "gemini" && saved.key) fetchGeminiModels(saved.key, true);
@@ -2547,7 +2798,7 @@
     addMsg(
       "ai",
       "こんにちは。作りたい仕組みや困りごとを教えてください。\nチャットで会話しながら「ヒアリング → 要件定義 → 探索 → 計画 → 構築 → レビュー → デバッグ → 完成」の8工程を順に進めます。",
-      "上の8工程ボタンや右下の「▶ 全8工程デモ」で、静かな1ブロックから完成体へ組み上がる流れを確認できます。"
+      "上の8工程ボタンや右下の「▶ 全8工程デモ」で、素体のAIロボがパーツを装備して完成体へ組み上がる流れを確認できます（⚙設定から Unicorn Studio / Spline / Rive へ切替可）。"
     );
   </script>
 </body>
