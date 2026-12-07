@@ -1665,8 +1665,8 @@
       "  [STAGE:hearing]      = 1. ヒアリング（白紙要望ヒアリング・AI要否判定）\n" +
       "  [STAGE:requirements] = 2. 要件定義（確定条件10枠・導入可否・費用境界・決定的処理とAIの境界ロック。確定したら [GATE:requirements_ok] を付ける）\n" +
       "  [STAGE:explore]      = 3. 探索（まず既存SaaS・商用アプリを最優先で比較提案し、自作が必要な場合のみOSS・スキル・ライブラリ・MCPを調査）\n" +
-      "  [STAGE:plan]         = 4. 計画（採用/不採用の取捨選択・フォルダ構成・オーケストレーション体制設計）\n" +
-      "  [STAGE:build]        = 5. 構築（MVP実装。納品する全ファイルを [FILE:相対パス]内容[/FILE] で必ず出力する）\n" +
+      "  [STAGE:plan]         = 4. 計画（必ずチャット欄に「■ 採用する仕組み・パーツ（理由と費用）」「■ 不採用（理由）」「■ 作るファイル構成」を分かりやすく箇条書きで書くこと）\n" +
+      "  [STAGE:build]        = 5. 構築（必ずチャット欄に「■ 今回作ったもの」「■ ファイル一覧と役割」「■ 使い方（手順1〜3）」を分かりやすく書いたうえで、納品する全ファイルを [FILE:相対パス]内容[/FILE] で出力する）\n" +
       "  [STAGE:review]       = 6. レビュー（ブラウザが別AIの独立レビュアーを自動起動して全ファイルを検査します）\n" +
       "  [STAGE:debug]        = 7. デバッグ（独立レビューの指摘を修正した全ファイルを [FILE:相対パス]内容[/FILE] で出力する）\n" +
       "  [STAGE:done]         = 8. 完成（独立レビュー合格後にのみ機械が解放します）\n" +
@@ -2543,6 +2543,31 @@
         log.scrollTop = Math.max(0, existingBubble.offsetTop - 8);
       } else {
         addMsg("ai", parsed.cleanText);
+      }
+      if (allowedStage === "plan" && parsed.parts) {
+        const kept = [];
+        const dropped = [];
+        Object.values(parsed.parts).forEach((arr) => {
+          if (!Array.isArray(arr)) return;
+          arr.forEach((item) => {
+            const nm = typeof item === "string" ? item : item && item.name;
+            if (!nm) return;
+            if (typeof item === "object" && item.keep === false) dropped.push(nm);
+            else kept.push(nm);
+          });
+        });
+        if (kept.length || dropped.length) {
+          addMsg(
+            "ai",
+            `📋 計画まとめ（採用・不採用）\n✅ 採用: ${kept.join(" / ") || "なし"}\n✕ 不採用: ${dropped.join(" / ") || "なし"}`
+          );
+        }
+      }
+      if (parsed.files && parsed.files.length > 0) {
+        const fileList = parsed.files
+          .map((f) => `・${f.path}（${f.content.split("\n").length}行）`)
+          .join("\n");
+        addMsg("ai", `🛠 構築ファイル生成完了（計${generatedFiles.size}件）\n${fileList}`);
       }
       if (blockedReason) {
         addMsg("ai", `🔒 機械出口ゲート: ${blockedReason}`);
