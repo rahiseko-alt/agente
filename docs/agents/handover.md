@@ -8,6 +8,19 @@
 
 ---
 
+## 2026-12-06 新規クライアント案件のステップ1〜7通し検証と固定ルール3点の反映
+
+- **決めたこと**:
+  - `dev-flow` ステップ1〜7を新規クライアント案件（学校の先生向け授業スライド作成エージェント `v1.0.0`・追加費用0円・文字崩れ/トンチンカン/個人情報機械検査）で10:51〜12:27（96分）通し検証し、全7ゲート＋独立コードレビュー＋コードのみブラインド再テスト（15/15）＋`verify_agent_repo.py`＋ブラウザのみブラインドテスト（4/4タブ）すべて合格を確認した（試行成果物はVMローカルの `/home/antigravity/rahiseko-alt/teacher-slide-assist-agent/` および初回納品ZIPに保存）。
+  - 恒平さんからのフィードバックを受け、`agente` の恒久ルール3点（①初回納品物はZIPファイル1個のみ提示、②完了時は冒頭で「完了しました。」と明確に言い切る、③素人向けの質問は1問2行以内の短文に固定）を `AGENTS.md`・`skills/dev-flow/SKILL.md`・`skills/grill-with-docs/SKILL.md`・`skills/make-sellable-agent/SKILL.md` へ反映した。
+- **次にやること**（次回最初に開くスキル：案件進行時は `dev-flow`、教訓登録・参照時は `lessons-db`）:
+  1. 今回のステップ5で検出した「Python3 Unicode正規表現の `\b` が日本語文字直結の電話番号ですり抜ける罠」を、恒平さん確認のうえ `docs/lessons/` へ匿名化登録する。
+  2. 事前ヒアリング表（`skills/dev-flow/references/pre-hearing-form.md` 下部の9枠表記→10枠表記整合）を必要時に調整する。
+  3. 動画編集案件の制作記録（`video-editing-assist-build-records`）の仕上げ（独立再調査・文字起こし追加判断・`gate.py` 通過・過去コミット/ZIP機密確認・MacBook Pro 実機 UAT）を進める。
+- **未解決の問題**（※2026-12-06 時点の記録。次回はブランチ・PR・状態を必ず再確認すること）:
+  - 試行作成した授業スライドエージェント（VMローカルのみ・GitHub未作成）の実機 Windows PC・Microsoft PowerPoint での最終表示確認は未実施。
+  - GitHub Actions 側の外部ツール検査（`guardrails.yml` ステップ8〜10：Gitleaks / skill-validator / Cisco skill-scanner）は push 後に自動検証される。
+
 ## 2026-12-06 制作フロー6工程MVP化と教訓データベース（教訓DB）MVPの構築完了
 
 - **決めたこと**:
@@ -36,18 +49,3 @@
 - **未解決の問題**（※2026-12-06 時点の記録。次回はブランチ・PR・状態を必ず再確認すること）:
   - 動画編集案件の Google 公式リモート Drive MCP の個人アカウント動作、および過去コミット履歴の機密確認は未実施。
   - `workspace-mcp==2.8.0` 内の `configure_telemetry()` の具体挙動（デフォルト有効／送信先有無）は未確認。
-
-## 2026-12-06 6ステップ標準フロー（dev-flow）・二面ブラインドテスト・引き継ぎ2層基準の整備
-
-- **決めたこと**:
-  - 入口トリガーと機械ゲート（`skills/dev-flow/scripts/flow_gate.py` 1〜6）で強制する6ステップ標準制作フロー（`skills/dev-flow/SKILL.md`）を新設・スキル登録し、4体並列の業界知見調査・コードのみ／ブラウザのみ二面ブラインドテスト・独立コードレビューを経て `main` へ反映した（詳細・採否・修正履歴は `docs/plans/2026-12-06-dev-flow-skill.md` を参照、`Guardrails` 全11項目合格 `47656864240`）。
-  - `skills/grill-with-docs/SKILL.md` に `mattpocock/skills`（MIT）の決定木フロンティア・サブエージェント事実調査・`GLOSSARY.md` 即時更新・ADR3条件ゲート・共通認識の最終合意を統合（要望の最初だけ白紙・設計分岐から提案付き）。
-  - `skills/orchestrate/SKILL.md` を「単体＋スキル基本＋専任2〜3役と動的サブのハイブリッド・依存順・失敗上限2回・コスト配慮」へ強化。
-  - 引き継ぎメモの「機械制御（最新3件・日付見出し・必須骨格・未記入プレースホルダー禁止を `guardrails.yml` 6番で検査）× 柔軟性（ポインタ主義・Why重視・次回使うスキル明記・鮮度前提）」の2層基準を `skills/f/SKILL.md`・`skills/pause/SKILL.md`・`guardrails.yml` に反映。
-- **次にやること**（次回最初に開くスキル：`dev-flow` および顧客テンプレート改修時は `make-sellable-agent`）:
-  1. **最優先（BtoB製品64点→85点への引き上げ）**: `dev-flow` 6ステップ基準で追加した要素（OAuth 7日失効予防・アップデート失敗時ロールバック・緊急停止／解約オフボーディング・予算アラート・IPI敵対的テスト・`PRIVACY.md` テンプレート・最小権限＋実行証跡）を顧客テンプレート（`skills/make-sellable-agent/assets/agent-repo/`）および既存動画クリエイター案件（`video-editing-assist-agent` の `manual.html` 等）へ反映する。
-  2. 動画クリエイター案件の制作記録（`video-editing-assist-build-records`）の独立再調査・文字起こし追加判断・`gate.py` 通過、および実機（MacBook Pro・Premiere Pro）での受入確認（UAT）を進める。
-  3. 失敗の教訓を3段階（索引→要約→詳細）で貯める `docs/lessons/` を作るか利用者と決める。
-- **未解決の問題**（※2026-12-06 時点の記録。次回はブランチ・PR・状態を必ず再確認すること）:
-  - ブラウザのみブラインドテストで、`video-editing-assist-agent/docs/manual/manual.html` に「OAuth 7日失効予防・ロールバック・緊急停止/解約オフボーディング・予算アラート・処理途中エラー復帰」が未記載であることを実測確認済み（次回の改修対象）。
-  - 動画クリエイター案件の Google 公式リモート Drive MCP の個人アカウント動作、および過去コミット／ZIP 内の機密確認は未実施。

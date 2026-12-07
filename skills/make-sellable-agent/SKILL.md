@@ -80,7 +80,7 @@ python3 skills/make-sellable-agent/scripts/gate.py <案件フォルダ> <終え�
 3. **段階3: 実例テストと改善** → `references/3-improve.md`（審査指示書: `references/eval-judge-prompt.md`）
    - 実例3件で「エージェント無し vs 有り」を比べ、**独立した採点専用サブエージェント**で採点し、不合格なら最大2回まで直して合格させる（回帰テストに `promptfoo`、接続確認に `@modelcontextprotocol/inspector` も併用可）。
 4. **段階4: 開発完了検査とZIP梱包** → `references/4-check-and-package.md`
-   - agenteの `skills/code-review/SKILL.md` とチェックリストで検査し、マニュアル4点＋ブラウザ閲覧用 `manual.html`・`acceptance.md` を整え、`evals/` を除いた初回納品 ZIP を作成する（ここまでが**開発完了**）。
+   - agenteの `skills/code-review/SKILL.md` とチェックリストで検査し、マニュアル4点＋ブラウザ閲覧用 `manual.html`・`acceptance.md` を整え、`evals/` を除いた **初回納品 ZIP（1個のみ）** を作成する（完了時は「完了しました。」と明確に言い切り、このZIP 1個だけを提示する。差分更新ZIPは段階6の更新時のみ作成する）。
 5. **段階5: 導入・受入確認（UAT）＝案件完了** → `references/5-handoff-and-uat.md`
    - 顧客の端末へ導入し、自己診断（`点検`）と実務1回の通し実行を経て、顧客の受入 OK を `acceptance.md` に記録して**案件完了**とする。
 6. **段階6: 運用保守・不具合対応・安全アップデート** → `references/6-maintenance-and-updates.md`

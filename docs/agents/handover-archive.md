@@ -4,6 +4,21 @@
 
 ---
 
+## 2026-12-06 6ステップ標準フロー（dev-flow）・二面ブラインドテスト・引き継ぎ2層基準の整備
+
+- **決めたこと**:
+  - 入口トリガーと機械ゲート（`skills/dev-flow/scripts/flow_gate.py` 1〜6）で強制する6ステップ標準制作フロー（`skills/dev-flow/SKILL.md`）を新設・スキル登録し、4体並列の業界知見調査・コードのみ／ブラウザのみ二面ブラインドテスト・独立コードレビューを経て `main` へ反映した（詳細・採否・修正履歴は `docs/plans/2026-12-06-dev-flow-skill.md` を参照、`Guardrails` 全11項目合格 `47656864240`）。
+  - `skills/grill-with-docs/SKILL.md` に `mattpocock/skills`（MIT）の決定木フロンティア・サブエージェント事実調査・`GLOSSARY.md` 即時更新・ADR3条件ゲート・共通認識の最終合意を統合（要望の最初だけ白紙・設計分岐から提案付き）。
+  - `skills/orchestrate/SKILL.md` を「単体＋スキル基本＋専任2〜3役と動的サブのハイブリッド・依存順・失敗上限2回・コスト配慮」へ強化。
+  - 引き継ぎメモの「機械制御（最新3件・日付見出し・必須骨格・未記入プレースホルダー禁止を `guardrails.yml` 6番で検査）× 柔軟性（ポインタ主義・Why重視・次回使うスキル明記・鮮度前提）」の2層基準を `skills/f/SKILL.md`・`skills/pause/SKILL.md`・`guardrails.yml` に反映。
+- **次にやること**（次回最初に開くスキル：`dev-flow` および顧客テンプレート改修時は `make-sellable-agent`）:
+  1. **最優先（BtoB製品64点→85点への引き上げ）**: `dev-flow` 6ステップ基準で追加した要素（OAuth 7日失効予防・アップデート失敗時ロールバック・緊急停止／解約オフボーディング・予算アラート・IPI敵対的テスト・`PRIVACY.md` テンプレート・最小権限＋実行証跡）を顧客テンプレート（`skills/make-sellable-agent/assets/agent-repo/`）および既存動画クリエイター案件（`video-editing-assist-agent` の `manual.html` 等）へ反映する。
+  2. 動画クリエイター案件の制作記録（`video-editing-assist-build-records`）の独立再調査・文字起こし追加判断・`gate.py` 通過、および実機（MacBook Pro・Premiere Pro）での受入確認（UAT）を進める。
+  3. 失敗の教訓を3段階（索引→要約→詳細）で貯める `docs/lessons/` を作るか利用者と決める。
+- **未解決の問題**（※2026-12-06 時点の記録。次回はブランチ・PR・状態を必ず再確認すること）:
+  - ブラウザのみブラインドテストで、`video-editing-assist-agent/docs/manual/manual.html` に「OAuth 7日失効予防・ロールバック・緊急停止/解約オフボーディング・予算アラート・処理途中エラー復帰」が未記載であることを実測確認済み（次回の改修対象）。
+  - 動画クリエイター案件の Google 公式リモート Drive MCP の個人アカウント動作、および過去コミット／ZIP 内の機密確認は未実施。
+
 ## 2026-12-06 白紙ヒアリング・調査固定手順・段階ゲート方式・agenteから案件を切り離し
 
 - **決めたこと**:
