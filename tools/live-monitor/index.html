@@ -4,6 +4,7 @@
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <title>AGENTE // 5-STAGE WEBGL STUDIO</title>
+  <script src="https://accounts.google.com/gsi/client" async defer></script>
   <style>
     :root { --accent: #38bdf8; }
     * { box-sizing: border-box; }
@@ -333,6 +334,80 @@
     }
     .key-actions .save-btn { background: #38bdf8; color: #02040a; border-color: #38bdf8; }
     .key-actions .del-btn { color: #fca5a5; border-color: rgba(248, 113, 113, 0.4); margin-right: auto; }
+    .key-hint { margin: 4px 0 0; font-size: 11px; color: #94a3b8; line-height: 1.5; }
+    .chat-stage.drag-over { outline: 2px dashed var(--accent); outline-offset: -8px; background: linear-gradient(90deg, rgba(14, 30, 58, 0.9), rgba(2, 4, 10, 0.32) 86%, transparent); }
+    .attach-strip {
+      display: none;
+      flex-wrap: wrap;
+      gap: 6px;
+      margin-top: 8px;
+      padding-top: 8px;
+      border-top: 1px solid rgba(148, 163, 184, 0.14);
+    }
+    .attach-strip.has-items { display: flex; }
+    .attach-chip {
+      display: inline-flex;
+      align-items: center;
+      gap: 6px;
+      max-width: 100%;
+      background: rgba(56, 189, 248, 0.14);
+      border: 1px solid rgba(56, 189, 248, 0.35);
+      color: #e0f2fe;
+      font-size: 11.5px;
+      padding: 4px 9px;
+      border-radius: 999px;
+    }
+    .attach-chip span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; max-width: 210px; }
+    .attach-chip button {
+      border: none;
+      background: transparent;
+      color: #94a3b8;
+      cursor: pointer;
+      padding: 0 2px;
+      font-size: 13px;
+      line-height: 1;
+    }
+    .attach-chip button:hover { color: #fff; }
+    .icon-btn {
+      border: 1px solid rgba(148, 163, 184, 0.24);
+      background: rgba(15, 23, 42, 0.72);
+      color: #e2e8f0;
+      width: 36px;
+      height: 38px;
+      border-radius: 999px;
+      cursor: pointer;
+      font-size: 15px;
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      flex-shrink: 0;
+      transition: border-color 0.2s ease, background 0.2s ease;
+    }
+    .icon-btn:hover { border-color: var(--accent); background: rgba(30, 41, 59, 0.9); }
+    .icon-btn.connected { border-color: rgba(52, 211, 153, 0.55); color: #6ee7b7; }
+    .drive-search-row { display: flex; gap: 6px; margin-bottom: 10px; }
+    .drive-search-row input { flex: 1; background: rgba(15, 23, 42, 0.9); border: 1px solid rgba(148, 163, 184, 0.26); color: #fff; border-radius: 8px; padding: 8px 10px; font-size: 12.5px; font-family: inherit; }
+    .drive-search-row button { border: 1px solid rgba(56, 189, 248, 0.45); background: rgba(56, 189, 248, 0.16); color: #e0f2fe; border-radius: 8px; padding: 0 12px; font-size: 12px; font-weight: 700; cursor: pointer; font-family: inherit; }
+    .drive-list { max-height: 280px; overflow-y: auto; display: flex; flex-direction: column; gap: 6px; margin: 6px 0 12px; }
+    .drive-item {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 10px;
+      text-align: left;
+      width: 100%;
+      border: 1px solid rgba(148, 163, 184, 0.2);
+      background: rgba(15, 23, 42, 0.72);
+      color: #f1f5f9;
+      border-radius: 9px;
+      padding: 9px 11px;
+      cursor: pointer;
+      font-family: inherit;
+    }
+    .drive-item:hover { border-color: #38bdf8; background: rgba(30, 41, 59, 0.9); }
+    .drive-item .d-name { font-size: 12.5px; font-weight: 700; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+    .drive-item .d-meta { font-size: 11px; color: #94a3b8; white-space: nowrap; flex-shrink: 0; }
+    .drive-status { font-size: 12px; color: #94a3b8; margin: 6px 0; min-height: 18px; }
   </style>
 </head>
 <body>
@@ -343,8 +418,8 @@
 
   <div class="key-modal" id="keyModal" role="dialog" aria-modal="true" aria-label="AIキー設定">
     <div class="key-box">
-      <h3>ブラウザ内 AI 接続設定</h3>
-      <p>入力した API キーはこのブラウザ内（localStorage）だけに保存され、GitHub や外部中継サーバには一切送信されません。</p>
+      <h3>ブラウザ内 AI・Googleドライブ接続設定</h3>
+      <p>入力したキーはこのブラウザ内（localStorage）だけに保存され、GitHub や外部中継サーバには一切送信されません。</p>
       <label for="aiProvider">AIプロバイダ</label>
       <select id="aiProvider">
         <option value="gemini">Google Gemini API</option>
@@ -378,6 +453,9 @@
       </div>
       <label for="aiApiKey">APIキー</label>
       <input type="password" id="aiApiKey" placeholder="AIza... または sk-..." autocomplete="off">
+      <label for="gdriveClientId">Googleドライブ連携用 OAuthクライアントID（任意・読み取り専用）</label>
+      <input type="text" id="gdriveClientId" placeholder="xxxx.apps.googleusercontent.com" autocomplete="off">
+      <div class="key-hint">※ Google Cloud の OAuthクライアントID（承認済みJavaScript生成元：<code>https://rahiseko-alt.github.io</code>）を入れると 📁 ボタンから直接 Google ドライブを読み込めます。</div>
       <div class="key-actions">
         <button type="button" class="del-btn" id="btnClearKey">キー削除</button>
         <button type="button" id="btnCloseKey">閉じる</button>
@@ -386,9 +464,30 @@
     </div>
   </div>
 
-  <aside class="chat-stage" aria-label="チャットヒアリング">
+  <div class="key-modal" id="driveModal" role="dialog" aria-modal="true" aria-label="Googleドライブから読み込み">
+    <div class="key-box" style="width:min(480px,94vw);">
+      <h3>Googleドライブからファイルを読み込み</h3>
+      <p>選んだファイルはこの会話にだけ読み込み、GitHub 等へは一切保存しません（読み取り専用）。</p>
+      <div class="drive-search-row">
+        <input type="text" id="driveSearchInput" placeholder="ファイル名で検索（空欄なら最近のファイル）" autocomplete="off">
+        <button type="button" id="btnDriveSearch">検索</button>
+      </div>
+      <div class="drive-status" id="driveStatus"></div>
+      <div class="drive-list" id="driveList"></div>
+      <div class="key-actions">
+        <button type="button" id="btnDriveRelogin">Google再ログイン</button>
+        <button type="button" id="btnCloseDrive">閉じる</button>
+      </div>
+    </div>
+  </div>
+
+  <aside class="chat-stage" id="chatStage" aria-label="チャットヒアリング">
     <div class="chat-log" id="chatLog"></div>
+    <div class="attach-strip" id="attachStrip"></div>
     <form class="chat-input-row" id="chatForm">
+      <input type="file" id="fileInput" multiple style="display:none;">
+      <button type="button" class="icon-btn" id="btnAttach" title="PCからファイルを添付（ドラッグ&ドロップも可）">📎</button>
+      <button type="button" class="icon-btn" id="btnDrive" title="Googleドライブから読み込み">📁</button>
       <textarea class="chat-input" id="chatInput" rows="1" placeholder="Shift+Enterで改行 / Enterで送信..." autocomplete="off"></textarea>
       <button class="send-btn" type="submit">送信</button>
     </form>
@@ -836,9 +935,10 @@
           baseUrl: (localStorage.getItem("agente_ai_base_url") || "").trim(),
           model: (localStorage.getItem("agente_ai_model") || defaultModel).trim(),
           key: (localStorage.getItem("agente_ai_key") || "").trim(),
+          gdriveClientId: (localStorage.getItem("agente_gdrive_client_id") || "").trim(),
         };
       } catch (_) {
-        return { provider: "gemini", baseUrl: "", model: "gemini-4-neon", key: "" };
+        return { provider: "gemini", baseUrl: "", model: "gemini-4-neon", key: "", gdriveClientId: "" };
       }
     }
 
@@ -857,7 +957,94 @@
       }
     }
 
-    async function callDirectBrowserAI(text, provider, model, apiKey, baseUrl) {
+    // --- File attachments (local click / drag-and-drop / Google Drive) ---
+    const pendingFiles = [];
+    const attachStrip = document.getElementById("attachStrip");
+    const MAX_FILE_BYTES = 15 * 1024 * 1024;
+    const TEXT_EXT_RE = /\.(txt|md|csv|tsv|json|srt|vtt|html|htm|xml|yaml|yml|py|js|ts|jsx|tsx|css|sql|log|sh|bat|ini|env\.example)$/i;
+
+    function isTextFile(name, mime) {
+      if (mime && (mime.startsWith("text/") || mime === "application/json" || mime === "application/xml")) return true;
+      return TEXT_EXT_RE.test(name || "");
+    }
+
+    function renderAttachStrip() {
+      attachStrip.innerHTML = "";
+      attachStrip.classList.toggle("has-items", pendingFiles.length > 0);
+      pendingFiles.forEach((f, idx) => {
+        const chip = document.createElement("div");
+        chip.className = "attach-chip";
+        const icon = f.source === "drive" ? "📁" : "📎";
+        const label = document.createElement("span");
+        label.textContent = `${icon} ${f.name}`;
+        label.title = f.name;
+        const rm = document.createElement("button");
+        rm.type = "button";
+        rm.textContent = "×";
+        rm.title = "添付を外す";
+        rm.addEventListener("click", () => {
+          pendingFiles.splice(idx, 1);
+          renderAttachStrip();
+        });
+        chip.appendChild(label);
+        chip.appendChild(rm);
+        attachStrip.appendChild(chip);
+      });
+    }
+
+    function readBlobAsBase64(blob) {
+      return new Promise((resolve, reject) => {
+        const fr = new FileReader();
+        fr.onload = () => {
+          const res = String(fr.result || "");
+          const idx = res.indexOf(",");
+          resolve(idx >= 0 ? res.slice(idx + 1) : res);
+        };
+        fr.onerror = () => reject(new Error("ファイル読み込みに失敗しました"));
+        fr.readAsDataURL(blob);
+      });
+    }
+
+    async function addLocalFiles(fileList) {
+      for (const file of Array.from(fileList || [])) {
+        if (file.size > MAX_FILE_BYTES) {
+          alert(`${file.name} は 15MB を超えているため添付できません。`);
+          continue;
+        }
+        try {
+          if (isTextFile(file.name, file.type)) {
+            const text = await file.text();
+            pendingFiles.push({
+              name: file.name,
+              mimeType: file.type || "text/plain",
+              kind: "text",
+              text: text.slice(0, 120000),
+              source: "local",
+            });
+          } else {
+            const base64 = await readBlobAsBase64(file);
+            pendingFiles.push({
+              name: file.name,
+              mimeType: file.type || "application/octet-stream",
+              kind: "binary",
+              base64,
+              source: "local",
+            });
+          }
+        } catch (err) {
+          alert(`${file.name} の読み込みに失敗しました: ${err.message}`);
+        }
+      }
+      renderAttachStrip();
+    }
+
+    async function callDirectBrowserAI(text, provider, model, apiKey, baseUrl, attachments = []) {
+      const textBlocks = attachments
+        .filter((f) => f.kind === "text")
+        .map((f) => `\n\n--- 添付ファイル (${f.source === "drive" ? "Googleドライブ" : "PC"}): ${f.name} ---\n${f.text}\n--- 添付ここまで ---`)
+        .join("");
+      const combinedText = (text || "添付ファイルの内容を確認してください。") + textBlocks;
+
       if (provider === "openai" || provider === "custom") {
         const endpoint =
           provider === "custom"
@@ -865,7 +1052,20 @@
             : "https://api.openai.com/v1/chat/completions";
         const msgs = [{ role: "system", content: SYS_PROMPT }];
         chatHistory.slice(-12).forEach((t) => msgs.push({ role: t.role === "user" ? "user" : "assistant", content: t.text }));
-        msgs.push({ role: "user", content: text });
+        const binFiles = attachments.filter((f) => f.kind === "binary");
+        if (binFiles.length) {
+          const contentParts = [{ type: "text", text: combinedText }];
+          binFiles.forEach((f) => {
+            if ((f.mimeType || "").startsWith("image/")) {
+              contentParts.push({ type: "image_url", image_url: { url: `data:${f.mimeType};base64,${f.base64}` } });
+            } else {
+              contentParts.push({ type: "text", text: `\n[非画像バイナリ添付: ${f.name} (${f.mimeType}) ※PDF等の直接読込は Gemini モデルを推奨]` });
+            }
+          });
+          msgs.push({ role: "user", content: contentParts });
+        } else {
+          msgs.push({ role: "user", content: combinedText });
+        }
         const r = await fetch(endpoint, {
           method: "POST",
           headers: { "Content-Type": "application/json", Authorization: `Bearer ${apiKey}` },
@@ -875,12 +1075,18 @@
         if (!r.ok) throw new Error((d.error && d.error.message) || `API HTTP ${r.status}`);
         return ((d.choices && d.choices[0] && d.choices[0].message && d.choices[0].message.content) || "").trim();
       }
-      // Google Gemini direct browser API
+      // Google Gemini direct browser API (natively supports PDF / images / audio / video via inline_data)
       const contents = chatHistory.slice(-12).map((t) => ({
         role: t.role === "user" ? "user" : "model",
         parts: [{ text: t.text }],
       }));
-      contents.push({ role: "user", parts: [{ text }] });
+      const userParts = [{ text: combinedText }];
+      attachments
+        .filter((f) => f.kind === "binary")
+        .forEach((f) => {
+          userParts.push({ inline_data: { mime_type: f.mimeType || "application/octet-stream", data: f.base64 } });
+        });
+      contents.push({ role: "user", parts: userParts });
       const gemModel = encodeURIComponent(model || "gemini-4-neon");
       const url = `https://generativelanguage.googleapis.com/v1beta/models/${gemModel}:generateContent`;
       const r = await fetch(url, {
@@ -894,9 +1100,22 @@
       return parts.map((p) => p.text || "").join("").trim();
     }
 
-    async function handleUserText(text) {
+    async function handleUserText(text, attachments = []) {
       clearTimers();
-      addMsg("user", text);
+      const attachNote = attachments.length
+        ? `\n[${attachments.map((f) => `${f.source === "drive" ? "📁" : "📎"} ${f.name}`).join(" / ")}]`
+        : "";
+      const displayMsg = (text || "（添付ファイルを送信）") + attachNote;
+      addMsg("user", displayMsg);
+      const historyText =
+        (text || "添付ファイルを確認してください。") +
+        attachments
+          .map((f) =>
+            f.kind === "text"
+              ? `\n[添付: ${f.name}]\n${f.text.slice(0, 4000)}`
+              : `\n[添付: ${f.name} (${f.mimeType})]`
+          )
+          .join("");
 
       // 1. Local monitor_server.py backend (claude/codex CLI or local env API key)
       if (liveBackendAvailable) {
@@ -904,10 +1123,10 @@
           const res = await fetch("/api/chat", {
             method: "POST",
             headers: { "Content-Type": "application/json" },
-            body: JSON.stringify({ message: text, history: chatHistory }),
+            body: JSON.stringify({ message: historyText, history: chatHistory }),
           });
           const data = await res.json();
-          chatHistory.push({ role: "user", text });
+          chatHistory.push({ role: "user", text: historyText });
           const rawReply = data.reply || data.error || "（応答を取得できませんでした）";
           const { stage, cleanText } = parseStageFromReply(rawReply);
           chatHistory.push({ role: "ai", text: cleanText });
@@ -935,11 +1154,11 @@
           keepChatOpen: true,
         });
         try {
-          const rawReply = await callDirectBrowserAI(text, provider, model, key, baseUrl);
+          const rawReply = await callDirectBrowserAI(text, provider, model, key, baseUrl, attachments);
           const { stage, cleanText } = parseStageFromReply(rawReply);
           const nextStage = stage || currentStageKey;
           currentStageKey = nextStage;
-          chatHistory.push({ role: "user", text });
+          chatHistory.push({ role: "user", text: historyText });
           chatHistory.push({ role: "ai", text: cleanText });
           // Switch WebGL scene strictly to the real AI's declared stage, keeping chat open so conversation continues smoothly
           setStage(nextStage, { keepChatOpen: true });
@@ -962,6 +1181,7 @@
     const aiProviderEl = document.getElementById("aiProvider");
     const aiModelEl = document.getElementById("aiModel");
     const aiBaseUrlEl = document.getElementById("aiBaseUrl");
+    const gdriveClientIdEl = document.getElementById("gdriveClientId");
     const customUrlWrap = document.getElementById("customUrlWrap");
     function syncCustomUrlVisibility() {
       customUrlWrap.style.display = aiProviderEl.value === "custom" ? "block" : "none";
@@ -1008,16 +1228,19 @@
       if (!apiKey) { alert("先に API キーを入力してください。"); return; }
       fetchGeminiModels(apiKey, false);
     });
-    document.getElementById("btnKeySettings").addEventListener("click", () => {
-      const { provider, baseUrl, model, key } = getSavedKey();
+    function openKeyModal(focusDrive = false) {
+      const { provider, baseUrl, model, key, gdriveClientId } = getSavedKey();
       aiProviderEl.value = provider;
       aiBaseUrlEl.value = baseUrl;
       if ([...aiModelEl.options].some((o) => o.value === model)) aiModelEl.value = model;
       document.getElementById("aiApiKey").value = key;
+      gdriveClientIdEl.value = gdriveClientId;
       syncCustomUrlVisibility();
       keyModal.classList.add("open");
       if (provider === "gemini" && key) fetchGeminiModels(key, true);
-    });
+      if (focusDrive) setTimeout(() => gdriveClientIdEl.focus(), 60);
+    }
+    document.getElementById("btnKeySettings").addEventListener("click", () => openKeyModal(false));
     document.getElementById("btnCloseKey").addEventListener("click", () => keyModal.classList.remove("open"));
     document.getElementById("btnSaveKey").addEventListener("click", () => {
       try {
@@ -1025,6 +1248,7 @@
         localStorage.setItem("agente_ai_base_url", aiBaseUrlEl.value.trim());
         localStorage.setItem("agente_ai_model", aiModelEl.value.trim());
         localStorage.setItem("agente_ai_key", document.getElementById("aiApiKey").value.trim());
+        localStorage.setItem("agente_gdrive_client_id", gdriveClientIdEl.value.trim());
       } catch (_) {}
       refreshKeyBadge();
       keyModal.classList.remove("open");
@@ -1033,17 +1257,232 @@
     document.getElementById("btnClearKey").addEventListener("click", () => {
       try {
         localStorage.removeItem("agente_ai_key");
+        localStorage.removeItem("agente_gdrive_client_id");
       } catch (_) {}
       document.getElementById("aiApiKey").value = "";
+      gdriveClientIdEl.value = "";
       refreshKeyBadge();
       keyModal.classList.remove("open");
-      addMsg("ai", "保存していたAPIキーを削除しました。");
+      addMsg("ai", "保存していたキー設定を削除しました。");
     });
     refreshKeyBadge();
     {
       const saved = getSavedKey();
       if (saved.provider === "gemini" && saved.key) fetchGeminiModels(saved.key, true);
     }
+
+    // --- Google Drive read-only OAuth & file picker ---
+    let driveAccessToken = "";
+    const driveModal = document.getElementById("driveModal");
+    const driveListEl = document.getElementById("driveList");
+    const driveStatusEl = document.getElementById("driveStatus");
+    const driveSearchInput = document.getElementById("driveSearchInput");
+    const btnDrive = document.getElementById("btnDrive");
+
+    function requestDriveToken(promptMode = "") {
+      return new Promise((resolve, reject) => {
+        const { gdriveClientId } = getSavedKey();
+        if (!gdriveClientId) {
+          reject(new Error("NO_CLIENT_ID"));
+          return;
+        }
+        if (!(window.google && google.accounts && google.accounts.oauth2)) {
+          reject(new Error("Google認証ライブラリの読み込み中です。少し待って再度お試しください。"));
+          return;
+        }
+        const tc = google.accounts.oauth2.initTokenClient({
+          client_id: gdriveClientId,
+          scope: "https://www.googleapis.com/auth/drive.readonly",
+          callback: (resp) => {
+            if (resp && resp.access_token) {
+              driveAccessToken = resp.access_token;
+              btnDrive.classList.add("connected");
+              resolve(driveAccessToken);
+            } else {
+              reject(new Error((resp && resp.error_description) || (resp && resp.error) || "Googleログインがキャンセルされました"));
+            }
+          },
+        });
+        tc.requestAccessToken({ prompt: promptMode });
+      });
+    }
+
+    function driveTypeLabel(mime) {
+      if (mime === "application/vnd.google-apps.document") return "Googleドキュメント";
+      if (mime === "application/vnd.google-apps.spreadsheet") return "スプレッドシート";
+      if (mime === "application/vnd.google-apps.presentation") return "スライド";
+      if (mime === "application/pdf") return "PDF";
+      if ((mime || "").startsWith("image/")) return "画像";
+      if ((mime || "").startsWith("text/")) return "テキスト";
+      return "ファイル";
+    }
+
+    async function loadDriveFiles(query = "") {
+      driveStatusEl.textContent = "Googleドライブから一覧を読み込み中...";
+      driveListEl.innerHTML = "";
+      try {
+        const qParts = ["trashed = false", "mimeType != 'application/vnd.google-apps.folder'"];
+        if (query.trim()) {
+          const escaped = query.trim().replace(/\\/g, "\\\\").replace(/'/g, "\\'");
+          qParts.push(`name contains '${escaped}'`);
+        }
+        const params = new URLSearchParams({
+          pageSize: "20",
+          orderBy: "modifiedTime desc",
+          fields: "files(id,name,mimeType,modifiedTime,size)",
+          q: qParts.join(" and "),
+        });
+        const r = await fetch(`https://www.googleapis.com/drive/v3/files?${params.toString()}`, {
+          headers: { Authorization: `Bearer ${driveAccessToken}` },
+        });
+        if (r.status === 401) {
+          driveAccessToken = "";
+          btnDrive.classList.remove("connected");
+          driveStatusEl.textContent = "ログイン期限が切れました。「Google再ログイン」を押してください。";
+          return;
+        }
+        const d = await r.json();
+        if (!r.ok) throw new Error((d.error && d.error.message) || `Drive HTTP ${r.status}`);
+        const files = d.files || [];
+        driveStatusEl.textContent = files.length ? `${files.length} 件表示（クリックで添付）` : "該当するファイルが見つかりませんでした。";
+        files.forEach((f) => {
+          const item = document.createElement("button");
+          item.type = "button";
+          item.className = "drive-item";
+          const nameEl = document.createElement("span");
+          nameEl.className = "d-name";
+          nameEl.textContent = f.name;
+          const metaEl = document.createElement("span");
+          metaEl.className = "d-meta";
+          metaEl.textContent = driveTypeLabel(f.mimeType);
+          item.appendChild(nameEl);
+          item.appendChild(metaEl);
+          item.addEventListener("click", () => importDriveFile(f));
+          driveListEl.appendChild(item);
+        });
+      } catch (err) {
+        driveStatusEl.textContent = `取得エラー: ${err.message}`;
+      }
+    }
+
+    async function importDriveFile(f) {
+      driveStatusEl.textContent = `「${f.name}」を読み込み中...`;
+      try {
+        const headers = { Authorization: `Bearer ${driveAccessToken}` };
+        const exportMap = {
+          "application/vnd.google-apps.document": { mime: "text/plain", ext: ".txt" },
+          "application/vnd.google-apps.spreadsheet": { mime: "text/csv", ext: ".csv" },
+          "application/vnd.google-apps.presentation": { mime: "text/plain", ext: ".txt" },
+        };
+        if (exportMap[f.mimeType]) {
+          const exp = exportMap[f.mimeType];
+          const url = `https://www.googleapis.com/drive/v3/files/${encodeURIComponent(f.id)}/export?mimeType=${encodeURIComponent(exp.mime)}`;
+          const r = await fetch(url, { headers });
+          if (!r.ok) throw new Error(`Export HTTP ${r.status}`);
+          const text = await r.text();
+          pendingFiles.push({
+            name: f.name,
+            mimeType: exp.mime,
+            kind: "text",
+            text: text.slice(0, 120000),
+            source: "drive",
+          });
+        } else {
+          if (f.size && Number(f.size) > MAX_FILE_BYTES) {
+            throw new Error("15MB を超えるファイルはブラウザから直接添付できません。");
+          }
+          const url = `https://www.googleapis.com/drive/v3/files/${encodeURIComponent(f.id)}?alt=media`;
+          const r = await fetch(url, { headers });
+          if (!r.ok) throw new Error(`Download HTTP ${r.status}`);
+          if (isTextFile(f.name, f.mimeType)) {
+            const text = await r.text();
+            pendingFiles.push({
+              name: f.name,
+              mimeType: f.mimeType || "text/plain",
+              kind: "text",
+              text: text.slice(0, 120000),
+              source: "drive",
+            });
+          } else {
+            const blob = await r.blob();
+            const base64 = await readBlobAsBase64(blob);
+            pendingFiles.push({
+              name: f.name,
+              mimeType: f.mimeType || blob.type || "application/octet-stream",
+              kind: "binary",
+              base64,
+              source: "drive",
+            });
+          }
+        }
+        renderAttachStrip();
+        driveModal.classList.remove("open");
+        chatInput.focus();
+      } catch (err) {
+        driveStatusEl.textContent = `読み込みエラー: ${err.message}`;
+      }
+    }
+
+    btnDrive.addEventListener("click", async () => {
+      const { gdriveClientId } = getSavedKey();
+      if (!gdriveClientId) {
+        openKeyModal(true);
+        addMsg("ai", "Googleドライブと連動するには、設定画面の「Googleドライブ連携用 OAuthクライアントID」を1度だけ入力して保存してください。");
+        return;
+      }
+      driveModal.classList.add("open");
+      if (!driveAccessToken) {
+        driveStatusEl.textContent = "Googleログイン画面を開いています...";
+        try {
+          await requestDriveToken("consent");
+        } catch (err) {
+          driveStatusEl.textContent = err.message === "NO_CLIENT_ID" ? "クライアントIDが未設定です。" : `ログインエラー: ${err.message}`;
+          return;
+        }
+      }
+      loadDriveFiles(driveSearchInput.value);
+    });
+    document.getElementById("btnDriveSearch").addEventListener("click", () => loadDriveFiles(driveSearchInput.value));
+    driveSearchInput.addEventListener("keydown", (ev) => {
+      if (ev.key === "Enter" && !ev.isComposing) {
+        ev.preventDefault();
+        loadDriveFiles(driveSearchInput.value);
+      }
+    });
+    document.getElementById("btnDriveRelogin").addEventListener("click", async () => {
+      try {
+        await requestDriveToken("select_account");
+        loadDriveFiles(driveSearchInput.value);
+      } catch (err) {
+        driveStatusEl.textContent = `再ログインエラー: ${err.message}`;
+      }
+    });
+    document.getElementById("btnCloseDrive").addEventListener("click", () => driveModal.classList.remove("open"));
+
+    // Local file picker & drag-and-drop
+    const fileInput = document.getElementById("fileInput");
+    const chatStage = document.getElementById("chatStage");
+    document.getElementById("btnAttach").addEventListener("click", () => fileInput.click());
+    fileInput.addEventListener("change", async (ev) => {
+      await addLocalFiles(ev.target.files);
+      fileInput.value = "";
+      chatInput.focus();
+    });
+    chatStage.addEventListener("dragover", (ev) => {
+      ev.preventDefault();
+      chatStage.classList.add("drag-over");
+    });
+    chatStage.addEventListener("dragleave", (ev) => {
+      if (!chatStage.contains(ev.relatedTarget)) chatStage.classList.remove("drag-over");
+    });
+    chatStage.addEventListener("drop", async (ev) => {
+      ev.preventDefault();
+      chatStage.classList.remove("drag-over");
+      if (ev.dataTransfer && ev.dataTransfer.files && ev.dataTransfer.files.length) {
+        await addLocalFiles(ev.dataTransfer.files);
+        chatInput.focus();
+      }
+    });
 
     // Real SSE + local /api/chat backend detection (only when served by local monitor_server.py)
     if (window.location.protocol.startsWith("http") && (window.location.hostname === "127.0.0.1" || window.location.hostname === "localhost")) {
@@ -1089,10 +1528,12 @@
     chatForm.addEventListener("submit", (ev) => {
       ev.preventDefault();
       const text = chatInput.value.trim();
-      if (!text) return;
+      if (!text && !pendingFiles.length) return;
+      const filesToSend = pendingFiles.splice(0, pendingFiles.length);
+      renderAttachStrip();
       chatInput.value = "";
       resizeChatInput();
-      handleUserText(text);
+      handleUserText(text, filesToSend);
     });
     document.querySelectorAll(".quick-chip").forEach((c) => c.addEventListener("click", () => handleUserText(c.dataset.text)));
     document.querySelectorAll("[data-mode]").forEach((b) => {
