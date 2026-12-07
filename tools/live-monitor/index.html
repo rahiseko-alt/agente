@@ -337,17 +337,24 @@
       <p>入力した API キーはこのブラウザ内（localStorage）だけに保存され、GitHub や外部中継サーバには一切送信されません。</p>
       <label for="aiProvider">AIプロバイダ</label>
       <select id="aiProvider">
-        <option value="gemini">Google Gemini（無料枠あり・おすすめ）</option>
-        <option value="openai">OpenAI</option>
+        <option value="gemini">Google Gemini API</option>
+        <option value="openai">OpenAI API</option>
+        <option value="custom">OpenAI互換（自由URL：OpenRouter / Groq / DeepSeek 等）</option>
       </select>
-      <label for="aiModel">使用モデル</label>
-      <select id="aiModel">
-        <option value="gemini-2.5-flash">gemini-2.5-flash（高速・無料枠おすすめ）</option>
-        <option value="gemini-2.5-pro">gemini-2.5-pro（高精度・設計/構築向け）</option>
-        <option value="gemini-2.0-flash">gemini-2.0-flash（軽量）</option>
-        <option value="gpt-4.1-mini">gpt-4.1-mini（OpenAI 標準）</option>
-        <option value="gpt-4.1">gpt-4.1（OpenAI 高精度）</option>
-      </select>
+      <div id="customUrlWrap" style="display:none;">
+        <label for="aiBaseUrl">エンドポイントURL（OpenAI互換）</label>
+        <input type="text" id="aiBaseUrl" placeholder="例: https://openrouter.ai/api/v1/chat/completions" autocomplete="off">
+      </div>
+      <label for="aiModel">使用モデル（自由入力可）</label>
+      <input type="text" id="aiModel" list="modelSuggestions" placeholder="好きなモデル名を入力（例: gemini-2.5-flash）" autocomplete="off">
+      <datalist id="modelSuggestions">
+        <option value="gemini-2.5-flash"></option>
+        <option value="gemini-2.5-pro"></option>
+        <option value="gemini-2.0-flash"></option>
+        <option value="gpt-4.1-mini"></option>
+        <option value="gpt-4.1"></option>
+        <option value="anthropic/claude-sonnet-4"></option>
+      </datalist>
       <label for="aiApiKey">APIキー</label>
       <input type="password" id="aiApiKey" placeholder="AIza... または sk-..." autocomplete="off">
       <div class="key-actions">
@@ -787,11 +794,12 @@
         const defaultModel = provider === "openai" ? "gpt-4.1-mini" : "gemini-2.5-flash";
         return {
           provider,
-          model: localStorage.getItem("agente_ai_model") || defaultModel,
+          baseUrl: (localStorage.getItem("agente_ai_base_url") || "").trim(),
+          model: (localStorage.getItem("agente_ai_model") || defaultModel).trim(),
           key: (localStorage.getItem("agente_ai_key") || "").trim(),
         };
       } catch (_) {
-        return { provider: "gemini", model: "gemini-2.5-flash", key: "" };
+        return { provider: "gemini", baseUrl: "", model: "gemini-2.5-flash", key: "" };
       }
     }
 
@@ -810,18 +818,22 @@
       }
     }
 
-    async function callDirectBrowserAI(text, provider, model, apiKey) {
-      if (provider === "openai") {
+    async function callDirectBrowserAI(text, provider, model, apiKey, baseUrl) {
+      if (provider === "openai" || provider === "custom") {
+        const endpoint =
+          provider === "custom"
+            ? baseUrl || "https://openrouter.ai/api/v1/chat/completions"
+            : "https://api.openai.com/v1/chat/completions";
         const msgs = [{ role: "system", content: SYS_PROMPT }];
         chatHistory.slice(-10).forEach((t) => msgs.push({ role: t.role === "user" ? "user" : "assistant", content: t.text }));
         msgs.push({ role: "user", content: text });
-        const r = await fetch("https://api.openai.com/v1/chat/completions", {
+        const r = await fetch(endpoint, {
           method: "POST",
           headers: { "Content-Type": "application/json", Authorization: `Bearer ${apiKey}` },
           body: JSON.stringify({ model: model || "gpt-4.1-mini", messages: msgs }),
         });
         const d = await r.json();
-        if (!r.ok) throw new Error((d.error && d.error.message) || `OpenAI HTTP ${r.status}`);
+        if (!r.ok) throw new Error((d.error && d.error.message) || `API HTTP ${r.status}`);
         return ((d.choices && d.choices[0] && d.choices[0].message && d.choices[0].message.content) || "").trim();
       }
       // Google Gemini direct browser API
@@ -868,7 +880,7 @@
       }
 
       // 2. Direct browser AI call (GitHub Pages / any external browser on any PC!)
-      const { provider, model, key } = getSavedKey();
+      const { provider, baseUrl, model, key } = getSavedKey();
       if (key) {
         const isBuild = /進め|作っ|構築|実装|直し|修正|検証|テスト|おｋ|おk|はい|ご|^go$|^ok$/i.test(text);
         setStage(isBuild ? "running" : "thinking", {
@@ -876,7 +888,7 @@
           title: isBuild ? "0から構築・生成中" : "探索・要件整理中",
         });
         try {
-          const reply = await callDirectBrowserAI(text, provider, model, key);
+          const reply = await callDirectBrowserAI(text, provider, model, key, baseUrl);
           chatHistory.push({ role: "user", text });
           chatHistory.push({ role: "ai", text: reply });
           if (isBuild) {
@@ -902,7 +914,7 @@
         playFullPipeline();
       } else {
         setStage("idle");
-        addMsg("ai", "右上の「⚙ AIキー設定」に Gemini（無料枠あり）または OpenAI の API キーを1回入れると、この画面でそのまま本物のAIと会話＆構築できます。");
+        addMsg("ai", "右上の「⚙ AIキー設定」に API キーとモデル名を1回入れると、この画面でそのまま本物のAIと会話＆構築できます。");
       }
     }
 
@@ -910,26 +922,36 @@
     const keyModal = document.getElementById("keyModal");
     const aiProviderEl = document.getElementById("aiProvider");
     const aiModelEl = document.getElementById("aiModel");
+    const aiBaseUrlEl = document.getElementById("aiBaseUrl");
+    const customUrlWrap = document.getElementById("customUrlWrap");
+    function syncCustomUrlVisibility() {
+      customUrlWrap.style.display = aiProviderEl.value === "custom" ? "block" : "none";
+    }
     aiProviderEl.addEventListener("change", () => {
-      aiModelEl.value = aiProviderEl.value === "openai" ? "gpt-4.1-mini" : "gemini-2.5-flash";
+      syncCustomUrlVisibility();
+      if (aiProviderEl.value === "openai" && !aiModelEl.value.startsWith("gpt-")) aiModelEl.value = "gpt-4.1-mini";
+      if (aiProviderEl.value === "gemini" && !aiModelEl.value.startsWith("gemini-")) aiModelEl.value = "gemini-2.5-flash";
     });
     document.getElementById("btnKeySettings").addEventListener("click", () => {
-      const { provider, model, key } = getSavedKey();
+      const { provider, baseUrl, model, key } = getSavedKey();
       aiProviderEl.value = provider;
+      aiBaseUrlEl.value = baseUrl;
       aiModelEl.value = model;
       document.getElementById("aiApiKey").value = key;
+      syncCustomUrlVisibility();
       keyModal.classList.add("open");
     });
     document.getElementById("btnCloseKey").addEventListener("click", () => keyModal.classList.remove("open"));
     document.getElementById("btnSaveKey").addEventListener("click", () => {
       try {
         localStorage.setItem("agente_ai_provider", aiProviderEl.value);
-        localStorage.setItem("agente_ai_model", aiModelEl.value);
+        localStorage.setItem("agente_ai_base_url", aiBaseUrlEl.value.trim());
+        localStorage.setItem("agente_ai_model", aiModelEl.value.trim());
         localStorage.setItem("agente_ai_key", document.getElementById("aiApiKey").value.trim());
       } catch (_) {}
       refreshKeyBadge();
       keyModal.classList.remove("open");
-      addMsg("ai", `${aiModelEl.value} の設定を保存しました。このまま普通にチャットできます。`);
+      addMsg("ai", `${aiModelEl.value.trim() || "モデル"} の設定を保存しました。このまま普通にチャットできます。`);
     });
     document.getElementById("btnClearKey").addEventListener("click", () => {
       try {
