@@ -1093,6 +1093,7 @@
     const modBoxGeo = new RoundedBoxGeometry(2.02, 0.76, 0.52, 4, 0.09);
     const modWireGeo = new THREE.EdgesGeometry(new THREE.BoxGeometry(2.0, 0.74, 0.5));
     const modBarGeo = new THREE.BoxGeometry(1.72, 0.05, 0.08);
+    const modLabelGeo = new THREE.PlaneGeometry(1.94, 0.72);
     const photonGeo = new THREE.SphereGeometry(0.068, 12, 12);
 
     const modulesGroup = new THREE.Group();
@@ -1117,9 +1118,27 @@
       new THREE.Vector3( 0.0,  -1.08,  0.0),
       new THREE.Vector3(-1.32,  0.0,   0.0),
       new THREE.Vector3( 1.32,  0.0,   0.0),
+      new THREE.Vector3( 0.0,   0.52,  1.28),
+      new THREE.Vector3( 0.0,  -0.52,  1.28),
+      new THREE.Vector3( 0.0,   0.52, -1.28),
+      new THREE.Vector3( 0.0,  -0.52, -1.28),
     ];
 
     function rebuildPartModules(partsObj) {
+      partModules.forEach((m) => {
+        if (m.labelMat) {
+          if (m.labelMat.map) m.labelMat.map.dispose();
+          m.labelMat.dispose();
+        }
+        if (m.glassMat) m.glassMat.dispose();
+        if (m.barMat) m.barMat.dispose();
+        if (m.edgeMat) m.edgeMat.dispose();
+        if (m.conduit) {
+          if (m.conduit.geometry) m.conduit.geometry.dispose();
+          if (m.conduit.material) m.conduit.material.dispose();
+        }
+        if (m.photon && m.photon.material) m.photon.material.dispose();
+      });
       while (modulesGroup.children.length) modulesGroup.remove(modulesGroup.children[0]);
       while (conduitsGroup.children.length) conduitsGroup.remove(conduitsGroup.children[0]);
       partModules = [];
@@ -1130,7 +1149,12 @@
         const curveZ = -2.35 + Math.abs(cat.x) * 0.16;
         const rotY = -cat.x * 0.065;
 
-        list.forEach((item, rIdx) => {
+        list.forEach((rawItem, rIdx) => {
+          const item = typeof rawItem === "string"
+            ? { name: rawItem, keep: true }
+            : (rawItem && typeof rawItem === "object" ? rawItem : null);
+          if (!item) return;
+          const itemName = String(item.name || "Module").trim() || "Module";
           const keep = item.keep !== false;
           const grp = new THREE.Group();
 
@@ -1168,11 +1192,11 @@
           grp.add(new THREE.LineSegments(modWireGeo, edgeMat));
 
           const labelMat = new THREE.MeshBasicMaterial({
-            map: makeLabelTexture(item.name || "Module", keep ? `${cat.label} ・ 採用候補` : `${cat.label} ・ 除外`, cat.glyph, cat.hex, keep, false),
+            map: makeLabelTexture(itemName, keep ? `${cat.label} ・ 採用候補` : `${cat.label} ・ 除外`, cat.glyph, cat.hex, keep, false),
             transparent: true,
             opacity: keep ? 0.98 : 0.45,
           });
-          const frontLabel = new THREE.Mesh(new THREE.PlaneGeometry(1.94, 0.72), labelMat);
+          const frontLabel = new THREE.Mesh(modLabelGeo, labelMat);
           frontLabel.position.z = 0.27;
           grp.add(frontLabel);
 
@@ -1554,7 +1578,7 @@
     }
 
     // Load the real compiled agente repository brain (AGENTS.md, CONTEXT.md, skills/*)
-    fetch("./agente-brain.json")
+    const brainReady = fetch("./agente-brain.json")
       .then((r) => (r.ok ? r.json() : null))
       .then((brain) => {
         if (!brain || !brain.brainPrompt) return;
@@ -1563,26 +1587,53 @@
       })
       .catch(() => {});
 
+    function extractBalancedPartsTag(text) {
+      const idx = text.search(/\[PARTS:\s*\{/i);
+      if (idx < 0) return { parts: null, text };
+      const braceStart = text.indexOf("{", idx);
+      let depth = 0, inStr = false, esc = false, endBrace = -1;
+      for (let i = braceStart; i < text.length; i++) {
+        const ch = text[i];
+        if (inStr) {
+          if (esc) esc = false;
+          else if (ch === "\\") esc = true;
+          else if (ch === "\"") inStr = false;
+        } else {
+          if (ch === "\"") inStr = true;
+          else if (ch === "{") depth++;
+          else if (ch === "}") {
+            depth--;
+            if (depth === 0) { endBrace = i; break; }
+          }
+        }
+      }
+      if (endBrace < 0) return { parts: null, text };
+      let closeBracket = endBrace + 1;
+      while (closeBracket < text.length && /\s/.test(text[closeBracket])) closeBracket++;
+      if (text[closeBracket] !== "]") return { parts: null, text };
+      let parsed = null;
+      try { parsed = JSON.parse(text.slice(braceStart, endBrace + 1)); } catch (_) {}
+      const cleaned = (text.slice(0, idx) + "\n" + text.slice(closeBracket + 1)).replace(/\n{3,}/g, "\n\n").trim();
+      return { parts: parsed, text: cleaned };
+    }
+
     function parseAiDirectives(raw) {
       let text = String(raw || "").trim();
       let stage = null;
       let searchQuery = null;
-      let parts = null;
 
-      for (let i = 0; i < 3; i++) {
-        const sm = text.match(/^\s*\[STAGE:(hearing|requirements|explore|plan|build|review|debug)\]\s*/i);
-        if (sm) { stage = sm[1].toLowerCase(); text = text.slice(sm[0].length).trim(); continue; }
-        const qm = text.match(/^\s*\[SEARCH:([^\]]+)\]\s*/i);
-        if (qm) { searchQuery = qm[1].trim(); text = text.slice(qm[0].length).trim(); continue; }
-        const pm = text.match(/^\s*\[PARTS:(\{[\s\S]*?\})\]\s*/i);
-        if (pm) {
-          try { parts = JSON.parse(pm[1]); } catch (_) {}
-          text = text.slice(pm[0].length).trim();
-          continue;
-        }
-        break;
+      const sm = text.match(/\[STAGE:(hearing|requirements|explore|plan|build|review|debug)\]/i);
+      if (sm) {
+        stage = sm[1].toLowerCase();
+        text = text.replace(sm[0], "").trim();
       }
-      return { stage, searchQuery, parts, cleanText: text };
+      const qm = text.match(/\[SEARCH:([^\]]+)\]/i);
+      if (qm) {
+        searchQuery = qm[1].trim();
+        text = text.replace(qm[0], "").trim();
+      }
+      const { parts, text: cleaned } = extractBalancedPartsTag(text);
+      return { stage, searchQuery, parts, cleanText: cleaned };
     }
 
     const SAFE_LICENSES = new Set(["MIT", "Apache-2.0", "BSD-2-Clause", "BSD-3-Clause", "ISC", "MPL-2.0", "Unlicense"]);
@@ -1590,24 +1641,30 @@
       try {
         const url = `https://api.github.com/search/repositories?q=${encodeURIComponent(query)}&sort=stars&order=desc&per_page=6`;
         const r = await fetch(url, { headers: { Accept: "application/vnd.github+json" } });
-        if (!r.ok) return null;
+        if (r.status === 403 || r.status === 429) {
+          return { repos: [], error: "GitHub検索APIの回数上限に達しました。1分ほど待ってから再試行してください。" };
+        }
+        if (!r.ok) return { repos: [], error: `GitHub検索HTTP ${r.status}` };
         const d = await r.json();
         const items = (d.items || []).slice(0, 4);
-        if (!items.length) return null;
-        return items.map((repo) => {
-          const spdx = (repo.license && repo.license.spdx_id) || "不明";
-          const safe = SAFE_LICENSES.has(spdx);
-          return {
-            name: repo.name,
-            fullName: repo.full_name,
-            stars: repo.stargazers_count || 0,
-            license: spdx,
-            url: repo.html_url,
-            keep: safe,
-          };
-        });
-      } catch (_) {
-        return null;
+        if (!items.length) return { repos: [], error: `「${query}」に一致するOSSリポジトリは見つかりませんでした。` };
+        return {
+          error: null,
+          repos: items.map((repo) => {
+            const spdx = (repo.license && repo.license.spdx_id) || "不明";
+            const safe = SAFE_LICENSES.has(spdx);
+            return {
+              name: repo.name,
+              fullName: repo.full_name,
+              stars: repo.stargazers_count || 0,
+              license: spdx,
+              url: repo.html_url,
+              keep: safe,
+            };
+          }),
+        };
+      } catch (err) {
+        return { repos: [], error: `GitHub検索通信エラー: ${err.message}` };
       }
     }
 
@@ -1725,6 +1782,7 @@
     }
 
     async function callDirectBrowserAI(text, provider, model, apiKey, baseUrl, attachments = []) {
+      await brainReady;
       const textBlocks = attachments
         .filter((f) => f.kind === "text")
         .map((f) => `\n\n--- 添付ファイル (${f.source === "drive" ? "Googleドライブ" : "PC"}): ${f.name} ---\n${f.text}\n--- 添付ここまで ---`)
@@ -1798,14 +1856,20 @@
     async function applyRealOssSearch(searchQuery) {
       if (!searchQuery) return;
       setStage("explore", `GitHub から実在OSSをライブ検索中: ${searchQuery}`);
-      const repos = await searchRealGitHubOSS(searchQuery);
-      if (!repos || !repos.length) return;
+      const { repos, error } = await searchRealGitHubOSS(searchQuery);
+      if (error || !repos || !repos.length) {
+        setStage("explore");
+        addMsg("ai", `🔍 GitHub 実検索（${searchQuery}）: ${error || "該当なし"}`);
+        return;
+      }
       hasRealDiscoveredParts = true;
       currentPartsData = {
         ...currentPartsData,
         oss: repos.map((r) => ({ name: r.name, keep: r.keep })),
       };
+      stageEnteredAt = performance.now();
       rebuildPartModules(currentPartsData);
+      setStage("explore");
       const summary = repos
         .map((r) => `・${r.fullName} (★${r.stars.toLocaleString()} / ${r.license} → ${r.keep ? "採用候補" : "ライセンス注意・除外"})`)
         .join("\n");
@@ -2004,6 +2068,9 @@
               reject(new Error((resp && resp.error_description) || (resp && resp.error) || "Googleログインがキャンセルされました"));
             }
           },
+          error_callback: (err) => {
+            reject(new Error((err && (err.message || err.type)) || "Googleログインがキャンセルまたはブロックされました"));
+          },
         });
         tc.requestAccessToken({ prompt: promptMode });
       });
@@ -2080,13 +2147,25 @@
           const exp = exportMap[f.mimeType];
           const url = `https://www.googleapis.com/drive/v3/files/${encodeURIComponent(f.id)}/export?mimeType=${encodeURIComponent(exp.mime)}`;
           const r = await fetch(url, { headers });
+          if (r.status === 401) {
+            driveAccessToken = "";
+            btnDrive.classList.remove("connected");
+            throw new Error("ログイン期限が切れました。「Google再ログイン」を押してください。");
+          }
           if (!r.ok) throw new Error(`Export HTTP ${r.status}`);
           const text = await r.text();
           pendingFiles.push({ name: f.name, mimeType: exp.mime, kind: "text", text: text.slice(0, 120000), source: "drive" });
+        } else if ((f.mimeType || "").startsWith("application/vnd.google-apps.")) {
+          throw new Error("このGoogleアプリ形式（フォーム・ショートカット等）は直接読み込み非対応です。");
         } else {
           if (f.size && Number(f.size) > MAX_FILE_BYTES) throw new Error("15MB を超えるファイルは直接添付できません。");
           const url = `https://www.googleapis.com/drive/v3/files/${encodeURIComponent(f.id)}?alt=media`;
           const r = await fetch(url, { headers });
+          if (r.status === 401) {
+            driveAccessToken = "";
+            btnDrive.classList.remove("connected");
+            throw new Error("ログイン期限が切れました。「Google再ログイン」を押してください。");
+          }
           if (!r.ok) throw new Error(`Download HTTP ${r.status}`);
           if (isTextFile(f.name, f.mimeType)) {
             const text = await r.text();
@@ -2134,7 +2213,9 @@
     });
     document.getElementById("btnCloseDrive").addEventListener("click", () => driveModal.classList.remove("open"));
 
-    // Local file picker & drag-and-drop
+    // Local file picker & drag-and-drop (prevent accidental browser navigation on 3D canvas drop)
+    window.addEventListener("dragover", (ev) => ev.preventDefault());
+    window.addEventListener("drop", (ev) => ev.preventDefault());
     const fileInput = document.getElementById("fileInput");
     const chatStage = document.getElementById("chatStage");
     document.getElementById("btnAttach").addEventListener("click", () => fileInput.click());
@@ -2168,9 +2249,10 @@
         .catch(() => {});
     }
 
-    // Chat form (Shift+Enter newline, IME-safe Enter submit)
+    // Chat form (Shift+Enter newline, IME-safe Enter submit, in-flight lock)
     const chatInput = document.getElementById("chatInput");
     const chatForm = document.getElementById("chatForm");
+    let isSending = false;
     function resizeChatInput() {
       chatInput.style.height = "auto";
       chatInput.style.height = Math.min(chatInput.scrollHeight, 130) + "px";
@@ -2182,15 +2264,21 @@
         chatForm.requestSubmit();
       }
     });
-    chatForm.addEventListener("submit", (ev) => {
+    chatForm.addEventListener("submit", async (ev) => {
       ev.preventDefault();
+      if (isSending) return;
       const text = chatInput.value.trim();
       if (!text && !pendingFiles.length) return;
       const filesToSend = pendingFiles.splice(0, pendingFiles.length);
       renderAttachStrip();
       chatInput.value = "";
       resizeChatInput();
-      handleUserText(text, filesToSend);
+      isSending = true;
+      try {
+        await handleUserText(text, filesToSend);
+      } finally {
+        isSending = false;
+      }
     });
 
     // Top 7-stage manual preview clicks & Full 7-Stage Demo button
