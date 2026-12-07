@@ -96,7 +96,7 @@ def _http_post_json(url: str, headers: dict[str, str], payload: dict[str, Any]) 
 
 def _call_gemini(message: str, history: list[dict[str, str]]) -> str:
     api_key = os.environ["GEMINI_API_KEY"]
-    model = os.environ.get("GEMINI_MODEL", "gemini-2.5-flash")
+    model = os.environ.get("GEMINI_MODEL", "gemini-4-neon")
     url = f"https://generativelanguage.googleapis.com/v1beta/models/{model}:generateContent"
     contents = []
     for t in history[-10:]:
