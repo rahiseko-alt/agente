@@ -32,6 +32,8 @@ description: 悩みと確定条件10枠の把握→実物1件スパイク＆Go/N
 python3 skills/dev-flow/scripts/flow_gate.py <記録ファイル> <ステップ番号1-7>
 ```
 
+※各ステップの開始・並列検証・完了の節目では、`python3 tools/live-monitor/emit_status.py --state <thinking|running|verifying|done> --title "<現在地>" --agents <数>` を自動実行し、横画面のWebGLライブモニターへリアルタイムに状態を流します（モニター未起動時も安全に無視されます）。
+
 ---
 
 ## ステップ1：悩みと確定条件10枠の把握（グリリング）

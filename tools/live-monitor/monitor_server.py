@@ -1,0 +1,380 @@
+#!/usr/bin/env python3
+"""Live Production Monitor HTTP/SSE server for agente.
+
+Python 3 standard library only. Binds strictly to 127.0.0.1.
+Endpoints:
+  GET  /                  -> serves index.html
+  GET  /api/agent-stream  -> Server-Sent Events (text/event-stream)
+  GET  /api/state         -> current JSON state
+  POST /api/event         -> updates state and broadcasts to all SSE clients
+"""
+
+from __future__ import annotations
+
+import argparse
+from datetime import datetime, timezone
+from http import HTTPStatus
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+import json
+from pathlib import Path
+import queue
+import signal
+import sys
+import threading
+from typing import Any
+import webbrowser
+
+HOST = "127.0.0.1"
+DEFAULT_PORT = 8787
+KEEPALIVE_SECONDS = 15.0
+MAX_BODY_BYTES = 64 * 1024
+
+STATE_DEFAULTS: dict[str, dict[str, Any]] = {
+    "idle": {"tag": "IDLE", "title": "待機中", "agents": 1},
+    "thinking": {"tag": "THINKING", "title": "思考・設計中", "agents": 1},
+    "running": {"tag": "PARALLEL", "title": "並列エージェント稼働", "agents": 3},
+    "verifying": {"tag": "VERIFYING", "title": "独立検証中", "agents": 3},
+    "done": {"tag": "COMPLETED", "title": "完了", "agents": 1},
+}
+
+BASE_DIR = Path(__file__).resolve().parent
+INDEX_FILE = BASE_DIR / "index.html"
+
+
+def _utc_now_iso() -> str:
+    return datetime.now(timezone.utc).isoformat(timespec="seconds").replace("+00:00", "Z")
+
+
+def _clamp_agents(value: Any, fallback: int) -> int:
+    try:
+        n = int(value)
+    except (TypeError, ValueError):
+        return fallback
+    return max(1, min(4, n))
+
+
+class EventBroker:
+    """Thread-safe state store and SSE fan-out broker."""
+
+    def __init__(self) -> None:
+        self._lock = threading.Lock()
+        self._closed = False
+        self._subscribers: set[queue.Queue[str | None]] = set()
+        self._state: dict[str, Any] = {
+            "state": "idle",
+            "tag": STATE_DEFAULTS["idle"]["tag"],
+            "title": STATE_DEFAULTS["idle"]["title"],
+            "agents": STATE_DEFAULTS["idle"]["agents"],
+            "updated_at": _utc_now_iso(),
+        }
+
+    def get_state(self) -> dict[str, Any]:
+        with self._lock:
+            return dict(self._state)
+
+    def subscribe(self) -> tuple[dict[str, Any], queue.Queue[str | None]]:
+        q: queue.Queue[str | None] = queue.Queue(maxsize=64)
+        with self._lock:
+            snapshot = dict(self._state)
+            if not self._closed:
+                self._subscribers.add(q)
+            else:
+                q.put_nowait(None)
+        return snapshot, q
+
+    def unsubscribe(self, q: queue.Queue[str | None]) -> None:
+        with self._lock:
+            self._subscribers.discard(q)
+
+    def update(self, payload: dict[str, Any]) -> dict[str, Any]:
+        state = payload.get("state")
+        if not isinstance(state, str) or state not in STATE_DEFAULTS:
+            valid = ", ".join(STATE_DEFAULTS.keys())
+            raise ValueError(f"Invalid state: {state!r}. Expected one of: {valid}")
+
+        defaults = STATE_DEFAULTS[state]
+        raw_tag = payload.get("tag")
+        raw_title = payload.get("title")
+        tag = raw_tag.strip() if isinstance(raw_tag, str) and raw_tag.strip() else defaults["tag"]
+        title = raw_title.strip() if isinstance(raw_title, str) and raw_title.strip() else defaults["title"]
+        agents = _clamp_agents(payload.get("agents"), defaults["agents"])
+
+        new_state: dict[str, Any] = {
+            "state": state,
+            "tag": tag,
+            "title": title,
+            "agents": agents,
+            "updated_at": _utc_now_iso(),
+        }
+        serialized = json.dumps(new_state, ensure_ascii=False)
+
+        with self._lock:
+            self._state = new_state
+            subscribers = list(self._subscribers)
+
+        for q in subscribers:
+            try:
+                q.put_nowait(serialized)
+            except queue.Full:
+                try:
+                    q.get_nowait()
+                except queue.Empty:
+                    pass
+                try:
+                    q.put_nowait(serialized)
+                except queue.Full:
+                    pass
+
+        return dict(new_state)
+
+    def close_all(self) -> None:
+        with self._lock:
+            self._closed = True
+            subscribers = list(self._subscribers)
+            self._subscribers.clear()
+        for q in subscribers:
+            try:
+                q.put_nowait(None)
+            except queue.Full:
+                try:
+                    q.get_nowait()
+                except queue.Empty:
+                    pass
+                try:
+                    q.put_nowait(None)
+                except queue.Full:
+                    pass
+
+
+class MonitorHTTPServer(ThreadingHTTPServer):
+    daemon_threads = True
+    allow_reuse_address = True
+
+    def __init__(
+        self,
+        server_address: tuple[str, int],
+        handler_cls: type[BaseHTTPRequestHandler],
+        broker: EventBroker,
+        verbose: bool = False,
+        preferred_backend: str = "auto",
+    ) -> None:
+        self.broker = broker
+        self.verbose = verbose
+        self.preferred_backend = preferred_backend
+        super().__init__(server_address, handler_cls)
+
+
+class MonitorHandler(BaseHTTPRequestHandler):
+    server: MonitorHTTPServer  # type: ignore[assignment]
+
+    def log_message(self, format: str, *args: Any) -> None:
+        if getattr(self.server, "verbose", False):
+            super().log_message(format, *args)
+
+    def _send_bytes(
+        self,
+        status: int,
+        content_type: str,
+        body: bytes,
+        extra_headers: dict[str, str] | None = None,
+    ) -> None:
+        self.send_response(status)
+        self.send_header("Content-Type", content_type)
+        self.send_header("Content-Length", str(len(body)))
+        self.send_header("Cache-Control", "no-store")
+        if extra_headers:
+            for k, v in extra_headers.items():
+                self.send_header(k, v)
+        self.end_headers()
+        self.wfile.write(body)
+
+    def _send_json(self, status: int, data: dict[str, Any]) -> None:
+        body = json.dumps(data, ensure_ascii=False).encode("utf-8")
+        self._send_bytes(status, "application/json; charset=utf-8", body)
+
+    def do_GET(self) -> None:
+        path = self.path.split("?", 1)[0]
+
+        if path in ("/", "/index.html"):
+            if not INDEX_FILE.is_file():
+                self._send_json(HTTPStatus.NOT_FOUND, {"error": "index.html not found"})
+                return
+            body = INDEX_FILE.read_bytes()
+            self._send_bytes(HTTPStatus.OK, "text/html; charset=utf-8", body)
+            return
+
+        if path == "/api/state":
+            self._send_json(HTTPStatus.OK, self.server.broker.get_state())
+            return
+
+        if path == "/api/backend":
+            from chat_backend import detect_backend
+            self._send_json(HTTPStatus.OK, detect_backend(self.server.preferred_backend))
+            return
+
+        if path == "/api/agent-stream":
+            self._handle_sse()
+            return
+
+        self._send_json(HTTPStatus.NOT_FOUND, {"error": "Not found"})
+
+    def do_POST(self) -> None:
+        path = self.path.split("?", 1)[0]
+        if path not in ("/api/event", "/api/chat"):
+            self._send_json(HTTPStatus.NOT_FOUND, {"error": "Not found"})
+            return
+
+        raw_len = self.headers.get("Content-Length")
+        if raw_len is None:
+            self._send_json(HTTPStatus.LENGTH_REQUIRED, {"error": "Content-Length required"})
+            return
+        try:
+            length = int(raw_len)
+        except ValueError:
+            self._send_json(HTTPStatus.BAD_REQUEST, {"error": "Invalid Content-Length"})
+            return
+        if length < 0 or length > MAX_BODY_BYTES:
+            self._send_json(HTTPStatus.REQUEST_ENTITY_TOO_LARGE, {"error": "Payload too large"})
+            return
+
+        raw_body = self.rfile.read(length)
+        try:
+            payload = json.loads(raw_body.decode("utf-8"))
+        except (UnicodeDecodeError, json.JSONDecodeError):
+            self._send_json(HTTPStatus.BAD_REQUEST, {"error": "Invalid JSON body"})
+            return
+
+        if not isinstance(payload, dict):
+            self._send_json(HTTPStatus.BAD_REQUEST, {"error": "JSON body must be an object"})
+            return
+
+        if path == "/api/chat":
+            from chat_backend import run_chat_turn
+            msg = str(payload.get("message", "")).strip()
+            if not msg:
+                self._send_json(HTTPStatus.BAD_REQUEST, {"error": "message is required"})
+                return
+            history = payload.get("history")
+            if not isinstance(history, list):
+                history = []
+            repo_root = BASE_DIR.parent.parent
+            res = run_chat_turn(
+                msg,
+                history,
+                self.server.broker,
+                repo_root=repo_root,
+                preferred_backend=self.server.preferred_backend,
+            )
+            self._send_json(HTTPStatus.OK, res)
+            return
+
+        try:
+            updated = self.server.broker.update(payload)
+        except ValueError as exc:
+            self._send_json(HTTPStatus.BAD_REQUEST, {"error": str(exc)})
+            return
+
+        self._send_json(HTTPStatus.OK, updated)
+
+    def _handle_sse(self) -> None:
+        snapshot, q = self.server.broker.subscribe()
+        self.send_response(HTTPStatus.OK)
+        self.send_header("Content-Type", "text/event-stream; charset=utf-8")
+        self.send_header("Cache-Control", "no-cache, no-transform")
+        self.send_header("Connection", "keep-alive")
+        self.send_header("X-Accel-Buffering", "no")
+        self.end_headers()
+
+        try:
+            initial = json.dumps(snapshot, ensure_ascii=False)
+            self.wfile.write(f"retry: 2000\n\ndata: {initial}\n\n".encode("utf-8"))
+            self.wfile.flush()
+
+            while True:
+                try:
+                    msg = q.get(timeout=KEEPALIVE_SECONDS)
+                except queue.Empty:
+                    self.wfile.write(b": keepalive\n\n")
+                    self.wfile.flush()
+                    continue
+
+                if msg is None:
+                    break
+
+                self.wfile.write(f"data: {msg}\n\n".encode("utf-8"))
+                self.wfile.flush()
+        except (BrokenPipeError, ConnectionResetError, ConnectionAbortedError, OSError):
+            pass
+        finally:
+            self.server.broker.unsubscribe(q)
+            self.close_connection = True
+
+
+def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
+    parser = argparse.ArgumentParser(
+        description="agente Live Production Monitor server (127.0.0.1 only)."
+    )
+    parser.add_argument(
+        "--port",
+        type=int,
+        default=DEFAULT_PORT,
+        help=f"Local port to bind on {HOST} (default: {DEFAULT_PORT})",
+    )
+    parser.add_argument(
+        "--verbose",
+        action="store_true",
+        help="Enable HTTP request access logs.",
+    )
+    parser.add_argument(
+        "--backend",
+        default="auto",
+        choices=("auto", "claude", "codex", "gemini", "openai", "anthropic"),
+        help="AI chat backend (default: auto-detect CLI or API key).",
+    )
+    parser.add_argument(
+        "--no-browser",
+        action="store_true",
+        help="Do not automatically open the browser on startup.",
+    )
+    return parser.parse_args(argv)
+
+
+def main(argv: list[str] | None = None) -> int:
+    args = parse_args(argv)
+    broker = EventBroker()
+    server = MonitorHTTPServer(
+        (HOST, args.port),
+        MonitorHandler,
+        broker=broker,
+        verbose=args.verbose,
+        preferred_backend=args.backend,
+    )
+
+    def _shutdown_signal(_signum: int, _frame: Any) -> None:
+        broker.close_all()
+        threading.Thread(target=server.shutdown, daemon=True).start()
+
+    for sig_name in ("SIGINT", "SIGTERM"):
+        sig = getattr(signal, sig_name, None)
+        if sig is not None:
+            try:
+                signal.signal(sig, _shutdown_signal)
+            except (ValueError, OSError):
+                pass
+
+    url = f"http://{HOST}:{args.port}/"
+    print(f"agente live monitor listening on {url}", flush=True)
+    if not args.no_browser:
+        threading.Timer(0.6, lambda: webbrowser.open(url)).start()
+    try:
+        server.serve_forever(poll_interval=0.5)
+    except KeyboardInterrupt:
+        pass
+    finally:
+        broker.close_all()
+        server.server_close()
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())

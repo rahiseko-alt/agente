@@ -1,0 +1,810 @@
+<!DOCTYPE html>
+<html lang="ja">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>AGENTE // 5-STAGE WEBGL STUDIO</title>
+  <style>
+    :root { --accent: #38bdf8; }
+    * { box-sizing: border-box; }
+    html, body {
+      margin: 0;
+      width: 100%;
+      height: 100%;
+      overflow: hidden;
+      background: #02040a;
+      color: #f8fafc;
+      font-family: "Yu Gothic UI", "Meiryo UI", "Hiragino Kaku Gothic ProN", system-ui, sans-serif;
+      -webkit-font-smoothing: antialiased;
+    }
+
+    #glCanvas {
+      position: fixed;
+      inset: 0;
+      width: 100%;
+      height: 100%;
+      display: block;
+      z-index: 0;
+    }
+
+    .chat-reopen {
+      position: fixed;
+      top: 18px;
+      left: 18px;
+      z-index: 7;
+      border: 1px solid rgba(148, 163, 184, 0.28);
+      background: rgba(8, 14, 28, 0.72);
+      color: #f1f5f9;
+      padding: 7px 14px;
+      border-radius: 999px;
+      font-size: 12px;
+      font-weight: 700;
+      font-family: inherit;
+      cursor: pointer;
+      backdrop-filter: blur(10px);
+      opacity: 0;
+      pointer-events: none;
+      transition: opacity 0.35s ease;
+    }
+    body.stage-focus .chat-reopen { opacity: 0.94; pointer-events: auto; }
+
+    .chat-stage {
+      position: fixed;
+      top: 0;
+      left: 0;
+      bottom: 0;
+      width: min(430px, 92vw);
+      z-index: 5;
+      display: flex;
+      flex-direction: column;
+      padding: 22px 20px 18px;
+      background: linear-gradient(90deg, rgba(2, 5, 14, 0.90) 0%, rgba(2, 5, 14, 0.64) 80%, rgba(2, 5, 14, 0) 100%);
+      transition: transform 0.8s cubic-bezier(0.22, 1, 0.36, 1), opacity 0.55s ease;
+    }
+    body.stage-focus .chat-stage {
+      transform: translateX(-104%);
+      opacity: 0;
+      pointer-events: none;
+    }
+
+    .chat-brand {
+      display: flex;
+      align-items: center;
+      gap: 10px;
+      margin-bottom: 16px;
+      font-size: 11.5px;
+      font-weight: 800;
+      letter-spacing: 0.2em;
+      color: rgba(241, 245, 249, 0.86);
+    }
+    .conn-dot {
+      width: 8px;
+      height: 8px;
+      border-radius: 50%;
+      background: var(--accent);
+      box-shadow: 0 0 12px var(--accent);
+    }
+
+    .chat-log {
+      flex: 1;
+      overflow-y: auto;
+      display: flex;
+      flex-direction: column;
+      gap: 13px;
+      padding-right: 8px;
+      scrollbar-width: none;
+    }
+    .chat-log::-webkit-scrollbar { display: none; }
+
+    .msg {
+      max-width: 92%;
+      font-size: 13.5px;
+      line-height: 1.6;
+      animation: msgIn 0.35s cubic-bezier(0.22, 1, 0.36, 1) forwards;
+    }
+    @keyframes msgIn {
+      from { opacity: 0; transform: translateY(8px); }
+      to   { opacity: 1; transform: translateY(0); }
+    }
+    .msg-user {
+      align-self: flex-end;
+      color: #fff;
+      background: rgba(56, 189, 248, 0.16);
+      border: 1px solid rgba(56, 189, 248, 0.34);
+      padding: 8px 13px;
+      border-radius: 14px 14px 4px 14px;
+    }
+    .msg-ai {
+      align-self: flex-start;
+      color: rgba(241, 245, 249, 0.94);
+      padding: 3px 2px;
+      text-shadow: 0 1px 12px rgba(0, 0, 0, 0.8);
+    }
+    .msg-ai .rec { display: block; margin-top: 4px; font-size: 12px; color: #7dd3fc; }
+
+    .quick-chips { display: flex; gap: 6px; flex-wrap: wrap; margin-top: 8px; }
+    .quick-chip {
+      border: 1px solid rgba(56, 189, 248, 0.32);
+      background: rgba(56, 189, 248, 0.1);
+      color: #bae6fd;
+      padding: 5px 11px;
+      border-radius: 999px;
+      font-size: 11.5px;
+      font-weight: 600;
+      font-family: inherit;
+      cursor: pointer;
+    }
+    .quick-chip:hover { background: rgba(56, 189, 248, 0.25); color: #fff; }
+
+    .chat-input-row {
+      display: flex;
+      gap: 8px;
+      margin-top: 10px;
+      padding-top: 10px;
+      border-top: 1px solid rgba(148, 163, 184, 0.14);
+    }
+    .chat-input {
+      flex: 1;
+      background: rgba(15, 23, 42, 0.72);
+      border: 1px solid rgba(148, 163, 184, 0.24);
+      border-radius: 999px;
+      padding: 9px 15px;
+      color: #fff;
+      font-size: 13px;
+      font-family: inherit;
+      outline: none;
+    }
+    .chat-input:focus { border-color: var(--accent); }
+    .send-btn {
+      border: none;
+      background: var(--accent);
+      color: #02040a;
+      font-weight: 800;
+      font-size: 12.5px;
+      padding: 0 17px;
+      border-radius: 999px;
+      cursor: pointer;
+      font-family: inherit;
+    }
+
+    /* Minimal floating stage caption (zero cards) */
+    .stage-readout {
+      position: fixed;
+      left: 50%;
+      bottom: 66px;
+      transform: translateX(-50%);
+      text-align: center;
+      pointer-events: none;
+      z-index: 3;
+      transition: opacity 0.6s ease;
+    }
+    .stage-tag {
+      font-size: 11px;
+      font-weight: 800;
+      letter-spacing: 0.28em;
+      text-transform: uppercase;
+      color: var(--accent);
+      text-shadow: 0 0 18px var(--accent);
+    }
+    .stage-title {
+      font-size: 22px;
+      font-weight: 800;
+      letter-spacing: 0.06em;
+      margin-top: 5px;
+      color: #fff;
+      text-shadow: 0 2px 24px rgba(0, 0, 0, 0.9);
+    }
+    .stage-sub {
+      font-size: 12.5px;
+      color: rgba(203, 213, 225, 0.85);
+      margin-top: 4px;
+      text-shadow: 0 1px 12px rgba(0, 0, 0, 0.9);
+    }
+    .stage-done-action {
+      margin-top: 14px;
+      pointer-events: auto;
+      opacity: 0;
+      transform: translateY(8px);
+      transition: all 0.5s ease;
+    }
+    .stage-done-action.visible { opacity: 1; transform: translateY(0); }
+    .pill-cta {
+      display: inline-flex;
+      align-items: center;
+      gap: 8px;
+      background: rgba(52, 211, 153, 0.2);
+      border: 1px solid rgba(52, 211, 153, 0.65);
+      color: #ecfdf5;
+      padding: 8px 20px;
+      border-radius: 999px;
+      font-size: 12.5px;
+      font-weight: 700;
+      cursor: pointer;
+      font-family: inherit;
+      backdrop-filter: blur(12px);
+      box-shadow: 0 0 26px rgba(52, 211, 153, 0.3);
+    }
+
+    /* Whisper-quiet bottom stage switcher */
+    .dock {
+      position: fixed;
+      left: 50%;
+      bottom: 16px;
+      transform: translateX(-50%);
+      display: flex;
+      gap: 6px;
+      z-index: 6;
+      opacity: 0.52;
+      transition: opacity 0.25s;
+      flex-wrap: wrap;
+      justify-content: center;
+    }
+    .dock:hover { opacity: 1; }
+    .dock button {
+      border: none;
+      background: rgba(255, 255, 255, 0.08);
+      color: #e2e8f0;
+      padding: 6px 12px;
+      border-radius: 999px;
+      font-size: 11px;
+      font-weight: 700;
+      font-family: inherit;
+      cursor: pointer;
+      backdrop-filter: blur(8px);
+      white-space: nowrap;
+    }
+    .dock button.active {
+      background: var(--accent);
+      color: #02040a;
+      box-shadow: 0 0 16px var(--accent);
+    }
+  </style>
+</head>
+<body>
+  <canvas id="glCanvas"></canvas>
+
+  <button type="button" class="chat-reopen" id="btnReopenChat">💬 チャットを開く</button>
+
+  <aside class="chat-stage" aria-label="チャットヒアリング">
+    <div class="chat-log" id="chatLog"></div>
+    <form class="chat-input-row" id="chatForm">
+      <input class="chat-input" id="chatInput" type="text" placeholder="ここに入力してEnter（例：進めて）..." autocomplete="off">
+      <button class="send-btn" type="submit">送信</button>
+    </form>
+  </aside>
+
+  <div class="stage-readout">
+    <div class="stage-tag" id="stageTag">STANDBY</div>
+    <div class="stage-title" id="stageTitle">ヒアリング待機中</div>
+    <div class="stage-sub" id="stageSub">静かに呼吸しながら次の要望を待っています</div>
+    <div class="stage-done-action" id="doneAction">
+      <button type="button" class="pill-cta" id="btnReplay">✓ 完了しました — もう一度チャットへ戻る</button>
+    </div>
+  </div>
+
+  <div class="dock" aria-label="工程シーン切替">
+    <button type="button" data-mode="idle" class="active">1. 待機</button>
+    <button type="button" data-mode="thinking">2. 探索・調査</button>
+    <button type="button" data-mode="running">3. 0から構築</button>
+    <button type="button" data-mode="verifying">4. デバッグ・バグ撃破</button>
+    <button type="button" data-mode="done">5. 結晶完成</button>
+    <button type="button" id="btnStory">▶ 通し再生</button>
+  </div>
+
+  <script>
+  (function () {
+    const canvas = document.getElementById("glCanvas");
+    const gl = canvas.getContext("webgl", { antialias: true, alpha: false });
+
+    const vs = "attribute vec2 aPos; void main(){ gl_Position = vec4(aPos,0.0,1.0); }";
+
+    // 5 COMPLETELY DISTINCT PROCEDURAL WEBGL SCENES BLENDED BY WEIGHTS uW0..uW4:
+    // Scene 0 (idle):      Serene deep-ocean liquid core breathing in stillness
+    // Scene 1 (thinking):  Deep-space radar sweep + constellation nodes lighting up & linking (EXPLORATION)
+    // Scene 2 (running):   3D rotating wireframe blueprint cube/architecture materializing layer-by-layer from 0 (CONSTRUCTION)
+    // Scene 3 (verifying): High-speed laser scanlines + pulsing red bug anomalies locked & purged into emerald green (DEBUGGING)
+    // Scene 4 (done):      Radiant faceted emerald-platinum crystal & harmonic aurora halo (COMPLETION)
+    const fs = `
+      precision highp float;
+      uniform vec2 uRes;
+      uniform float uTime;
+      uniform float uStageTime;
+      uniform float uW0; // idle
+      uniform float uW1; // thinking / exploring
+      uniform float uW2; // running / building from 0
+      uniform float uW3; // verifying / debugging
+      uniform float uW4; // done / crystal
+      uniform float uShiftX;
+
+      float hash21(vec2 p) {
+        p = fract(p * vec2(123.34, 456.21));
+        p += dot(p, p + 45.32);
+        return fract(p.x * p.y);
+      }
+
+      float hash31(vec3 p) {
+        p = fract(p * 0.3183099 + 0.1);
+        p *= 17.0;
+        return fract(p.x * p.y * p.z * (p.x + p.y + p.z));
+      }
+
+      float noise(vec3 x) {
+        vec3 i = floor(x), f = fract(x);
+        f = f * f * (3.0 - 2.0 * f);
+        return mix(
+          mix(mix(hash31(i+vec3(0,0,0)), hash31(i+vec3(1,0,0)), f.x),
+              mix(hash31(i+vec3(0,1,0)), hash31(i+vec3(1,1,0)), f.x), f.y),
+          mix(mix(hash31(i+vec3(0,0,1)), hash31(i+vec3(1,0,1)), f.x),
+              mix(hash31(i+vec3(0,1,1)), hash31(i+vec3(1,1,1)), f.x), f.y),
+          f.z
+        );
+      }
+
+      float fbm(vec3 p) {
+        float v = 0.0, a = 0.5;
+        for (int i = 0; i < 4; i++) {
+          v += a * noise(p);
+          p = p * 2.04 + vec3(1.7, -1.3, 0.8);
+          a *= 0.5;
+        }
+        return v;
+      }
+
+      mat2 rot(float a) {
+        float c = cos(a), s = sin(a);
+        return mat2(c, -s, s, c);
+      }
+
+      float sdSeg(vec2 p, vec2 a, vec2 b) {
+        vec2 pa = p - a, ba = b - a;
+        float h = clamp(dot(pa, ba) / max(0.0001, dot(ba, ba)), 0.0, 1.0);
+        return length(pa - ba * h);
+      }
+
+      // --- SCENE 0: IDLE (Serene Deep-Blue Breathing Core) ---
+      vec3 sceneIdle(vec2 uv, float t) {
+        float d = length(uv);
+        vec3 col = vec3(0.01, 0.02, 0.055);
+        float r = 0.24 + 0.012 * sin(t * 1.4);
+        col += vec3(0.08, 0.36, 0.78) * exp(-max(0.0, d - r) * 5.8) * 0.55;
+        if (d < r) {
+          float z = sqrt(max(0.0, r * r - d * d));
+          vec3 n = normalize(vec3(uv, z));
+          float f = fbm(n * 2.4 + vec3(0.0, t * 0.25, t * 0.3));
+          float fres = pow(1.0 - max(0.0, n.z), 2.6);
+          vec3 core = mix(vec3(0.03, 0.12, 0.35), vec3(0.16, 0.62, 0.96), smoothstep(0.28, 0.8, f));
+          core += vec3(0.55, 0.88, 1.0) * fres * 0.85;
+          col = mix(col, core, smoothstep(r, r - 0.004, d));
+        }
+        return col;
+      }
+
+      // --- SCENE 1: EXPLORING / RESEARCHING (3D Radar Sweep + Constellation Discovery) ---
+      vec3 sceneExplore(vec2 uv, float t) {
+        vec3 col = vec3(0.012, 0.014, 0.048);
+        float d = length(uv);
+        float ang = atan(uv.y, uv.x);
+
+        // Concentric radar rings & polar crosshairs
+        float rings = 0.0;
+        for (int i = 1; i <= 4; i++) {
+          float rr = float(i) * 0.145;
+          rings += exp(-abs(d - rr) * 150.0) * 0.35;
+        }
+        float crossH = (exp(-abs(uv.x) * 180.0) + exp(-abs(uv.y) * 180.0)) * smoothstep(0.65, 0.0, d) * 0.22;
+        col += vec3(0.18, 0.65, 0.95) * (rings + crossH);
+
+        // Rotating volumetric radar sweep beam
+        float sweepA = mod(-t * 1.65, 6.283185) - 3.1415926;
+        float diff = mod(ang - sweepA + 6.283185, 6.283185);
+        float trail = exp(-diff * 2.4) * smoothstep(0.64, 0.02, d);
+        float beamEdge = exp(-diff * 45.0) * smoothstep(0.62, 0.0, d);
+        col += vec3(0.25, 0.78, 1.0) * trail * 0.42 + vec3(0.75, 0.55, 1.0) * beamEdge * 0.9;
+
+        // 7 discovery nodes lighting up as radar sweeps past & linking into a constellation
+        vec2 prevPt = vec2(0.0);
+        for (int i = 0; i < 7; i++) {
+          float fi = float(i);
+          float na = fi * 0.897 + 0.35 * sin(t * 0.3 + fi);
+          float nr = 0.16 + 0.36 * fract(fi * 0.417);
+          vec2 pt = vec2(cos(na), sin(na)) * nr;
+
+          float nodeDiff = mod(na - sweepA + 6.283185, 6.283185);
+          float ping = exp(-nodeDiff * 1.4);
+          float nd = length(uv - pt);
+          col += mix(vec3(0.22, 0.85, 1.0), vec3(0.85, 0.55, 1.0), fract(fi * 0.37))
+               * (exp(-nd * 62.0) * (0.45 + 1.15 * ping) + exp(-abs(nd - (0.04 * (1.0 - ping))) * 90.0) * ping * 0.6);
+
+          if (i > 0) {
+            float seg = sdSeg(uv, prevPt, pt);
+            col += vec3(0.45, 0.72, 1.0) * exp(-seg * 130.0) * (0.25 + 0.5 * ping);
+          }
+          prevPt = pt;
+        }
+        return col;
+      }
+
+      // --- SCENE 2: BUILDING FROM 0 (3D Perspective Blueprint & Layer-by-Layer Construction) ---
+      vec2 proj3D(vec3 p) {
+        float z = p.z + 2.45;
+        return p.xy / z * 1.42;
+      }
+
+      vec3 sceneBuild(vec2 uv, float t, float st) {
+        vec3 col = vec3(0.025, 0.018, 0.010);
+
+        // Perspective blueprint floor grid
+        vec2 gUv = vec2(uv.x / max(0.08, (0.55 - uv.y)), 0.4 / max(0.08, (0.55 - uv.y)) + t * 0.8);
+        if (uv.y < 0.12) {
+          float gx = abs(fract(gUv.x * 1.5) - 0.5);
+          float gy = abs(fract(gUv.y * 1.5) - 0.5);
+          float grid = (smoothstep(0.035, 0.0, gx) + smoothstep(0.035, 0.0, gy)) * smoothstep(0.12, -0.55, uv.y);
+          col += vec3(0.95, 0.58, 0.14) * grid * 0.22;
+        }
+
+        // Construction progress grows from 0.0 -> 1.0 repeatedly over stage
+        float buildProg = clamp(fract(st * 0.16) * 1.25, 0.05, 1.0);
+        float maxY = mix(-0.42, 0.42, buildProg);
+
+        // 3D Rotating Holographic Cube + Inner Core assembling from bottom to top!
+        float ay = t * 0.65;
+        float ax = 0.42 + 0.12 * sin(t * 0.5);
+        vec3 v[8];
+        for (int i = 0; i < 8; i++) {
+          float sx = mod(float(i), 2.0) * 2.0 - 1.0;
+          float sy = mod(floor(float(i) / 2.0), 2.0) * 2.0 - 1.0;
+          float sz = floor(float(i) / 4.0) * 2.0 - 1.0;
+          vec3 p = vec3(sx, sy, sz) * 0.42;
+          p.y = min(p.y, maxY);
+          p.xz = rot(ay) * p.xz;
+          p.yz = rot(ax) * p.yz;
+          v[i] = p;
+        }
+
+        // Draw 12 cube edges with glowing construction weld sparks
+        float wire = 0.0;
+        wire += exp(-sdSeg(uv, proj3D(v[0]), proj3D(v[1])) * 115.0);
+        wire += exp(-sdSeg(uv, proj3D(v[2]), proj3D(v[3])) * 115.0);
+        wire += exp(-sdSeg(uv, proj3D(v[4]), proj3D(v[5])) * 115.0);
+        wire += exp(-sdSeg(uv, proj3D(v[6]), proj3D(v[7])) * 115.0);
+        wire += exp(-sdSeg(uv, proj3D(v[0]), proj3D(v[2])) * 115.0);
+        wire += exp(-sdSeg(uv, proj3D(v[1]), proj3D(v[3])) * 115.0);
+        wire += exp(-sdSeg(uv, proj3D(v[4]), proj3D(v[6])) * 115.0);
+        wire += exp(-sdSeg(uv, proj3D(v[5]), proj3D(v[7])) * 115.0);
+        wire += exp(-sdSeg(uv, proj3D(v[0]), proj3D(v[4])) * 115.0);
+        wire += exp(-sdSeg(uv, proj3D(v[1]), proj3D(v[5])) * 115.0);
+        wire += exp(-sdSeg(uv, proj3D(v[2]), proj3D(v[6])) * 115.0);
+        wire += exp(-sdSeg(uv, proj3D(v[3]), proj3D(v[7])) * 115.0);
+
+        // Glowing vertices (joints)
+        float joints = 0.0;
+        for (int i = 0; i < 8; i++) {
+          joints += exp(-length(uv - proj3D(v[i])) * 45.0);
+        }
+
+        // Horizontal laser-printer construction plane sweeping upward
+        vec3 pPlane = vec3(0.0, maxY, 0.0);
+        pPlane.yz = rot(ax) * pPlane.yz;
+        float scanLine = exp(-abs(uv.y - proj3D(pPlane).y) * 95.0) * smoothstep(0.45, 0.0, abs(uv.x));
+
+        // Rising golden energy particles feeding the build from below
+        float sparks = 0.0;
+        for (int i = 0; i < 16; i++) {
+          float fi = float(i);
+          float py = mix(-0.55, proj3D(pPlane).y, fract(t * 0.55 + fi * 0.19));
+          float px = (hash21(vec2(fi, 1.3)) - 0.5) * 0.65;
+          sparks += exp(-length(uv - vec2(px, py)) * 95.0);
+        }
+
+        col += vec3(1.0, 0.62, 0.12) * wire * 0.85;
+        col += vec3(1.0, 0.92, 0.62) * (joints * 0.55 + scanLine * 1.1 + sparks * 0.75);
+        return col;
+      }
+
+      // --- SCENE 3: DEBUGGING & SECURITY VERIFICATION (Laser Scan + Red Bug Found -> Purged Green) ---
+      vec3 sceneDebug(vec2 uv, float t) {
+        vec3 col = vec3(0.008, 0.024, 0.022);
+
+        // Precision circuit matrix grid
+        vec2 cell = floor(uv * 10.0);
+        vec2 f = fract(uv * 10.0) - 0.5;
+        float boxEdge = smoothstep(0.46, 0.49, max(abs(f.x), abs(f.y)));
+        col += vec3(0.05, 0.42, 0.35) * boxEdge * 0.25 * smoothstep(0.85, 0.1, length(uv));
+
+        // Sweeping horizontal & vertical verification laser beams
+        float scanY = sin(t * 1.9) * 0.48;
+        float scanX = cos(t * 1.3) * 0.58;
+        float laserY = exp(-abs(uv.y - scanY) * 90.0);
+        float laserX = exp(-abs(uv.x - scanX) * 110.0);
+        col += vec3(0.12, 0.95, 0.72) * (laserY * 0.85 + laserX * 0.45);
+
+        // 4 test targets: briefly flash RED anomaly -> laser locks & purges them into EMERALD PASS!
+        for (int i = 0; i < 4; i++) {
+          float fi = float(i);
+          vec2 bp = vec2(cos(fi * 1.57 + 0.6) * 0.34, sin(fi * 1.57 + 0.6) * 0.24);
+          float bd = length(uv - bp);
+          float cycle = fract(t * 0.35 + fi * 0.25);
+          // 0.0..0.38 = RED BUG DETECTED, 0.38..1.0 = PURGED EMERALD PASS
+          float isBug = 1.0 - smoothstep(0.32, 0.42, cycle);
+          vec3 targetCol = mix(vec3(0.12, 0.98, 0.65), vec3(1.0, 0.20, 0.28), isBug);
+
+          // Target reticle ring + core dot
+          float ring = exp(-abs(bd - (0.065 + 0.015 * sin(t * 8.0) * isBug)) * 110.0);
+          float core = exp(-bd * 55.0);
+          col += targetCol * (ring * 1.1 + core * 0.95);
+
+          // Targeting laser beam from center when purging bug
+          if (isBug > 0.05) {
+            float beam = exp(-sdSeg(uv, vec2(0.0), bp) * 110.0);
+            col += vec3(1.0, 0.35, 0.40) * beam * isBug * 0.8;
+          }
+        }
+
+        // Central verification shield hexagon ring
+        float hexR = 0.14;
+        float hexD = length(uv);
+        col += vec3(0.18, 0.95, 0.72) * exp(-abs(hexD - hexR) * 85.0) * 0.9;
+        return col;
+      }
+
+      // --- SCENE 4: COMPLETED (Radiant Faceted Crystal + Harmonic Aurora) ---
+      vec3 sceneDone(vec2 uv, float t) {
+        float d = length(uv);
+        float a = atan(uv.y, uv.x);
+        vec3 col = vec3(0.01, 0.03, 0.035);
+
+        // Soft emerald-platinum aurora rays
+        float rays = pow(0.5 + 0.5 * sin(a * 6.0 + t * 0.7), 3.0) * exp(-d * 2.2);
+        col += vec3(0.22, 0.92, 0.72) * rays * 0.55;
+
+        // Faceted diamond crystal silhouette
+        vec2 ruv = rot(t * 0.35) * uv;
+        float diamond = abs(ruv.x) + abs(ruv.y) * 0.82;
+        float r = 0.24 + 0.008 * sin(t * 2.0);
+        col += vec3(0.45, 1.0, 0.88) * exp(-max(0.0, diamond - r) * 14.0) * 0.75;
+        if (diamond < r) {
+          float facet = smoothstep(0.0, 0.24, r - diamond);
+          float glint = pow(0.5 + 0.5 * sin(ruv.x * 24.0 - ruv.y * 18.0 + t * 1.8), 4.0);
+          vec3 crys = mix(vec3(0.14, 0.78, 0.62), vec3(0.92, 1.0, 0.98), facet * 0.75 + glint * 0.45);
+          col = mix(col, crys, smoothstep(r, r - 0.005, diamond));
+        }
+
+        // Gentle celebratory harmonic ring
+        float hRing = exp(-abs(d - (0.34 + 0.02 * sin(t * 1.5))) * 65.0);
+        col += vec3(0.85, 1.0, 0.95) * hRing * 0.65;
+        return col;
+      }
+
+      void main() {
+        vec2 uv = (gl_FragCoord.xy - 0.5 * uRes) / min(uRes.x, uRes.y);
+        uv.x -= uShiftX;
+        uv.y += 0.04;
+
+        vec3 col = vec3(0.0);
+        if (uW0 > 0.005) col += sceneIdle(uv, uTime) * uW0;
+        if (uW1 > 0.005) col += sceneExplore(uv, uTime) * uW1;
+        if (uW2 > 0.005) col += sceneBuild(uv, uTime, uStageTime) * uW2;
+        if (uW3 > 0.005) col += sceneDebug(uv, uTime) * uW3;
+        if (uW4 > 0.005) col += sceneDone(uv, uTime) * uW4;
+
+        col = col / (1.0 + col * 0.28);
+        col = pow(col, vec3(0.92));
+        gl_FragColor = vec4(col, 1.0);
+      }
+    `;
+
+    function comp(type, src) {
+      const s = gl.createShader(type);
+      gl.shaderSource(s, src);
+      gl.compileShader(s);
+      return s;
+    }
+    let prog = null;
+    if (gl) {
+      prog = gl.createProgram();
+      gl.attachShader(prog, comp(gl.VERTEX_SHADER, vs));
+      gl.attachShader(prog, comp(gl.FRAGMENT_SHADER, fs));
+      gl.linkProgram(prog);
+      gl.useProgram(prog);
+      const buf = gl.createBuffer();
+      gl.bindBuffer(gl.ARRAY_BUFFER, buf);
+      gl.bufferData(gl.ARRAY_BUFFER, new Float32Array([-1,-1, 1,-1, -1,1, -1,1, 1,-1, 1,1]), gl.STATIC_DRAW);
+      const loc = gl.getAttribLocation(prog, "aPos");
+      gl.enableVertexAttribArray(loc);
+      gl.vertexAttribPointer(loc, 2, gl.FLOAT, false, 0, 0);
+    }
+
+    function resize() {
+      const dpr = Math.min(window.devicePixelRatio || 1, 2);
+      canvas.width = Math.floor(window.innerWidth * dpr);
+      canvas.height = Math.floor(window.innerHeight * dpr);
+      if (gl) gl.viewport(0, 0, canvas.width, canvas.height);
+    }
+    window.addEventListener("resize", resize);
+    resize();
+
+    const STAGES = {
+      idle:      { idx: 0, tag: "STANDBY",        title: "ヒアリング待機中",         sub: "左のチャットから要望を入力できます",                       accent: "#38bdf8", focus: false },
+      thinking:  { idx: 1, tag: "EXPLORING",      title: "探索・調査・要件整理中",   sub: "既存部品・ルール・設計パターンをレーダー走査しています",   accent: "#a78bfa", focus: true  },
+      running:   { idx: 2, tag: "CONSTRUCTING",   title: "0からシステムを構築中",    sub: "骨格から1層ずつコードを組み立てています",                  accent: "#f59e0b", focus: true  },
+      verifying: { idx: 3, tag: "DEBUGGING // QA",title: "レーザー走査・デバッグ中", sub: "バグやセキュリティ異常（赤）を検知し即座に修復しています", accent: "#10b981", focus: true  },
+      done:      { idx: 4, tag: "COMPLETED",      title: "完了しました",             sub: "全ゲート合格・違反0件（ZIP 1個を出力済み）",              accent: "#34d399", focus: true  },
+    };
+
+    const weights = [1, 0, 0, 0, 0];
+    let targetIdx = 0;
+    let stageStart = performance.now();
+    let shiftX = 0.22;
+    let timers = [];
+
+    function clearTimers() { timers.forEach(clearTimeout); timers = []; }
+
+    function addMsg(role, text, rec = "") {
+      const log = document.getElementById("chatLog");
+      const el = document.createElement("div");
+      el.className = `msg ${role === "user" ? "msg-user" : "msg-ai"}`;
+      el.textContent = text;
+      if (rec) {
+        const sp = document.createElement("span");
+        sp.className = "rec";
+        sp.textContent = rec;
+        el.appendChild(sp);
+      }
+      log.appendChild(el);
+      log.scrollTop = log.scrollHeight;
+    }
+
+    function setStage(key, custom = null) {
+      const st = STAGES[key] || STAGES.idle;
+      if (targetIdx !== st.idx) stageStart = performance.now();
+      targetIdx = st.idx;
+      document.documentElement.style.setProperty("--accent", st.accent);
+      document.getElementById("stageTag").textContent = (custom && custom.tag) || st.tag;
+      document.getElementById("stageTitle").textContent = (custom && custom.title) || st.title;
+      document.getElementById("stageSub").textContent = (custom && custom.sub) || st.sub;
+      document.body.classList.toggle("stage-focus", st.focus);
+      document.getElementById("doneAction").classList.toggle("visible", key === "done");
+      document.querySelectorAll("[data-mode]").forEach((b) => {
+        b.classList.toggle("active", b.dataset.mode === key);
+      });
+    }
+
+    function playFullPipeline() {
+      clearTimers();
+      addMsg("ai", "了解しました。探索 → 0から構築 → デバッグ → 完了まで進めます。");
+      timers.push(setTimeout(() => setStage("thinking"), 500));
+      timers.push(setTimeout(() => setStage("running"),  4500));
+      timers.push(setTimeout(() => setStage("verifying"),9200));
+      timers.push(setTimeout(() => {
+        setStage("done");
+        addMsg("ai", "完了しました。納品ZIP（1ファイル）を出力済みです。");
+      }, 14500));
+    }
+
+    const chatHistory = [];
+    let liveBackendAvailable = false;
+
+    async function handleUserText(text) {
+      clearTimers();
+      addMsg("user", text);
+      if (liveBackendAvailable) {
+        try {
+          const res = await fetch("/api/chat", {
+            method: "POST",
+            headers: { "Content-Type": "application/json" },
+            body: JSON.stringify({ message: text, history: chatHistory }),
+          });
+          const data = await res.json();
+          chatHistory.push({ role: "user", text });
+          const reply = data.reply || data.error || "（応答を取得できませんでした）";
+          chatHistory.push({ role: "ai", text: reply });
+          addMsg("ai", reply);
+          return;
+        } catch (err) {
+          addMsg("ai", `通信エラー: ${err.message}`);
+          return;
+        }
+      }
+      if (/進|おｋ|ok|はい|ご|go|スタート/i.test(text)) {
+        playFullPipeline();
+      } else if (/給与|スライド|作っ|システム|エージェント/i.test(text)) {
+        setStage("idle");
+        addMsg("ai", "承知しました。人数・パソコン環境・予算の希望を教えてください。", "➡️ 「進めて」で探索→0から構築→デバッグへ移行します");
+      } else {
+        setStage("idle");
+        addMsg("ai", "条件を控えました。この内容で進めてよろしいですか？", "➡️ 「進めて」で探索→0から構築→デバッグへ自動移行します");
+      }
+    }
+
+    // Real SSE + real /api/chat backend detection when served by tools/live-monitor/monitor_server.py
+    if (window.location.protocol.startsWith("http")) {
+      fetch("/api/backend")
+        .then((r) => (r.ok ? r.json() : null))
+        .then((b) => {
+          if (b && b.id) {
+            liveBackendAvailable = true;
+            if (b.id !== "none") {
+              addMsg("ai", `実AI接続済み: ${b.label}`);
+            } else {
+              addMsg("ai", `${b.label}（設定するとこの画面から直接AIを動かせます）`);
+            }
+          }
+        })
+        .catch(() => {});
+      if (window.EventSource) {
+        try {
+          const es = new EventSource("/api/agent-stream");
+          es.onopen = () => {
+            clearTimers();
+          };
+          es.onmessage = (ev) => {
+            try {
+              const d = JSON.parse(ev.data);
+              if (d.state && STAGES[d.state]) {
+                setStage(d.state, d);
+              }
+            } catch (_) {}
+          };
+          es.onerror = () => es.close();
+        } catch (_) {}
+      }
+    }
+
+    const chatInput = document.getElementById("chatInput");
+    chatInput.addEventListener("focus", () => { clearTimers(); document.body.classList.remove("stage-focus"); });
+    document.getElementById("chatForm").addEventListener("submit", (ev) => {
+      ev.preventDefault();
+      const text = chatInput.value.trim();
+      if (!text) return;
+      chatInput.value = "";
+      handleUserText(text);
+    });
+    document.querySelectorAll(".quick-chip").forEach((c) => c.addEventListener("click", () => handleUserText(c.dataset.text)));
+    document.querySelectorAll("[data-mode]").forEach((b) => {
+      b.addEventListener("click", () => { clearTimers(); setStage(b.dataset.mode); });
+    });
+    document.getElementById("btnStory").addEventListener("click", playFullPipeline);
+    document.getElementById("btnReopenChat").addEventListener("click", () => {
+      clearTimers();
+      document.body.classList.remove("stage-focus");
+      chatInput.focus();
+    });
+    document.getElementById("btnReplay").addEventListener("click", () => {
+      clearTimers();
+      setStage("idle");
+      chatInput.focus();
+    });
+
+    setStage("idle");
+    addMsg("ai", "こんにちは。作りたい仕組みを教えてください。", "➡️ 下のボタンで各工程のWebGL表現（探索・0から構築・デバッグ・完成）をすぐ切り替えられます");
+
+    const t0 = performance.now();
+    const lerp = (a, b, k) => a + (b - a) * k;
+    function tick(now) {
+      const elapsed = (now - t0) / 1000;
+      const stElapsed = (now - stageStart) / 1000;
+      const wantShift = document.body.classList.contains("stage-focus") ? 0.0 : 0.22;
+      shiftX = lerp(shiftX, wantShift, 0.06);
+      for (let i = 0; i < 5; i++) {
+        weights[i] = lerp(weights[i], i === targetIdx ? 1.0 : 0.0, 0.065);
+      }
+
+      if (gl && prog) {
+        gl.uniform2f(gl.getUniformLocation(prog, "uRes"), canvas.width, canvas.height);
+        gl.uniform1f(gl.getUniformLocation(prog, "uTime"), elapsed);
+        gl.uniform1f(gl.getUniformLocation(prog, "uStageTime"), stElapsed);
+        gl.uniform1f(gl.getUniformLocation(prog, "uW0"), weights[0]);
+        gl.uniform1f(gl.getUniformLocation(prog, "uW1"), weights[1]);
+        gl.uniform1f(gl.getUniformLocation(prog, "uW2"), weights[2]);
+        gl.uniform1f(gl.getUniformLocation(prog, "uW3"), weights[3]);
+        gl.uniform1f(gl.getUniformLocation(prog, "uW4"), weights[4]);
+        gl.uniform1f(gl.getUniformLocation(prog, "uShiftX"), shiftX);
+        gl.drawArrays(gl.TRIANGLES, 0, 6);
+      }
+      requestAnimationFrame(tick);
+    }
+    requestAnimationFrame(tick);
+  })();
+  </script>
+</body>
+</html>

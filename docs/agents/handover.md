@@ -8,18 +8,20 @@
 
 ---
 
-## 2026-12-06 新規クライアント案件のステップ1〜7通し検証と固定ルール3点の反映
+## 2026-12-06 新規案件2件の通し検証・5ステージWebGLライブモニター（実AI接続付き）・固定ルール反映
 
 - **決めたこと**:
-  - `dev-flow` ステップ1〜7を新規クライアント案件（学校の先生向け授業スライド作成エージェント `v1.0.0`・追加費用0円・文字崩れ/トンチンカン/個人情報機械検査）で10:51〜12:27（96分）通し検証し、全7ゲート＋独立コードレビュー＋コードのみブラインド再テスト（15/15）＋`verify_agent_repo.py`＋ブラウザのみブラインドテスト（4/4タブ）すべて合格を確認した（試行成果物はVMローカルの `/home/antigravity/rahiseko-alt/teacher-slide-assist-agent/` および初回納品ZIPに保存）。
-  - 恒平さんからのフィードバックを受け、`agente` の恒久ルール3点（①初回納品物はZIPファイル1個のみ提示、②完了時は冒頭で「完了しました。」と明確に言い切る、③素人向けの質問は1問2行以内の短文に固定）を `AGENTS.md`・`skills/dev-flow/SKILL.md`・`skills/grill-with-docs/SKILL.md`・`skills/make-sellable-agent/SKILL.md` へ反映した。
+  - `dev-flow` で新規クライアント案件2件（①学校の先生向け授業スライド作成エージェント `v1.0.0` ステップ1〜7全合格・96分、②中小企業30名向けローカル給与計算システム `v1.0.0` 1円単位 `Decimal`・本物SSE＋最小カードWebGLガラスUI・独立レビュー/コード8/8/実ブラウザ7/7全合格）を構築・検証した（納品ZIP各1個を成果物出力）。
+  - `agente/tools/live-monitor/` を新設（`monitor_server.py`・`emit_status.py`・`chat_backend.py`・`index.html`：Python3標準ライブラリのみ・`127.0.0.1:8787`・起動時ブラウザ自動オープン）。5工程ごとに別表現へ切り替わるWebGL（待機・探索レーダー・0から3D構築・レーザー走査＆赤バグ撃破・結晶完成）と、手元の `claude`/`codex` CLI または `GEMINI_API_KEY`/`OPENAI_API_KEY`/`ANTHROPIC_API_KEY` を自動検出してチャット欄から直接AIを呼べる実接続を実装した。
+  - `AGENTS.md`・`skills/{dev-flow,grill-with-docs,make-sellable-agent}/SKILL.md` へ恒久ルール5点（①初回納品物はZIP 1個のみ提示、②完了時は「完了しました。」と明言、③素人向け質問は1問2行以内、④希望時期は恒平さんへ聞き直さない、⑤`dev-flow` 節目で `emit_status.py` を自動実行）を反映した。
 - **次にやること**（次回最初に開くスキル：案件進行時は `dev-flow`、教訓登録・参照時は `lessons-db`）:
-  1. 今回のステップ5で検出した「Python3 Unicode正規表現の `\b` が日本語文字直結の電話番号ですり抜ける罠」を、恒平さん確認のうえ `docs/lessons/` へ匿名化登録する。
-  2. 事前ヒアリング表（`skills/dev-flow/references/pre-hearing-form.md` 下部の9枠表記→10枠表記整合）を必要時に調整する。
-  3. 動画編集案件の制作記録（`video-editing-assist-build-records`）の仕上げ（独立再調査・文字起こし追加判断・`gate.py` 通過・過去コミット/ZIP機密確認・MacBook Pro 実機 UAT）を進める。
+  1. 手元 Windows PC で `git pull` 後、`python tools/live-monitor/monitor_server.py` を起動し、実 `claude`/`codex` CLI または API キーでの5ステージWebGLチャット実動を確認する。
+  2. 今回のステップ5で検出した「Python3 Unicode正規表現の `\b` が日本語文字直結の電話番号ですり抜ける罠」を、恒平さん確認のうえ `docs/lessons/` へ匿名化登録する。
+  3. 事前ヒアリング表（`skills/dev-flow/references/pre-hearing-form.md` 下部の9枠→10枠整合）および動画編集案件の制作記録（`video-editing-assist-build-records`）の仕上げを進める。
 - **未解決の問題**（※2026-12-06 時点の記録。次回はブランチ・PR・状態を必ず再確認すること）:
-  - 試行作成した授業スライドエージェント（VMローカルのみ・GitHub未作成）の実機 Windows PC・Microsoft PowerPoint での最終表示確認は未実施。
-  - GitHub Actions 側の外部ツール検査（`guardrails.yml` ステップ8〜10：Gitleaks / skill-validator / Cisco skill-scanner）は push 後に自動検証される。
+  - 授業スライドエージェントおよび給与計算システム（VMローカル・ZIP納品物）の Windows 実機での最終表示・印刷確認は未実施。
+  - `tools/live-monitor/chat_backend.py` の手元 Windows PC での実 `claude`/`codex` CLI 応答確認は未実施（`monitor_server.py` の `/api/backend`・`/api/chat`・SSE E2E は確認済み）。
+  - GitHub Actions 側の外部ツール検査（`guardrails.yml` ステップ8〜10）は push 後に自動検証される。
 
 ## 2026-12-06 制作フロー6工程MVP化と教訓データベース（教訓DB）MVPの構築完了
 
