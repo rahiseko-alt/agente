@@ -3,7 +3,7 @@
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
-  <title>Linq</title>
+  <title>LinQ</title>
   <script type="importmap">
   {
     "imports": {
@@ -477,7 +477,7 @@
     .drive-status { font-size: 12px; color: #94a3b8; margin: 4px 0; min-height: 18px; }
 
     @media (max-width: 980px) {
-      .brand-spacer { display: none; }
+      .brand-spacer { width: auto; flex-shrink: 0; gap: 6px; }
       .step-btn { min-width: 56px; padding: 5px 8px; }
       .step-conn { width: 8px; }
       .chat-stage { width: min(340px, 44vw); }
@@ -618,7 +618,7 @@
   <header class="topbar">
     <div class="brand-spacer">
       <span class="brand-dot"></span>
-      <span class="brand-name">Linq</span>
+      <span class="brand-name">LinQ</span>
     </div>
 
     <nav class="pipeline" id="pipelineNav" aria-label="8工程パイプライン">
@@ -646,7 +646,7 @@
 
   <aside class="chat-stage" id="chatStage" aria-label="チャット">
     <div class="chat-head">
-      <span>Linq Assistant</span>
+      <span>LinQ Assistant</span>
       <span class="chat-head-stage" id="chatStageBadge">1. ヒアリング</span>
     </div>
     <div class="machine-bar" id="machineBar">
@@ -1600,7 +1600,7 @@
 
     let loadedAgenteBrain = "";
     const STUDIO_DIRECTIVES =
-      "\n\n=== Linq ブラウザ自動制作マシン連動タグ（必ず厳守） ===\n" +
+      "\n\n=== LinQ ブラウザ自動制作マシン連動タグ（必ず厳守） ===\n" +
       "- 必ず上記の agente 本体ルール（呼び名「恒平さん」・迎合禁止・平易な日本語・1回2問まで・1問2行以内・希望時期を聞かない・白紙ヒアリング→確定条件10枠→実物スパイク→Go/No-Go→既存部品調査→ライセンス基準→独立レビュー→ブラインド検証）をそのまま実行してください。\n" +
       "- 【最重要：既存SaaS・アプリ優先原則】いきなり自作・開発に入らず、ヒアリングで悩みが分かったら**まず最初に「すでに世の中で商品になっている既存のSaaS・商用アプリ」をWeb検索で探して2〜4件比較提案する**こと（サービス名・できること・最新の月額料金・今回の条件と合わない点）。既存SaaS/アプリで解決できるなら既存採用を勧め、予算や独自要件で既存商品では足りない部分がある場合のみ自作（構築）へ進むこと。\n" +
       "- ブラウザ側には**機械的出口ゲート**が組み込まれています。条件未達のまま先の工程（[STAGE:build] や [STAGE:done]）を宣言しても機械が自動ブロックします。\n" +
@@ -1652,7 +1652,7 @@
       "   - 結論：ローカルOSS（FFmpeg + auto-editor + faster-whisper）＋編集ソフトXML/SRT連携＋軽量AI整形なら、月額0〜1,000円程度で月3,000円以内に余裕で収まり、2日かかる下準備を数分〜十数分へ圧縮できる。";
 
     function getFullSystemPrompt() {
-      const core = loadedAgenteBrain || "あなたは非エンジニア向けに専用エージェントや業務システムを仕立てる制作AI（Linq）です。制作者は「恒平さん」と呼び、迎合せず事実ベースで平易に答えてください。";
+      const core = loadedAgenteBrain || "あなたは非エンジニア向けに専用エージェントや業務システムを仕立てる制作AI（LinQ）です。制作者は「恒平さん」と呼び、迎合せず事実ベースで平易に答えてください。";
       return core + STUDIO_DIRECTIVES;
     }
 
@@ -1662,7 +1662,7 @@
       .then((brain) => {
         if (!brain || !brain.brainPrompt) return;
         loadedAgenteBrain = brain.brainPrompt;
-        addMsg("ai", `✓ Linq 本体ルール読込完了（${(brain.loadedFiles || []).length}ファイル / ${(brain.skills || []).length}スキル）`, "ゲート強制・別AI独立レビュー・ZIP自動生成が有効です");
+        addMsg("ai", `✓ LinQ 本体ルール読込完了（${(brain.loadedFiles || []).length}ファイル / ${(brain.skills || []).length}スキル）`, "ゲート強制・別AI独立レビュー・ZIP自動生成が有効です");
       })
       .catch(() => {});
 
@@ -1813,7 +1813,7 @@
       }
       if (!generatedFiles.has("README.md")) {
         const list = [...generatedFiles.keys()].map((p) => `- \`${p}\``).join("\n");
-        entries.push({ path: "README.md", content: `# Linq Deliverable Package\n\n## 同梱ファイル\n${list}\n` });
+        entries.push({ path: "README.md", content: `# LinQ Deliverable Package\n\n## 同梱ファイル\n${list}\n` });
       }
       const blob = buildStandardZipBlob(entries);
       const url = URL.createObjectURL(blob);
