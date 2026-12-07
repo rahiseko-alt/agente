@@ -1,0 +1,646 @@
+<!doctype html>
+<html lang="ja">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>LinQ の仕組み — 内部解説スライド</title>
+  <style>
+    :root {
+      --bg: #050811;
+      --surface: rgba(15, 23, 42, 0.82);
+      --border: rgba(148, 163, 184, 0.2);
+      --text: #f1f5f9;
+      --muted: #94a3b8;
+      --blue: #38bdf8;
+      --indigo: #818cf8;
+      --green: #34d399;
+      --gold: #fcd34d;
+      --red: #fb7185;
+    }
+    * { box-sizing: border-box; margin: 0; padding: 0; }
+    html, body {
+      height: 100%;
+      background: radial-gradient(circle at 20% 10%, #0f1d38 0%, var(--bg) 58%);
+      color: var(--text);
+      font-family: "Inter", "Yu Gothic UI", "Hiragino Sans", sans-serif;
+      overflow: hidden;
+      -webkit-font-smoothing: antialiased;
+    }
+    .deck {
+      position: relative;
+      width: 100%;
+      height: 100dvh;
+      display: flex;
+      flex-direction: column;
+    }
+    .deck-head {
+      height: 54px;
+      padding: 0 20px;
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      border-bottom: 1px solid rgba(148, 163, 184, 0.14);
+      background: rgba(5, 8, 17, 0.72);
+      backdrop-filter: blur(12px);
+      flex-shrink: 0;
+    }
+    .brand {
+      display: flex;
+      align-items: center;
+      gap: 10px;
+      font-weight: 800;
+      letter-spacing: 0.08em;
+      font-size: 15px;
+    }
+    .brand-dot {
+      width: 10px;
+      height: 10px;
+      border-radius: 50%;
+      background: var(--blue);
+      box-shadow: 0 0 12px var(--blue);
+    }
+    .head-right {
+      display: flex;
+      align-items: center;
+      gap: 10px;
+    }
+    .page-ind {
+      font-size: 12px;
+      font-weight: 700;
+      color: var(--muted);
+    }
+    .back-link {
+      text-decoration: none;
+      color: #e0f2fe;
+      background: rgba(56, 189, 248, 0.16);
+      border: 1px solid rgba(56, 189, 248, 0.45);
+      border-radius: 999px;
+      padding: 6px 14px;
+      font-size: 12px;
+      font-weight: 700;
+      transition: all 0.18s ease;
+    }
+    .back-link:hover {
+      background: rgba(56, 189, 248, 0.28);
+    }
+
+    .slides-wrap {
+      flex: 1;
+      min-height: 0;
+      position: relative;
+      overflow: hidden;
+    }
+    .slide {
+      position: absolute;
+      inset: 0;
+      padding: clamp(20px, 4vw, 48px) clamp(18px, 6vw, 72px);
+      display: flex;
+      flex-direction: column;
+      justify-content: center;
+      gap: 20px;
+      opacity: 0;
+      pointer-events: none;
+      transform: translateX(28px);
+      transition: opacity 0.28s ease, transform 0.28s ease;
+      overflow-y: auto;
+    }
+    .slide.active {
+      opacity: 1;
+      pointer-events: auto;
+      transform: translateX(0);
+    }
+    .slide-inner {
+      width: min(1040px, 100%);
+      margin: auto;
+      display: flex;
+      flex-direction: column;
+      gap: 22px;
+    }
+    .kicker {
+      display: inline-flex;
+      align-items: center;
+      gap: 8px;
+      width: fit-content;
+      padding: 4px 12px;
+      border-radius: 999px;
+      font-size: 11.5px;
+      font-weight: 800;
+      letter-spacing: 0.06em;
+      color: var(--blue);
+      background: rgba(56, 189, 248, 0.12);
+      border: 1px solid rgba(56, 189, 248, 0.35);
+    }
+    h1 {
+      font-size: clamp(26px, 4.4vw, 46px);
+      line-height: 1.24;
+      font-weight: 900;
+      letter-spacing: -0.02em;
+    }
+    h2 {
+      font-size: clamp(21px, 3vw, 32px);
+      line-height: 1.3;
+      font-weight: 800;
+    }
+    .lead {
+      font-size: clamp(14px, 1.8vw, 18px);
+      line-height: 1.7;
+      color: #cbd5e1;
+      max-width: 780px;
+    }
+    .accent { color: var(--blue); }
+    .accent-green { color: var(--green); }
+    .accent-gold { color: var(--gold); }
+
+    .grid-3 {
+      display: grid;
+      grid-template-columns: repeat(3, minmax(0, 1fr));
+      gap: 14px;
+    }
+    .grid-2 {
+      display: grid;
+      grid-template-columns: repeat(2, minmax(0, 1fr));
+      gap: 16px;
+    }
+    .card {
+      background: var(--surface);
+      border: 1px solid var(--border);
+      border-radius: 16px;
+      padding: 18px 20px;
+      display: flex;
+      flex-direction: column;
+      gap: 10px;
+    }
+    .card.highlight {
+      border-color: rgba(56, 189, 248, 0.55);
+      box-shadow: 0 0 28px rgba(56, 189, 248, 0.1);
+    }
+    .card.green {
+      border-color: rgba(52, 211, 153, 0.5);
+      box-shadow: 0 0 24px rgba(52, 211, 153, 0.08);
+    }
+    .card-title {
+      font-size: 16px;
+      font-weight: 800;
+      display: flex;
+      align-items: center;
+      gap: 8px;
+    }
+    .card p, .card li {
+      font-size: 13.5px;
+      line-height: 1.65;
+      color: #cbd5e1;
+    }
+    .card ul {
+      padding-left: 18px;
+      display: flex;
+      flex-direction: column;
+      gap: 6px;
+    }
+
+    /* Slide 2: 8-Stage Flow Diagram */
+    .flow-grid {
+      display: grid;
+      grid-template-columns: repeat(4, minmax(0, 1fr));
+      gap: 12px;
+    }
+    .flow-step {
+      background: var(--surface);
+      border: 1px solid var(--border);
+      border-radius: 14px;
+      padding: 14px;
+      position: relative;
+      display: flex;
+      flex-direction: column;
+      gap: 6px;
+    }
+    .flow-step.gate {
+      border-color: rgba(56, 189, 248, 0.5);
+    }
+    .flow-step.final {
+      border-color: rgba(52, 211, 153, 0.6);
+      background: rgba(16, 185, 129, 0.12);
+    }
+    .step-num-badge {
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      width: 24px;
+      height: 24px;
+      border-radius: 8px;
+      font-size: 12px;
+      font-weight: 800;
+      background: rgba(56, 189, 248, 0.18);
+      color: var(--blue);
+    }
+    .flow-step.final .step-num-badge {
+      background: rgba(52, 211, 153, 0.24);
+      color: var(--green);
+    }
+    .flow-name { font-size: 14.5px; font-weight: 800; }
+    .flow-desc { font-size: 12px; line-height: 1.5; color: var(--muted); }
+    .gate-pill {
+      margin-top: auto;
+      font-size: 10.5px;
+      font-weight: 700;
+      color: var(--gold);
+      background: rgba(252, 211, 77, 0.12);
+      border: 1px solid rgba(252, 211, 77, 0.35);
+      border-radius: 6px;
+      padding: 3px 7px;
+      width: fit-content;
+    }
+
+    /* Diagram boxes */
+    .diagram-row {
+      display: flex;
+      align-items: stretch;
+      gap: 12px;
+    }
+    .diagram-row > .card { flex: 1; }
+    .arrow-mid {
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      font-size: 24px;
+      font-weight: 900;
+      color: var(--blue);
+      flex-shrink: 0;
+    }
+
+    /* Matrix table */
+    .env-table {
+      width: 100%;
+      border-collapse: collapse;
+      background: var(--surface);
+      border-radius: 14px;
+      overflow: hidden;
+      border: 1px solid var(--border);
+    }
+    .env-table th, .env-table td {
+      padding: 13px 16px;
+      text-align: left;
+      border-bottom: 1px solid rgba(148, 163, 184, 0.14);
+      font-size: 13.5px;
+      line-height: 1.55;
+    }
+    .env-table th {
+      background: rgba(30, 41, 59, 0.85);
+      color: #e0f2fe;
+      font-weight: 800;
+      font-size: 12.5px;
+    }
+    .env-table tr:last-child td { border-bottom: none; }
+    .tag {
+      display: inline-block;
+      font-size: 11px;
+      font-weight: 800;
+      padding: 2px 8px;
+      border-radius: 999px;
+      background: rgba(56, 189, 248, 0.18);
+      color: #7dd3fc;
+    }
+    .tag.green { background: rgba(52, 211, 153, 0.18); color: #6ee7b7; }
+    .tag.gold { background: rgba(252, 211, 77, 0.18); color: #fde68a; }
+
+    /* Footer nav */
+    .deck-foot {
+      height: 60px;
+      padding: 0 20px;
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      border-top: 1px solid rgba(148, 163, 184, 0.14);
+      background: rgba(5, 8, 17, 0.82);
+      flex-shrink: 0;
+    }
+    .nav-btn {
+      border: 1px solid rgba(148, 163, 184, 0.28);
+      background: rgba(30, 41, 59, 0.85);
+      color: var(--text);
+      border-radius: 10px;
+      padding: 8px 18px;
+      font-size: 13px;
+      font-weight: 700;
+      cursor: pointer;
+    }
+    .nav-btn:disabled { opacity: 0.35; cursor: not-allowed; }
+    .nav-btn.primary {
+      background: linear-gradient(135deg, #0284c7, #2563eb);
+      border-color: rgba(56, 189, 248, 0.6);
+    }
+    .dots {
+      display: flex;
+      gap: 8px;
+    }
+    .dot {
+      width: 9px;
+      height: 9px;
+      border-radius: 50%;
+      border: 0;
+      background: rgba(148, 163, 184, 0.3);
+      cursor: pointer;
+      transition: all 0.2s ease;
+    }
+    .dot.active {
+      width: 24px;
+      border-radius: 999px;
+      background: var(--blue);
+    }
+
+    @media (max-width: 768px) {
+      .grid-3, .grid-2, .flow-grid { grid-template-columns: 1fr; }
+      .diagram-row { flex-direction: column; }
+      .arrow-mid { transform: rotate(90deg); height: 22px; }
+      .slide { justify-content: flex-start; padding: 18px 14px 28px; }
+      .slide-inner { margin: 0 auto; gap: 14px; }
+      .env-table th, .env-table td { padding: 10px 10px; font-size: 12px; }
+    }
+  </style>
+</head>
+<body>
+  <div class="deck">
+    <header class="deck-head">
+      <div class="brand">
+        <span class="brand-dot"></span>
+        <span>LinQ</span>
+      </div>
+      <div class="head-right">
+        <span class="page-ind" id="pageInd">1 / 6</span>
+        <a class="back-link" href="./index.html">LinQ を開く →</a>
+      </div>
+    </header>
+
+    <main class="slides-wrap" id="slidesWrap">
+      <!-- Slide 1 -->
+      <section class="slide active">
+        <div class="slide-inner">
+          <span class="kicker">ABOUT LinQ</span>
+          <h1>会話しながら、業務改善を<br><span class="accent">「すぐ使える形」</span>まで組み上げるAI</h1>
+          <p class="lead">
+            LinQ は、単なる雑談チャットではありません。<br>
+            ヒアリングから既存サービス比較、設計、別AIによる安全チェック、納品ZIP作成までを
+            <strong>8工程の仕組み</strong>で進めるブラウザ完結型の制作スタジオです。
+          </p>
+          <div class="grid-3">
+            <div class="card highlight">
+              <div class="card-title">① まず既存商品を探す</div>
+              <p>いきなり自作せず、世の中にある既存の SaaS・商用アプリを料金込みで比較提案します。</p>
+            </div>
+            <div class="card highlight">
+              <div class="card-title">② 機械ゲート＋別AI検証</div>
+              <p>工程を飛ばせないロック機能と、会話履歴を遮断した別AIによる独立レビューを搭載。</p>
+            </div>
+            <div class="card green">
+              <div class="card-title">③ 相手の環境に合わせて納品</div>
+              <p>相手のAI環境（Claude Code有 / ブラウザ版のみ等）に合わせて導入手順まで明示します。</p>
+            </div>
+          </div>
+        </div>
+      </section>
+
+      <!-- Slide 2 -->
+      <section class="slide">
+        <div class="slide-inner">
+          <span class="kicker">ARCHITECTURE // 8-STAGE PIPELINE</span>
+          <h2>裏側で動く「8工程」と「機械的出口ゲート」</h2>
+          <p class="lead">
+            AI任せにすると途中で工程を飛ばしがちです。LinQ はブラウザ側に<strong>機械ゲート</strong>を持ち、
+            必要な条件が揃うまで次の工程へ進めないように制御しています。
+          </p>
+          <div class="flow-grid">
+            <div class="flow-step">
+              <span class="step-num-badge">1</span>
+              <div class="flow-name">ヒアリング</div>
+              <div class="flow-desc">悩み・利用中のAI環境・予算を白紙で1回2問ずつ確認</div>
+            </div>
+            <div class="flow-step gate">
+              <span class="step-num-badge">2</span>
+              <div class="flow-name">要件定義</div>
+              <div class="flow-desc">目的・導入形式・費用上限・自動化範囲を確定</div>
+              <span class="gate-pill">🔒 ゲート：要件ロック</span>
+            </div>
+            <div class="flow-step gate">
+              <span class="step-num-badge">3</span>
+              <div class="flow-name">探索</div>
+              <div class="flow-desc">既存SaaS比較 ＋ GitHub実検索で実在OSSを収集</div>
+              <span class="gate-pill">🔒 ゲート：実部品取得</span>
+            </div>
+            <div class="flow-step">
+              <span class="step-num-badge">4</span>
+              <div class="flow-name">計画</div>
+              <div class="flow-desc">採用・不採用の理由、導入手順、ファイル構成を明示</div>
+            </div>
+            <div class="flow-step gate">
+              <span class="step-num-badge">5</span>
+              <div class="flow-name">構築</div>
+              <div class="flow-desc">実行可能なファイル群を生成し、チャットへ一覧表示</div>
+              <span class="gate-pill">🔒 ゲート：ファイル生成</span>
+            </div>
+            <div class="flow-step gate">
+              <span class="step-num-badge">6</span>
+              <div class="flow-name">独立レビュー</div>
+              <div class="flow-desc">履歴を遮断した別AIが安全・品質・ライセンスを検査</div>
+              <span class="gate-pill">🔒 ゲート：別AI合格</span>
+            </div>
+            <div class="flow-step">
+              <span class="step-num-badge">7</span>
+              <div class="flow-name">デバッグ</div>
+              <div class="flow-desc">指摘が出た場合は自動で修正→再レビュー（最大2回）</div>
+            </div>
+            <div class="flow-step final">
+              <span class="step-num-badge">8</span>
+              <div class="flow-name">完成・ZIP納品</div>
+              <div class="flow-desc">合格後にロック解除。完成ZIPを1個ダウンロード</div>
+              <span class="gate-pill">📦 ZIP 1個出力</span>
+            </div>
+          </div>
+        </div>
+      </section>
+
+      <!-- Slide 3 -->
+      <section class="slide">
+        <div class="slide-inner">
+          <span class="kicker">PRINCIPLE 01 // SAAS FIRST</span>
+          <h2>なぜ「作る前に既存SaaSを探す」のか？</h2>
+          <p class="lead">
+            月額1,000円の既存アプリで解決できる仕事に、わざわざ独自開発をする必要はありません。
+            LinQ は次の2段階で最もムダのない解決策を選びます。
+          </p>
+          <div class="diagram-row">
+            <div class="card highlight">
+              <div class="card-title"><span class="tag">STEP A</span> 既存SaaS・商用アプリを比較</div>
+              <ul>
+                <li>Web検索で世の中に商品として存在するサービスを2〜4件ピックアップ</li>
+                <li>「できること・最新の月額料金・今回の条件と合わない点」を比較表示</li>
+                <li><strong>既存アプリで十分解決できるなら、自作せず既存採用を推奨</strong></li>
+              </ul>
+            </div>
+            <div class="arrow-mid">→</div>
+            <div class="card green">
+              <div class="card-title"><span class="tag green">STEP B</span> 足りない部分だけ自作</div>
+              <ul>
+                <li>「予算オーバー」「複数件の一括処理」「自社独自ルール」など既存で届かない部分だけ構築</li>
+                <li>GitHub API で実在する無料OSS（MIT / Apache-2.0等）をライブ検索</li>
+                <li>ライセンス不明や GPL/AGPL の無断同梱は自動で除外</li>
+              </ul>
+            </div>
+          </div>
+        </div>
+      </section>
+
+      <!-- Slide 4 -->
+      <section class="slide">
+        <div class="slide-inner">
+          <span class="kicker">PRINCIPLE 02 // INDEPENDENT AI REVIEW</span>
+          <h2>作ったAIとは「別のAI」がブラインド検査する仕組み</h2>
+          <p class="lead">
+            作った本人（同じ会話のAI）にチェックさせると、思い込みで見落としが起きます。
+            LinQ は構築直後に<strong>会話履歴を一切渡さない別セッションのAI</strong>を自動起動します。
+          </p>
+          <div class="diagram-row">
+            <div class="card">
+              <div class="card-title">🛠 制作AI（メイン会話）</div>
+              <p>ヒアリング〜構築までを担当。完成ファイル群をブラウザ内部へ出力します。</p>
+            </div>
+            <div class="arrow-mid">→</div>
+            <div class="card highlight">
+              <div class="card-title">🔍 独立レビュアーAI（履歴遮断）</div>
+              <ul>
+                <li>APIキー・個人情報の直書きがないか</li>
+                <li>元データ破壊・勝手な送信/削除がないか</li>
+                <li>GPL/AGPL混入・構文エラーがないか</li>
+              </ul>
+            </div>
+            <div class="arrow-mid">→</div>
+            <div class="card green">
+              <div class="card-title">📦 合格でZIPロック解除</div>
+              <p>指摘があれば自動でデバッグ修正→再検査。<strong>違反0件で合格した瞬間</strong>だけ完成ZIPを出力できます。</p>
+            </div>
+          </div>
+        </div>
+      </section>
+
+      <!-- Slide 5 -->
+      <section class="slide">
+        <div class="slide-inner">
+          <span class="kicker">PRINCIPLE 03 // CLEAR DEPLOYMENT</span>
+          <h2>導入の仕方：相手のAI環境に合わせて形を変える</h2>
+          <p class="lead">
+            相手が Claude Code を使えるかどうかで「本当に動かせる納品物」は全く変わります。
+            LinQ は最初に環境を確認し、導入ステップ1〜3まで具体的に提示します。
+          </p>
+          <table class="env-table">
+            <thead>
+              <tr>
+                <th>相手のAI・PC環境</th>
+                <th>最適な導入形式</th>
+                <th>導入〜日常の動かし方</th>
+              </tr>
+            </thead>
+            <tbody>
+              <tr>
+                <td><span class="tag green">Claude Code / Cursor あり</span></td>
+                <td>ローカル実行用ZIP ＋ 無料OSS連携（Python / FFmpeg 等）</td>
+                <td>ZIPを解凍 → フォルダを Claude Code で開く → 「動かして」で自動実行</td>
+              </tr>
+              <tr>
+                <td><span class="tag">ChatGPT / Gemini ブラウザのみ</span></td>
+                <td>既存SaaS選定 / 単体HTMLアプリ / Google Apps Script</td>
+                <td>ブラウザでHTMLを開く、またはスプレッドシートへコピペ1回で稼働</td>
+              </tr>
+              <tr>
+                <td><span class="tag gold">AI未導入・非エンジニア</span></td>
+                <td>既存商用SaaS / ノーコードツール ＋ 導入手順書</td>
+                <td>アカウント作成〜初期設定〜毎日の操作を3ステップで案内</td>
+              </tr>
+            </tbody>
+          </table>
+        </div>
+      </section>
+
+      <!-- Slide 6 -->
+      <section class="slide">
+        <div class="slide-inner">
+          <span class="kicker">SECURITY &amp; PRIVACY</span>
+          <h2>安心して使えるデータ設計と対応AI</h2>
+          <div class="grid-2">
+            <div class="card highlight">
+              <div class="card-title">🔐 外部サーバへ一切保存しない</div>
+              <ul>
+                <li>APIキー・会話の自動保存は<strong>お使いのブラウザ内（localStorage）だけ</strong>に保存</li>
+                <li>GitHub や中継サーバにはキーも会話も一切送信しません</li>
+                <li>Googleドライブ連携も「読み取り専用」で、資料本文を複製しません</li>
+              </ul>
+            </div>
+            <div class="card green">
+              <div class="card-title">⚡ 好きなAIモデルで今すぐ動く</div>
+              <ul>
+                <li><strong>Google Gemini API</strong>（Gemini 4 Neon 等・SSE高速ストリーミング）</li>
+                <li><strong>Anthropic Claude API</strong>（Claude Sonnet 4 / Opus 4 等）</li>
+                <li><strong>OpenAI / OpenAI互換</strong>（GPT-4.1 / OpenRouter 等）</li>
+              </ul>
+            </div>
+          </div>
+          <div style="display:flex;justify-content:center;padding-top:8px;">
+            <a class="back-link" href="./index.html" style="padding:12px 28px;font-size:15px;">LinQ スタジオを開いて始める →</a>
+          </div>
+        </div>
+      </section>
+    </main>
+
+    <footer class="deck-foot">
+      <button type="button" class="nav-btn" id="btnPrev">← 前へ</button>
+      <div class="dots" id="dots"></div>
+      <button type="button" class="nav-btn primary" id="btnNext">次へ →</button>
+    </footer>
+  </div>
+
+  <script>
+    const slides = [...document.querySelectorAll(".slide")];
+    const dotsEl = document.getElementById("dots");
+    const pageInd = document.getElementById("pageInd");
+    const btnPrev = document.getElementById("btnPrev");
+    const btnNext = document.getElementById("btnNext");
+    let cur = 0;
+
+    slides.forEach((_, i) => {
+      const b = document.createElement("button");
+      b.type = "button";
+      b.className = "dot" + (i === 0 ? " active" : "");
+      b.setAttribute("aria-label", `スライド ${i + 1}`);
+      b.addEventListener("click", () => go(i));
+      dotsEl.appendChild(b);
+    });
+
+    function go(idx) {
+      cur = Math.max(0, Math.min(slides.length - 1, idx));
+      slides.forEach((s, i) => s.classList.toggle("active", i === cur));
+      [...dotsEl.children].forEach((d, i) => d.classList.toggle("active", i === cur));
+      pageInd.textContent = `${cur + 1} / ${slides.length}`;
+      btnPrev.disabled = cur === 0;
+      btnNext.textContent = cur === slides.length - 1 ? "LinQ へ →" : "次へ →";
+    }
+
+    btnPrev.addEventListener("click", () => go(cur - 1));
+    btnNext.addEventListener("click", () => {
+      if (cur === slides.length - 1) location.href = "./index.html";
+      else go(cur + 1);
+    });
+
+    window.addEventListener("keydown", (ev) => {
+      if (ev.key === "ArrowRight" || ev.key === "PageDown") go(cur + 1);
+      if (ev.key === "ArrowLeft" || ev.key === "PageUp") go(cur - 1);
+    });
+
+    let touchX = 0;
+    const wrap = document.getElementById("slidesWrap");
+    wrap.addEventListener("touchstart", (ev) => { touchX = ev.touches[0].clientX; }, { passive: true });
+    wrap.addEventListener("touchend", (ev) => {
+      const dx = ev.changedTouches[0].clientX - touchX;
+      if (Math.abs(dx) > 48) go(dx < 0 ? cur + 1 : cur - 1);
+    }, { passive: true });
+
+    go(0);
+  </script>
+</body>
+</html>

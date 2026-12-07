@@ -37,6 +37,7 @@ jobs:
           python3 tools/live-monitor/build_brain.py
           mkdir -p _site
           cp tools/live-monitor/index.html _site/index.html
+          cp tools/live-monitor/about.html _site/about.html
           cp tools/live-monitor/agente-brain.json _site/agente-brain.json
       - name: Upload artifact
         uses: actions/upload-pages-artifact@v3
