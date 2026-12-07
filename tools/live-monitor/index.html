@@ -122,7 +122,7 @@
       transition: all 0.25s ease;
     }
     .step-conn {
-      width: 20px;
+      width: 14px;
       height: 1px;
       background: rgba(148, 163, 184, 0.22);
       margin-top: 18px;
@@ -150,12 +150,14 @@
       color: #020617;
       box-shadow: 0 0 12px rgba(56, 189, 248, 0.85);
     }
-    .step-btn[data-stage="debug"].active {
+    .step-btn[data-stage="debug"].active,
+    .step-btn[data-stage="done"].active {
       border-color: rgba(52, 211, 153, 0.58);
       background: linear-gradient(180deg, rgba(52, 211, 153, 0.22) 0%, rgba(15, 23, 42, 0.72) 100%);
       box-shadow: 0 0 22px rgba(52, 211, 153, 0.22);
     }
-    .step-btn[data-stage="debug"].active .step-num {
+    .step-btn[data-stage="debug"].active .step-num,
+    .step-btn[data-stage="done"].active .step-num {
       border-color: #6ee7b7;
       background: #34d399;
       box-shadow: 0 0 12px rgba(52, 211, 153, 0.85);
@@ -491,7 +493,7 @@
       <span class="brand-name">AGENTE</span>
     </div>
 
-    <nav class="pipeline" id="pipelineNav" aria-label="7工程パイプライン">
+    <nav class="pipeline" id="pipelineNav" aria-label="8工程パイプライン">
       <button type="button" class="step-btn active" data-stage="hearing"><span class="step-label">ヒアリング</span><span class="step-num">1</span></button>
       <div class="step-conn"></div>
       <button type="button" class="step-btn" data-stage="requirements"><span class="step-label">要件定義</span><span class="step-num">2</span></button>
@@ -505,6 +507,8 @@
       <button type="button" class="step-btn" data-stage="review"><span class="step-label">レビュー</span><span class="step-num">6</span></button>
       <div class="step-conn"></div>
       <button type="button" class="step-btn" data-stage="debug"><span class="step-label">デバッグ</span><span class="step-num">7</span></button>
+      <div class="step-conn"></div>
+      <button type="button" class="step-btn" data-stage="done"><span class="step-label">完成</span><span class="step-num">8</span></button>
     </nav>
 
     <div class="top-actions">
@@ -533,7 +537,7 @@
       <div class="hud-title" id="hudTitle">1. ヒアリング</div>
       <div class="hud-sub" id="hudSub">作りたい仕組み・困りごとを伺っています</div>
     </div>
-    <button type="button" class="demo-btn" id="btnDemo">▶ 全7工程デモ</button>
+    <button type="button" class="demo-btn" id="btnDemo">▶ 全8工程デモ</button>
   </div>
 
   <!-- Settings Modal -->
@@ -622,7 +626,8 @@
       plan:         { idx: 3, badge: "4. 計画",       title: "4. 計画",       sub: "集めたパーツを取捨選択し、採用構成を設計しています" },
       build:        { idx: 4, badge: "5. 構築",       title: "5. 構築",       sub: "選んだパーツを中央コアへ合体させ、仕組みを組み立てています" },
       review:       { idx: 5, badge: "6. レビュー",   title: "6. レビュー",   sub: "独立視点で構造・セキュリティ・仕様の抜け漏れを検査しています" },
-      debug:        { idx: 6, badge: "7. デバッグ",   title: "7. デバッグ",   sub: "レーザー走査で不具合を検知・修復し、安全な状態へ仕上げています" },
+      debug:        { idx: 6, badge: "7. デバッグ",   title: "7. デバッグ",   sub: "レーザー走査で不具合を検知・修復しています" },
+      done:         { idx: 7, badge: "8. 完成",       title: "8. 完成",       sub: "完了しました。全工程と安全検証を通過しています" },
     };
 
     const CATEGORIES = [
@@ -884,111 +889,50 @@
     studioRoot.position.set(0.35, 0.0, 0.0);
     scene.add(studioRoot);
 
-    // High-DPI Crisp Canvas Textures (1024x384 for sharp retina labels)
-    function makeLabelTexture(text, subText = "", glyph = "◈", accentHex = "#38bdf8", keep = true, isHeader = false) {
+    // High-DPI Crisp Square Cube-Face Texture (512x512, ultra-minimal glass face)
+    function makeCubeLabelTexture(text, glyph = "◈", accentHex = "#38bdf8", keep = true) {
       const c = document.createElement("canvas");
-      c.width = isHeader ? 512 : 1024;
-      c.height = isHeader ? 128 : 384;
+      c.width = 512;
+      c.height = 512;
       const ctx = c.getContext("2d");
-      ctx.clearRect(0, 0, c.width, c.height);
+      ctx.clearRect(0, 0, 512, 512);
 
-      if (isHeader) {
-        ctx.font = "700 48px 'Inter', 'Yu Gothic UI', sans-serif";
-        ctx.fillStyle = "#f1f5f9";
-        ctx.textAlign = "center";
-        ctx.textBaseline = "middle";
-        ctx.fillText(text, c.width / 2, c.height / 2);
-      } else {
-        // Subtle top-down frosted glass sheen
-        const g = ctx.createLinearGradient(0, 0, c.width, c.height);
-        g.addColorStop(0, keep ? "rgba(56, 189, 248, 0.22)" : "rgba(30, 41, 59, 0.25)");
-        g.addColorStop(0.5, "rgba(10, 18, 36, 0.42)");
-        g.addColorStop(1, keep ? "rgba(56, 189, 248, 0.08)" : "rgba(15, 23, 42, 0.3)");
-        ctx.fillStyle = g;
-        ctx.fillRect(0, 0, c.width, c.height);
+      // Subtle diagonal frosted glass sheen
+      const g = ctx.createLinearGradient(0, 0, 512, 512);
+      g.addColorStop(0, keep ? "rgba(56, 189, 248, 0.22)" : "rgba(30, 41, 59, 0.18)");
+      g.addColorStop(0.55, "rgba(10, 18, 36, 0.34)");
+      g.addColorStop(1, keep ? "rgba(56, 189, 248, 0.08)" : "rgba(15, 23, 42, 0.22)");
+      ctx.fillStyle = g;
+      ctx.fillRect(0, 0, 512, 512);
 
-        // Top specular rim highlight
-        const topRim = ctx.createLinearGradient(0, 0, c.width, 0);
-        topRim.addColorStop(0, "rgba(255,255,255,0.02)");
-        topRim.addColorStop(0.5, keep ? "rgba(186,230,253,0.65)" : "rgba(148,163,184,0.18)");
-        topRim.addColorStop(1, "rgba(255,255,255,0.02)");
-        ctx.fillStyle = topRim;
-        ctx.fillRect(24, 10, c.width - 48, 5);
+      // Delicate top specular edge line
+      const rim = ctx.createLinearGradient(48, 0, 464, 0);
+      rim.addColorStop(0, "rgba(255,255,255,0)");
+      rim.addColorStop(0.5, keep ? "rgba(186,230,253,0.72)" : "rgba(148,163,184,0.2)");
+      rim.addColorStop(1, "rgba(255,255,255,0)");
+      ctx.fillStyle = rim;
+      ctx.fillRect(48, 18, 416, 4);
 
-        // Icon badge circle
-        ctx.beginPath();
-        ctx.roundRect(52, 112, 148, 160, 28);
-        ctx.fillStyle = keep ? "rgba(56, 189, 248, 0.16)" : "rgba(51, 65, 85, 0.25)";
-        ctx.fill();
-        ctx.strokeStyle = keep ? accentHex : "rgba(100, 116, 139, 0.45)";
-        ctx.lineWidth = 4;
-        ctx.stroke();
+      // Centered minimal glyph
+      ctx.font = "700 84px 'Inter', sans-serif";
+      ctx.fillStyle = keep ? accentHex : "#64748b";
+      ctx.textAlign = "center";
+      ctx.textBaseline = "middle";
+      ctx.fillText(glyph, 256, 186);
 
-        ctx.font = "700 72px 'Inter', sans-serif";
-        ctx.fillStyle = keep ? accentHex : "#64748b";
-        ctx.textAlign = "center";
-        ctx.textBaseline = "middle";
-        ctx.fillText(glyph, 126, 194);
+      // Crisp part name centered on the cube face
+      const clean = String(text || "Cube").trim();
+      const trimmed = clean.length > 12 ? clean.slice(0, 11) + "…" : clean;
+      const fontSize = trimmed.length > 9 ? 46 : trimmed.length > 6 ? 54 : 62;
+      ctx.font = `700 ${fontSize}px 'Inter', 'Yu Gothic UI', sans-serif`;
+      ctx.fillStyle = keep ? "#f8fafc" : "#94a3b8";
+      ctx.fillText(trimmed, 256, 326);
 
-        // Main part title
-        ctx.font = "700 78px 'Inter', 'Yu Gothic UI', sans-serif";
-        ctx.fillStyle = keep ? "#f8fafc" : "#94a3b8";
-        ctx.textAlign = "left";
-        ctx.textBaseline = "middle";
-        const trimmed = text.length > 13 ? text.slice(0, 12) + "…" : text;
-        ctx.fillText(trimmed, 240, 162);
-
-        // Sub-label / status pill
-        ctx.font = "600 40px 'Inter', 'Yu Gothic UI', sans-serif";
-        ctx.fillStyle = keep ? "#7dd3fc" : "#64748b";
-        ctx.fillText(subText, 240, 248);
-      }
       const tex = new THREE.CanvasTexture(c);
       tex.anisotropy = Math.min(8, renderer.capabilities.getMaxAnisotropy());
       tex.colorSpace = THREE.SRGBColorSpace;
       return tex;
     }
-
-    // 4 Floating Curved Architectural Glass Columns
-    const columnsGroup = new THREE.Group();
-    studioRoot.add(columnsGroup);
-    const columnFrames = [];
-
-    const colPlateGeo = new RoundedBoxGeometry(2.45, 4.95, 0.06, 3, 0.08);
-    const colEdgeGeo = new THREE.EdgesGeometry(new THREE.BoxGeometry(2.44, 4.94, 0.06));
-
-    CATEGORIES.forEach((cat) => {
-      const colGrp = new THREE.Group();
-      const curveZ = -2.35 + Math.abs(cat.x) * 0.16;
-      colGrp.position.set(cat.x, 1.95, curveZ);
-      colGrp.rotation.y = -cat.x * 0.065;
-
-      const plateMat = new THREE.MeshPhysicalMaterial({
-        color: 0x070d1c,
-        metalness: 0.2,
-        roughness: 0.15,
-        clearcoat: 1.0,
-        clearcoatRoughness: 0.12,
-        transparent: true,
-        opacity: 0.28,
-      });
-      colGrp.add(new THREE.Mesh(colPlateGeo, plateMat));
-
-      const edgeMat = new THREE.LineBasicMaterial({ color: cat.color, transparent: true, opacity: 0.22 });
-      colGrp.add(new THREE.LineSegments(colEdgeGeo, edgeMat));
-
-      const headMat = new THREE.MeshBasicMaterial({
-        map: makeLabelTexture(cat.label, "", cat.glyph, cat.hex, true, true),
-        transparent: true,
-        depthWrite: false,
-      });
-      const headMesh = new THREE.Mesh(new THREE.PlaneGeometry(2.35, 0.58), headMat);
-      headMesh.position.set(0, 2.86, 0.06);
-      colGrp.add(headMesh);
-
-      columnsGroup.add(colGrp);
-      columnFrames.push({ cat, group: colGrp, edgeMat, plateMat });
-    });
 
     // =========================================================================
     // HERO CENTRAL MULTI-CUBE CRYSTALLINE CORE (Exact Design F Centerpiece!)
@@ -1089,39 +1033,37 @@
       bugNodes.push(m);
     });
 
-    // Shared Beveled Module Geometries (minimal draw overhead -> locked 60fps!)
-    const modBoxGeo = new RoundedBoxGeometry(2.02, 0.76, 0.52, 4, 0.09);
-    const modWireGeo = new THREE.EdgesGeometry(new THREE.BoxGeometry(2.0, 0.74, 0.5));
-    const modBarGeo = new THREE.BoxGeometry(1.72, 0.05, 0.08);
-    const modLabelGeo = new THREE.PlaneGeometry(1.94, 0.72);
-    const photonGeo = new THREE.SphereGeometry(0.068, 12, 12);
+    // Shared Equilateral Chamfered Cube Geometries (pure 3D cubes, zero threads!)
+    const modBoxGeo = new RoundedBoxGeometry(0.94, 0.94, 0.94, 4, 0.1);
+    const modWireGeo = new THREE.EdgesGeometry(new THREE.BoxGeometry(0.95, 0.95, 0.95));
+    const modCoreGeo = new THREE.BoxGeometry(0.34, 0.34, 0.34);
+    const modLabelGeo = new THREE.PlaneGeometry(0.86, 0.86);
 
     const modulesGroup = new THREE.Group();
     studioRoot.add(modulesGroup);
-    const conduitsGroup = new THREE.Group();
-    studioRoot.add(conduitsGroup);
 
     let partModules = [];
     let currentPartsData = { oss: [], skill: [], lib: [], mcp: [] };
     let hasRealDiscoveredParts = false;
 
+    // Tight 3D cube-matrix docking offsets around the central cube
     const CORE_SLOTS = [
-      new THREE.Vector3(-1.05,  0.58,  0.72),
-      new THREE.Vector3( 1.05,  0.58,  0.72),
-      new THREE.Vector3(-1.05, -0.52,  0.72),
-      new THREE.Vector3( 1.05, -0.52,  0.72),
-      new THREE.Vector3(-1.05,  0.58, -0.72),
-      new THREE.Vector3( 1.05,  0.58, -0.72),
-      new THREE.Vector3(-1.05, -0.52, -0.72),
-      new THREE.Vector3( 1.05, -0.52, -0.72),
-      new THREE.Vector3( 0.0,   1.08,  0.0),
-      new THREE.Vector3( 0.0,  -1.08,  0.0),
-      new THREE.Vector3(-1.32,  0.0,   0.0),
-      new THREE.Vector3( 1.32,  0.0,   0.0),
-      new THREE.Vector3( 0.0,   0.52,  1.28),
-      new THREE.Vector3( 0.0,  -0.52,  1.28),
-      new THREE.Vector3( 0.0,   0.52, -1.28),
-      new THREE.Vector3( 0.0,  -0.52, -1.28),
+      new THREE.Vector3(-0.78,  0.78,  0.78),
+      new THREE.Vector3( 0.78,  0.78,  0.78),
+      new THREE.Vector3(-0.78, -0.78,  0.78),
+      new THREE.Vector3( 0.78, -0.78,  0.78),
+      new THREE.Vector3(-0.78,  0.78, -0.78),
+      new THREE.Vector3( 0.78,  0.78, -0.78),
+      new THREE.Vector3(-0.78, -0.78, -0.78),
+      new THREE.Vector3( 0.78, -0.78, -0.78),
+      new THREE.Vector3( 0.0,   1.02,  0.0),
+      new THREE.Vector3( 0.0,  -1.02,  0.0),
+      new THREE.Vector3(-1.02,  0.0,   0.0),
+      new THREE.Vector3( 1.02,  0.0,   0.0),
+      new THREE.Vector3( 0.0,   0.0,   1.02),
+      new THREE.Vector3( 0.0,   0.0,  -1.02),
+      new THREE.Vector3(-1.02,  0.78,  0.0),
+      new THREE.Vector3( 1.02,  0.78,  0.0),
     ];
 
     function rebuildPartModules(partsObj) {
@@ -1133,78 +1075,71 @@
         if (m.glassMat) m.glassMat.dispose();
         if (m.barMat) m.barMat.dispose();
         if (m.edgeMat) m.edgeMat.dispose();
-        if (m.conduit) {
-          if (m.conduit.geometry) m.conduit.geometry.dispose();
-          if (m.conduit.material) m.conduit.material.dispose();
-        }
-        if (m.photon && m.photon.material) m.photon.material.dispose();
       });
       while (modulesGroup.children.length) modulesGroup.remove(modulesGroup.children[0]);
-      while (conduitsGroup.children.length) conduitsGroup.remove(conduitsGroup.children[0]);
       partModules = [];
 
       let keptIdx = 0;
       CATEGORIES.forEach((cat, cIdx) => {
         const list = (partsObj && Array.isArray(partsObj[cat.key]) ? partsObj[cat.key] : []).slice(0, 4);
-        const curveZ = -2.35 + Math.abs(cat.x) * 0.16;
-        const rotY = -cat.x * 0.065;
+        const colX = (cIdx - 1.5) * 2.15;
+        const curveZ = -2.6 + Math.abs(colX) * 0.14;
+        const rotY = -colX * 0.06;
 
         list.forEach((rawItem, rIdx) => {
           const item = typeof rawItem === "string"
             ? { name: rawItem, keep: true }
             : (rawItem && typeof rawItem === "object" ? rawItem : null);
           if (!item) return;
-          const itemName = String(item.name || "Module").trim() || "Module";
+          const itemName = String(item.name || "Cube").trim() || "Cube";
           const keep = item.keep !== false;
           const grp = new THREE.Group();
 
-          // Beveled obsidian-sapphire crystal housing
+          // Chamfered equilateral dark-sapphire crystal cube
           const glassMat = new THREE.MeshPhysicalMaterial({
-            color: keep ? 0x0d2142 : 0x090d16,
+            color: keep ? 0x0d2244 : 0x090d16,
             emissive: keep ? cat.color : 0x070a12,
-            emissiveIntensity: keep ? 0.35 : 0.03,
+            emissiveIntensity: keep ? 0.34 : 0.03,
             metalness: 0.22,
-            roughness: 0.12,
+            roughness: 0.1,
             clearcoat: 1.0,
             clearcoatRoughness: 0.08,
             transparent: true,
-            opacity: keep ? 0.86 : 0.36,
+            opacity: keep ? 0.84 : 0.36,
           });
           grp.add(new THREE.Mesh(modBoxGeo, glassMat));
 
-          // Crisp glowing inner energy bar (blooms gently when adopted)
+          // Glowing inner micro-cube core (triggers selective HDR bloom when adopted)
           const barMat = new THREE.MeshStandardMaterial({
             color: keep ? 0xe0f2fe : 0x334155,
             emissive: keep ? cat.color : 0x000000,
-            emissiveIntensity: keep ? 2.1 : 0.0,
+            emissiveIntensity: keep ? 2.0 : 0.0,
             transparent: true,
-            opacity: keep ? 0.9 : 0.15,
+            opacity: keep ? 0.82 : 0.12,
           });
-          const bar = new THREE.Mesh(modBarGeo, barMat);
-          bar.position.set(0, -0.32, 0.22);
-          grp.add(bar);
+          grp.add(new THREE.Mesh(modCoreGeo, barMat));
 
           const edgeMat = new THREE.LineBasicMaterial({
             color: keep ? 0xbae6fd : 0x475569,
             transparent: true,
-            opacity: keep ? 0.72 : 0.2,
+            opacity: keep ? 0.72 : 0.22,
           });
           grp.add(new THREE.LineSegments(modWireGeo, edgeMat));
 
           const labelMat = new THREE.MeshBasicMaterial({
-            map: makeLabelTexture(itemName, keep ? `${cat.label} ・ 採用候補` : `${cat.label} ・ 除外`, cat.glyph, cat.hex, keep, false),
+            map: makeCubeLabelTexture(itemName, cat.glyph, cat.hex, keep),
             transparent: true,
-            opacity: keep ? 0.98 : 0.45,
+            opacity: keep ? 0.96 : 0.5,
           });
           const frontLabel = new THREE.Mesh(modLabelGeo, labelMat);
-          frontLabel.position.z = 0.27;
+          frontLabel.position.z = 0.48;
           grp.add(frontLabel);
 
-          const homePos = new THREE.Vector3(cat.x, 3.45 - rIdx * 1.05, curveZ + 0.34);
-          const spawnPos = new THREE.Vector3(cat.x * 1.65, 5.8 - rIdx * 0.35, -8.5);
+          const homePos = new THREE.Vector3(colX, 3.65 - rIdx * 1.28, curveZ);
+          const spawnPos = new THREE.Vector3(colX * 1.5, 5.4 - rIdx * 0.4, -9.5);
           const planPos = keep
-            ? new THREE.Vector3(cat.x * 0.9, 3.35 - rIdx * 1.0, curveZ + 1.35)
-            : new THREE.Vector3(cat.x, 3.45 - rIdx * 1.05, curveZ - 0.48);
+            ? new THREE.Vector3(colX * 0.92, 3.55 - rIdx * 1.24, curveZ + 1.45)
+            : new THREE.Vector3(colX, 3.65 - rIdx * 1.28, curveZ - 0.35);
 
           const slotOffset = CORE_SLOTS[keptIdx % CORE_SLOTS.length];
           const buildPos = coreAnchor.clone().add(slotOffset);
@@ -1213,25 +1148,6 @@
           grp.position.copy(spawnPos);
           grp.rotation.y = rotY;
           modulesGroup.add(grp);
-
-          // Glowing Bezier Conduit + Streaming Photon Orb (for adopted modules)
-          let conduit = null;
-          let curve = null;
-          let photon = null;
-          if (keep) {
-            const ctrl = homePos.clone().lerp(buildPos, 0.5);
-            ctrl.y -= 0.55;
-            ctrl.z += 1.45;
-            curve = new THREE.QuadraticBezierCurve3(homePos, ctrl, buildPos);
-            const cGeo = new THREE.BufferGeometry().setFromPoints(curve.getPoints(36));
-            const cMat = new THREE.LineBasicMaterial({ color: cat.color, transparent: true, opacity: 0.0, blending: THREE.AdditiveBlending });
-            conduit = new THREE.Line(cGeo, cMat);
-            conduitsGroup.add(conduit);
-
-            const pMat = new THREE.MeshBasicMaterial({ color: 0xe0f2fe, transparent: true, opacity: 0.0 });
-            photon = new THREE.Mesh(photonGeo, pMat);
-            conduitsGroup.add(photon);
-          }
 
           partModules.push({
             catIdx: cIdx,
@@ -1250,9 +1166,6 @@
             buildPos,
             slotOffset,
             homeRotY: rotY,
-            conduit,
-            curve,
-            photon,
           });
         });
       });
@@ -1310,13 +1223,14 @@
     }
 
     const STAGE_CAM = [
-      { yaw: -0.06, pitch: 0.24, dist: 14.4 }, // 1. ヒアリング
-      { yaw:  0.08, pitch: 0.28, dist: 13.6 }, // 2. 要件定義
-      { yaw:  0.00, pitch: 0.22, dist: 14.8 }, // 3. 探索（4列ガラス棚ワイド）
-      { yaw: -0.22, pitch: 0.25, dist: 13.2 }, // 4. 計画（取捨選択の奥行き強調）
-      { yaw:  0.14, pitch: 0.20, dist: 11.4 }, // 5. 構築（中央コアへシネマティック寄る）
-      { yaw:  0.00, pitch: 0.26, dist: 11.8 }, // 6. レビュー（軌道スイープ）
-      { yaw: -0.10, pitch: 0.17, dist: 11.2 }, // 7. デバッグ（ローアングルレーザー走査）
+      { yaw: -0.04, pitch: 0.22, dist: 12.6 }, // 1. ヒアリング（中央の1ブロックだけ・静かな弱い光）
+      { yaw:  0.06, pitch: 0.24, dist: 12.8 }, // 2. 要件定義（輪郭が目覚める）
+      { yaw:  0.00, pitch: 0.20, dist: 14.4 }, // 3. 探索（正立方体が奥から空間へ入る）
+      { yaw: -0.20, pitch: 0.23, dist: 13.0 }, // 4. 計画（使うキューブだけ前へ浮く）
+      { yaw:  0.14, pitch: 0.19, dist: 11.2 }, // 5. 構築（採用キューブが中央へ合体）
+      { yaw:  0.00, pitch: 0.25, dist: 11.6 }, // 6. レビュー（軌道検査スイープ）
+      { yaw: -0.10, pitch: 0.17, dist: 11.2 }, // 7. デバッグ（エメラルドレーザー走査）
+      { yaw:  0.04, pitch: 0.21, dist: 10.6 }, // 8. 完成（完成体モノリスへ寄り、光が最高潮）
     ];
     let userOrbited = false;
     renderer.domElement.addEventListener("pointerdown", () => { userOrbited = true; });
@@ -1354,6 +1268,7 @@
     const violetColor = new THREE.Color(0x818cf8);
     const goldColor = new THREE.Color(0xf59e0b);
     const emeraldColor = new THREE.Color(0x34d399);
+    const platinumColor = new THREE.Color(0xe2f8f3);
     const clock = new THREE.Clock();
 
     function damp(cur, target, lambda, dt) {
@@ -1367,9 +1282,10 @@
       const stSec = (performance.now() - stageEnteredAt) / 1000;
       const idx = STAGE_META[currentStage].idx;
       const isDebug = idx === 6;
+      const isDone = idx === 7;
 
-      // Dynamic cinema camera orbit (auto-sweeps gently in Review; respects user drag)
-      const autoSweep = !userOrbited && idx === 5 ? Math.sin(t * 0.45) * 0.32 : 0;
+      // Dynamic cinema camera orbit (auto-sweeps gently in Review & Done; respects user drag)
+      const autoSweep = !userOrbited && (idx === 5 || isDone) ? Math.sin(t * (isDone ? 0.3 : 0.45)) * (isDone ? 0.22 : 0.32) : 0;
       const desiredYaw = targetYaw + autoSweep - pointerX * 0.14;
       const desiredPitch = targetPitch + pointerY * 0.06 + Math.sin(t * 0.45) * 0.014;
       camYaw = damp(camYaw, desiredYaw, 4.2, dt);
@@ -1383,64 +1299,63 @@
       );
       camera.lookAt(lookTarget);
 
-      // Dynamic stage color palette (Sapphire -> Violet -> Forge Cyan/Gold -> Emerald)
-      const stageCol = isDebug ? emeraldColor : idx === 2 ? violetColor : idx === 4 ? sapphireColor : sapphireColor;
-      const stageColB = isDebug ? emeraldColor : idx === 4 ? goldColor : idx === 2 ? sapphireColor : violetColor;
+      // Dynamic 8-stage light intensity arc: quiet & dim in Hearing -> radiant crescendo in Build/Done!
+      const stageCol = isDone ? emeraldColor : isDebug ? emeraldColor : idx === 2 ? violetColor : sapphireColor;
+      const stageColB = isDone ? platinumColor : isDebug ? emeraldColor : idx === 4 ? goldColor : idx === 2 ? sapphireColor : violetColor;
 
-      // Volumetric GLSL Aurora Dome & GPU Kinetic Vortex Sparks
+      const wantAurora = [0.14, 0.28, 0.62, 0.78, 1.05, 0.96, 1.05, 1.32][idx];
+      const wantVortex = [0.04, 0.12, 0.45, 0.58, 0.90, 0.50, 0.58, 0.42][idx];
+      const wantFloor  = [0.10, 0.22, 0.52, 0.68, 0.95, 0.88, 0.95, 1.18][idx];
+      const wantLight  = [1.4,  2.6,  4.8,  6.2,  9.2,  8.5,  9.0,  11.5][idx];
+      const wantBloom  = [0.36, 0.46, 0.64, 0.72, 0.86, 0.80, 0.84, 0.98][idx];
+
       auroraUniforms.uTime.value = t;
       auroraUniforms.uColA.value.lerp(stageCol, 1 - Math.exp(-3.5 * dt));
       auroraUniforms.uColB.value.lerp(stageColB, 1 - Math.exp(-3.5 * dt));
-      auroraUniforms.uIntensity.value = damp(auroraUniforms.uIntensity.value, idx >= 4 ? 1.12 : idx >= 2 ? 0.88 : 0.62, 4.0, dt);
+      auroraUniforms.uIntensity.value = damp(auroraUniforms.uIntensity.value, wantAurora, 4.0, dt);
 
       sparkUniforms.uTime.value = t;
-      sparkUniforms.uColor.value.lerp(isDebug ? emeraldColor : idx === 4 ? goldColor : sapphireColor, 1 - Math.exp(-4.0 * dt));
-      const wantVortex = idx === 4 ? 0.92 : idx === 2 ? 0.55 : idx === 3 ? 0.65 : idx >= 5 ? 0.48 : 0.18;
+      sparkUniforms.uColor.value.lerp(isDone ? platinumColor : isDebug ? emeraldColor : idx === 4 ? goldColor : sapphireColor, 1 - Math.exp(-4.0 * dt));
       sparkUniforms.uVortex.value = damp(sparkUniforms.uVortex.value, wantVortex, 3.8, dt);
 
-      // Stage-Transition Shockwave Ring & Bloom Pulse
+      // Stage-Transition Shockwave Ring & Bloom Pulse (subtle in Hearing)
       const shockT = Math.min(stSec * 1.15, 1.0);
       shockRing.scale.setScalar(0.6 + shockT * 9.5);
       shockMat.color.copy(stageCol);
-      shockMat.opacity = stSec < 0.9 ? Math.pow(1.0 - shockT, 1.8) * 0.72 : 0.0;
-      bloomPass.strength = damp(bloomPass.strength, stSec < 0.35 ? 1.05 : idx >= 4 ? 0.82 : 0.66, 5.5, dt);
+      shockMat.opacity = idx > 0 && stSec < 0.9 ? Math.pow(1.0 - shockT, 1.8) * 0.68 : 0.0;
+      bloomPass.strength = damp(bloomPass.strength, idx > 0 && stSec < 0.35 ? wantBloom + 0.22 : wantBloom, 5.5, dt);
 
-      // Update reflective obsidian floor shader & core light color
+      // Update reflective obsidian floor shader & core light
       floorUniforms.uTime.value = t;
       floorUniforms.uCoreColor.value.lerp(stageCol, 1 - Math.exp(-4 * dt));
-      const wantEnergy = idx >= 4 ? 1.0 : idx >= 2 ? 0.7 : 0.4;
-      floorUniforms.uEnergy.value = damp(floorUniforms.uEnergy.value, wantEnergy, 4.5, dt);
+      floorUniforms.uEnergy.value = damp(floorUniforms.uEnergy.value, wantFloor, 4.5, dt);
       coreLight.color.copy(floorUniforms.uCoreColor.value);
-      coreLight.intensity = damp(coreLight.intensity, idx >= 4 ? 9.5 : 5.0, 4.5, dt);
+      coreLight.intensity = damp(coreLight.intensity, wantLight, 4.5, dt);
 
-      // Columns frame illumination
-      const colEdgeWant = idx >= 2 ? 0.38 : idx === 1 ? 0.18 : 0.08;
-      columnFrames.forEach((c) => {
-        c.edgeMat.opacity = damp(c.edgeMat.opacity, colEdgeWant, 5.0, dt);
-      });
+      // Central Hero Cube Core: quiet single dimly-lit crystal in Hearing -> fused radiant monolith in Done!
+      coreGroup.rotation.y += dt * (isDone ? 0.28 : idx >= 4 ? 0.42 : 0.14);
+      heartMesh.rotation.x = t * (idx === 0 ? 0.25 : 0.6);
+      heartMesh.rotation.y = -t * (idx === 0 ? 0.35 : 0.8);
+      heartMat.emissive.lerp(isDone || isDebug ? emeraldColor : sapphireColor, 1 - Math.exp(-5 * dt));
+      const wantHeartGlow = [0.45, 0.95, 1.5, 1.8, 2.5, 2.2, 2.4, 3.2][idx];
+      heartMat.emissiveIntensity = damp(heartMat.emissiveIntensity, wantHeartGlow + 0.3 * Math.sin(t * 2.4), 5.0, dt);
 
-      // Central Hero Multi-Cube Crystalline Core
-      coreGroup.rotation.y += dt * (idx >= 4 ? 0.42 : 0.16);
-      heartMesh.rotation.x = t * 0.65;
-      heartMesh.rotation.y = -t * 0.85;
-      heartMat.emissive.lerp(isDebug ? emeraldColor : sapphireColor, 1 - Math.exp(-5 * dt));
-      heartMat.emissiveIntensity = 2.1 + 0.65 * Math.sin(t * 2.8);
-
-      // Sub-cubes breathe outward in Hearing/Requirements and lock tight into a luminous matrix in Build/Review/Debug
-      const latticeSpread = idx === 0 ? 1.55 : idx === 1 ? 1.32 : idx === 2 ? 1.24 : idx === 3 ? 1.15 : 0.96;
-      const latticeScale = idx === 0 ? 0.42 : idx === 1 ? 0.65 : idx >= 4 ? 1.0 : 0.78;
+      // In Hearing (0), sub-cubes tuck cleanly inside as 1 quiet central block; expand & lock into matrix from Build->Done
+      const latticeSpread = [0.32, 0.72, 1.05, 1.08, 0.95, 0.95, 0.95, 0.78][idx];
+      const latticeScale  = [0.48, 0.64, 0.76, 0.82, 1.00, 1.00, 1.00, 1.08][idx];
+      const latticeEmiss  = [0.10, 0.22, 0.34, 0.44, 0.78, 0.72, 0.80, 1.05][idx];
       coreSubCubes.forEach((sc) => {
-        const pulse = 1.0 + 0.04 * Math.sin(t * 2.2 + sc.phase);
+        const pulse = 1.0 + (idx === 0 ? 0.015 : 0.04) * Math.sin(t * 2.0 + sc.phase);
         tmpVec.copy(sc.rest).multiplyScalar(latticeSpread * pulse);
         sc.group.position.lerp(tmpVec, 1 - Math.exp(-5.0 * dt));
         const s = damp(sc.group.scale.x, latticeScale, 5.0, dt);
         sc.group.scale.setScalar(s);
-        sc.mat.emissive.lerp(isDebug ? emeraldColor : sapphireColor, 1 - Math.exp(-5 * dt));
-        sc.mat.emissiveIntensity = idx >= 4 ? 0.75 + 0.25 * Math.sin(t * 3.0 + sc.phase) : 0.32;
+        sc.mat.emissive.lerp(isDone || isDebug ? emeraldColor : sapphireColor, 1 - Math.exp(-5 * dt));
+        sc.mat.emissiveIntensity = damp(sc.mat.emissiveIntensity, latticeEmiss, 5.0, dt);
       });
 
       // Review & Requirements Titanium Gimbal Rings
-      const wantGimbal = idx === 5 ? 0.9 : idx === 1 ? 0.35 : 0.0;
+      const wantGimbal = idx === 5 ? 0.9 : idx === 1 ? 0.25 : 0.0;
       gimbalMatA.opacity = damp(gimbalMatA.opacity, wantGimbal, 5.5, dt);
       gimbalMatB.opacity = damp(gimbalMatB.opacity, wantGimbal * 0.78, 5.5, dt);
       gimbalA.rotation.x = t * 0.95;
@@ -1464,65 +1379,62 @@
         bn.scale.setScalar(isRed ? 1.0 + Math.sin(t * 15.0) * 0.22 : 0.65);
       });
 
-      // Animate all 3D Categorized Crystal Modules + Streaming Light Photons
+      // Animate all Pure Equilateral 3D Cubes (Zero Threads!)
       partModules.forEach((m) => {
         let targetPos = m.homePos;
         let targetScale = 1.0;
         let targetGlassOp = 0.86;
-        let targetLabelOp = 0.98;
-        let targetConduitOp = 0.0;
+        let targetLabelOp = 0.96;
         let targetRotY = m.homeRotY;
-        let bobY = Math.sin(t * 1.6 + m.phase) * 0.045;
+        let bobY = Math.sin(t * 1.5 + m.phase) * 0.045;
 
-        if (idx === 0) {
+        if (idx <= 1) {
+          // Hearing & Requirements: no floating parts yet (only the quiet central block!)
           targetPos = m.spawnPos;
-          targetScale = 0.5;
+          targetScale = 0.4;
           targetGlassOp = 0.0;
           targetLabelOp = 0.0;
           bobY = 0;
-        } else if (idx === 1) {
-          targetPos = m.homePos;
-          targetScale = 0.9;
-          targetGlassOp = 0.24;
-          targetLabelOp = 0.36;
         } else if (idx === 2) {
+          // Explore: equilateral cubes fly in cleanly from deep back into space
           const arrived = stSec > m.order;
           targetPos = arrived ? m.homePos : m.spawnPos;
-          targetScale = arrived ? 1.0 : 0.38;
-          targetGlassOp = arrived ? 0.88 : 0.0;
-          targetLabelOp = arrived ? 0.98 : 0.0;
-          m.barMat.emissiveIntensity = arrived ? 2.2 : 0.1;
+          targetScale = arrived ? 1.0 : 0.35;
+          targetGlassOp = arrived ? 0.86 : 0.0;
+          targetLabelOp = arrived ? 0.96 : 0.0;
+          m.barMat.emissiveIntensity = arrived ? 2.0 : 0.1;
         } else if (idx === 3) {
+          // Plan: adopted cubes glow & float forward; unused stay dimmed behind
           targetPos = m.planPos;
-          targetScale = m.keep ? 1.06 : 0.82;
-          targetGlassOp = m.keep ? 0.92 : 0.15;
-          targetLabelOp = m.keep ? 1.0 : 0.2;
-          targetConduitOp = m.keep ? 0.68 : 0.0;
-          m.barMat.emissiveIntensity = m.keep ? 2.8 : 0.0;
+          targetScale = m.keep ? 1.06 : 0.88;
+          targetGlassOp = m.keep ? 0.92 : 0.28;
+          targetLabelOp = m.keep ? 1.0 : 0.42;
+          m.barMat.emissiveIntensity = m.keep ? 2.6 : 0.04;
         } else {
+          // Build (4) / Review (5) / Debug (6) / Done (7):
+          // Adopted cubes dock directly onto the central cube; unused cubes stay quietly in the back!
           if (m.keep) {
-            const rotOff = m.slotOffset.clone().applyAxisAngle(yAxis, coreGroup.rotation.y);
+            const tighten = isDone ? 0.82 : 1.0;
+            const rotOff = m.slotOffset.clone().multiplyScalar(tighten).applyAxisAngle(yAxis, coreGroup.rotation.y);
             targetPos = coreAnchor.clone().add(rotOff);
-            targetScale = 0.56;
+            targetScale = isDone ? 0.76 : 0.72;
             targetGlassOp = 0.94;
-            targetLabelOp = 0.94;
+            targetLabelOp = isDone ? 0.82 : 0.94;
             targetRotY = coreGroup.rotation.y;
-            targetConduitOp = idx === 4 ? 0.55 : 0.22;
-            bobY = Math.sin(t * 2.2 + m.phase) * 0.025;
-            m.barMat.emissiveIntensity = idx === 6 ? 2.6 : 2.2;
+            bobY = isDone ? Math.sin(t * 1.4) * 0.02 : Math.sin(t * 2.2 + m.phase) * 0.02;
+            m.barMat.emissiveIntensity = isDone ? 3.0 : idx === 6 ? 2.5 : 2.2;
           } else {
-            // Unused parts stay visibly resting in their original shelf slots!
             targetPos = m.homePos;
-            targetScale = 0.94;
-            targetGlassOp = 0.36;
-            targetLabelOp = 0.58;
+            targetScale = 0.9;
+            targetGlassOp = isDone ? 0.22 : 0.34;
+            targetLabelOp = isDone ? 0.36 : 0.56;
             targetRotY = m.homeRotY;
             bobY = Math.sin(t * 1.1 + m.phase) * 0.015;
             m.barMat.emissiveIntensity = 0.04;
           }
         }
 
-        const posLambda = idx === 4 ? 4.4 : 6.2;
+        const posLambda = idx === 4 || isDone ? 4.4 : 6.2;
         tmpVec.copy(targetPos);
         tmpVec.y += bobY;
         m.group.position.lerp(tmpVec, 1 - Math.exp(-posLambda * dt));
@@ -1534,16 +1446,6 @@
         m.barMat.opacity = damp(m.barMat.opacity, targetGlassOp, 6.0, dt);
         m.edgeMat.opacity = damp(m.edgeMat.opacity, targetGlassOp * 0.85, 6.0, dt);
         m.labelMat.opacity = damp(m.labelMat.opacity, targetLabelOp, 6.0, dt);
-
-        if (m.conduit && m.curve && m.photon) {
-          m.conduit.material.opacity = damp(m.conduit.material.opacity, targetConduitOp, 5.5, dt);
-          const showPhoton = targetConduitOp > 0.15;
-          m.photon.material.opacity = damp(m.photon.material.opacity, showPhoton ? 0.95 : 0.0, 7.0, dt);
-          if (showPhoton) {
-            const u = (t * 0.65 + m.phase * 0.23) % 1.0;
-            m.curve.getPoint(u, m.photon.position);
-          }
-        }
       });
 
       composer.render();
@@ -1568,9 +1470,10 @@
       "  [STAGE:plan]         = 4. 計画（採用/不採用の取捨選択・フォルダ構成・オーケストレーション体制設計）\n" +
       "  [STAGE:build]        = 5. 構築（MVP実装・実物データ動作確認）\n" +
       "  [STAGE:review]       = 6. レビュー（code-review 独立レビュー）\n" +
-      "  [STAGE:debug]        = 7. デバッグ（致命事故ブラインドテスト・不具合修復・最終完了）\n" +
-      "- 探索（[STAGE:explore]）のときは、必ず2行目に [SEARCH:英語のGitHub検索キーワード]（例: [SEARCH:python pptx slide generator]）を付けてください。ブラウザが実際にGitHub APIで実在するOSS（スター数・ライセンス含む）を検索して3D棚へ並べます。\n" +
-      "- 探索・計画・構築の返答では、必ず実際に調査・検討した実名パーツで [PARTS:{\"oss\":[{\"name\":\"名称\",\"keep\":true}],\"skill\":[...],\"lib\":[...],\"mcp\":[...]}]（各カテゴリ最大4件）を付けてください。探索前は棚は空っぽで、このタグとGitHub実検索で見つかった名前だけが3D棚へ奥から入ります。";
+      "  [STAGE:debug]        = 7. デバッグ（致命事故ブラインドテスト・不具合修復）\n" +
+      "  [STAGE:done]         = 8. 完成（全工程完了・冒頭で「完了しました。」と明言して納品物を提示）\n" +
+      "- 探索（[STAGE:explore]）のときは、必ず2行目に [SEARCH:英語のGitHub検索キーワード]（例: [SEARCH:python pptx slide generator]）を付けてください。ブラウザが実際にGitHub APIで実在するOSS（スター数・ライセンス含む）を検索して3D空間へ並べます。\n" +
+      "- 探索・計画・構築の返答では、必ず実際に調査・検討した実名パーツで [PARTS:{\"oss\":[{\"name\":\"名称\",\"keep\":true}],\"skill\":[...],\"lib\":[...],\"mcp\":[...]}]（各カテゴリ最大4件）を付けてください。探索前は空っぽで、このタグとGitHub実検索で見つかった名前だけが正立方体ブロックとして奥から入ります。";
 
     function getFullSystemPrompt() {
       const core = loadedAgenteBrain || "あなたは非エンジニア向けに専用エージェントや業務システムを仕立てる制作AI（agente）です。制作者は「恒平さん」と呼び、迎合せず事実ベースで平易に答えてください。";
@@ -1622,7 +1525,7 @@
       let stage = null;
       let searchQuery = null;
 
-      const sm = text.match(/\[STAGE:(hearing|requirements|explore|plan|build|review|debug)\]/i);
+      const sm = text.match(/\[STAGE:(hearing|requirements|explore|plan|build|review|debug|done)\]/i);
       if (sm) {
         stage = sm[1].toLowerCase();
         text = text.replace(sm[0], "").trim();
@@ -2299,7 +2202,7 @@
 
     document.getElementById("btnDemo").addEventListener("click", () => {
       clearDemoTimers();
-      // Start demo with genuinely empty shelves -> fly in from deep back on explore!
+      // Start demo with ONLY the quiet central block -> cubes fly in from back on explore -> dock -> fuse in done!
       currentPartsData = { oss: [], skill: [], lib: [], mcp: [] };
       rebuildPartModules(currentPartsData);
       setStage("hearing");
@@ -2308,8 +2211,9 @@
         ["explore",      4000, true],
         ["plan",         7600, false],
         ["build",        11000, false],
-        ["review",       14600, false],
-        ["debug",        17800, false],
+        ["review",       14400, false],
+        ["debug",        17400, false],
+        ["done",         20600, false],
       ];
       schedule.forEach(([st, ms, populate]) => {
         demoTimers.push(setTimeout(() => {
@@ -2322,12 +2226,11 @@
       });
     });
 
-    // Boot at Stage 3 (探索) briefly? No — start at 1. ヒアリング with gentle standby, and let user click or chat!
     setStage("hearing");
     addMsg(
       "ai",
-      "こんにちは。作りたい仕組みや困りごとを教えてください。\nチャットで会話しながら「ヒアリング → 要件定義 → 探索 → 計画 → 構築 → レビュー → デバッグ」の7工程を順に進めます。",
-      "上の7工程ボタンや右下の「▶ 全7工程デモ」で、3Dパーツ収集→取捨選択→合体の動きをいつでも確認できます。"
+      "こんにちは。作りたい仕組みや困りごとを教えてください。\nチャットで会話しながら「ヒアリング → 要件定義 → 探索 → 計画 → 構築 → レビュー → デバッグ → 完成」の8工程を順に進めます。",
+      "上の8工程ボタンや右下の「▶ 全8工程デモ」で、静かな1ブロックから完成体へ組み上がる流れを確認できます。"
     );
   </script>
 </body>
