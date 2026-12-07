@@ -1065,20 +1065,43 @@
       ctx.fillStyle = rim;
       ctx.fillRect(48, 18, 416, 4);
 
-      // Centered minimal glyph
-      ctx.font = "700 84px 'Inter', sans-serif";
+      // Compact emblem at top so the part name dominates the cube face
+      ctx.font = "800 54px 'Inter', sans-serif";
       ctx.fillStyle = keep ? accentHex : "#64748b";
       ctx.textAlign = "center";
       ctx.textBaseline = "middle";
-      ctx.fillText(glyph, 256, 186);
+      ctx.fillText(glyph, 256, 86);
 
-      // Crisp part name centered on the cube face
+      // HUGE high-contrast part name (auto 2-line wrap so it fills the entire cube face!)
       const clean = String(text || "Cube").trim();
-      const trimmed = clean.length > 12 ? clean.slice(0, 11) + "…" : clean;
-      const fontSize = trimmed.length > 9 ? 46 : trimmed.length > 6 ? 54 : 62;
-      ctx.font = `700 ${fontSize}px 'Inter', 'Yu Gothic UI', sans-serif`;
-      ctx.fillStyle = keep ? "#f8fafc" : "#94a3b8";
-      ctx.fillText(trimmed, 256, 326);
+      let lines = [];
+      if (clean.length <= 8) {
+        lines = [clean];
+      } else if (clean.length <= 16) {
+        const mid = Math.ceil(clean.length / 2);
+        lines = [clean.slice(0, mid), clean.slice(mid)];
+      } else {
+        lines = [clean.slice(0, 8), clean.slice(8, 15) + "…"];
+      }
+      const maxLen = Math.max(...lines.map((l) => l.length));
+      const fontSize = lines.length === 1
+        ? (maxLen <= 4 ? 128 : maxLen <= 6 ? 104 : 84)
+        : (maxLen <= 6 ? 90 : 76);
+
+      ctx.font = `900 ${fontSize}px 'Inter', 'Yu Gothic UI', sans-serif`;
+      ctx.lineWidth = 10;
+      ctx.strokeStyle = "rgba(2, 6, 23, 0.92)";
+      ctx.fillStyle = keep ? "#ffffff" : "#cbd5e1";
+
+      if (lines.length === 1) {
+        ctx.strokeText(lines[0], 256, 290, 476);
+        ctx.fillText(lines[0], 256, 290, 476);
+      } else {
+        ctx.strokeText(lines[0], 256, 238, 476);
+        ctx.fillText(lines[0], 256, 238, 476);
+        ctx.strokeText(lines[1], 256, 352, 476);
+        ctx.fillText(lines[1], 256, 352, 476);
+      }
 
       const tex = new THREE.CanvasTexture(c);
       tex.anisotropy = Math.min(8, renderer.capabilities.getMaxAnisotropy());
@@ -1185,11 +1208,11 @@
       bugNodes.push(m);
     });
 
-    // Shared Equilateral Chamfered Cube Geometries (pure 3D cubes, zero threads!)
-    const modBoxGeo = new RoundedBoxGeometry(0.94, 0.94, 0.94, 4, 0.1);
-    const modWireGeo = new THREE.EdgesGeometry(new THREE.BoxGeometry(0.95, 0.95, 0.95));
-    const modCoreGeo = new THREE.BoxGeometry(0.34, 0.34, 0.34);
-    const modLabelGeo = new THREE.PlaneGeometry(0.86, 0.86);
+    // Shared Equilateral Chamfered Cube Geometries (LARGE & CLOSE for instant readability!)
+    const modBoxGeo = new RoundedBoxGeometry(1.42, 1.42, 1.42, 4, 0.14);
+    const modWireGeo = new THREE.EdgesGeometry(new THREE.BoxGeometry(1.44, 1.44, 1.44));
+    const modCoreGeo = new THREE.BoxGeometry(0.46, 0.46, 0.46);
+    const modLabelGeo = new THREE.PlaneGeometry(1.36, 1.36);
 
     const modulesGroup = new THREE.Group();
     studioRoot.add(modulesGroup);
@@ -1231,13 +1254,10 @@
       while (modulesGroup.children.length) modulesGroup.remove(modulesGroup.children[0]);
       partModules = [];
 
-      let keptIdx = 0;
+      // Flatten genuinely discovered items so they arrange big, close, and centered!
+      const flat = [];
       CATEGORIES.forEach((cat, cIdx) => {
         const list = (partsObj && Array.isArray(partsObj[cat.key]) ? partsObj[cat.key] : []).slice(0, 4);
-        const colX = (cIdx - 1.5) * 2.15;
-        const curveZ = -2.6 + Math.abs(colX) * 0.14;
-        const rotY = -colX * 0.06;
-
         list.forEach((rawItem, rIdx) => {
           const item = typeof rawItem === "string"
             ? { name: rawItem, keep: true }
@@ -1245,80 +1265,96 @@
           if (!item) return;
           const itemName = String(item.name || "Cube").trim() || "Cube";
           const keep = item.keep !== false;
-          const grp = new THREE.Group();
+          flat.push({ cat, cIdx, rIdx, itemName, keep });
+        });
+      });
 
-          // Chamfered equilateral dark-sapphire crystal cube
-          const glassMat = new THREE.MeshPhysicalMaterial({
-            color: keep ? 0x0d2244 : 0x090d16,
-            emissive: keep ? cat.color : 0x070a12,
-            emissiveIntensity: keep ? 0.34 : 0.03,
-            metalness: 0.22,
-            roughness: 0.1,
-            clearcoat: 1.0,
-            clearcoatRoughness: 0.08,
-            transparent: true,
-            opacity: keep ? 0.84 : 0.36,
-          });
-          grp.add(new THREE.Mesh(modBoxGeo, glassMat));
+      const cols = Math.min(4, Math.max(1, flat.length));
+      const rows = Math.ceil(flat.length / cols);
+      let keptIdx = 0;
 
-          // Glowing inner micro-cube core (triggers selective HDR bloom when adopted)
-          const barMat = new THREE.MeshStandardMaterial({
-            color: keep ? 0xe0f2fe : 0x334155,
-            emissive: keep ? cat.color : 0x000000,
-            emissiveIntensity: keep ? 2.0 : 0.0,
-            transparent: true,
-            opacity: keep ? 0.82 : 0.12,
-          });
-          grp.add(new THREE.Mesh(modCoreGeo, barMat));
+      flat.forEach((entry, idx) => {
+        const { cat, itemName, keep } = entry;
+        const col = idx % cols;
+        const row = Math.floor(idx / cols);
+        const colX = (col - (cols - 1) / 2) * 1.85;
+        const posY = ((rows - 1) / 2 - row) * 1.72 + 0.55;
+        const curveZ = 1.85 - Math.abs(colX) * 0.12;
+        const rotY = -colX * 0.05;
 
-          const edgeMat = new THREE.LineBasicMaterial({
-            color: keep ? 0xbae6fd : 0x475569,
-            transparent: true,
-            opacity: keep ? 0.72 : 0.22,
-          });
-          grp.add(new THREE.LineSegments(modWireGeo, edgeMat));
+        const grp = new THREE.Group();
 
-          const labelMat = new THREE.MeshBasicMaterial({
-            map: makeCubeLabelTexture(itemName, cat.glyph, cat.hex, keep),
-            transparent: true,
-            opacity: keep ? 0.96 : 0.5,
-          });
-          const frontLabel = new THREE.Mesh(modLabelGeo, labelMat);
-          frontLabel.position.z = 0.48;
-          grp.add(frontLabel);
+        // Chamfered equilateral dark-sapphire crystal cube
+        const glassMat = new THREE.MeshPhysicalMaterial({
+          color: keep ? 0x0d2244 : 0x090d16,
+          emissive: keep ? cat.color : 0x070a12,
+          emissiveIntensity: keep ? 0.34 : 0.03,
+          metalness: 0.22,
+          roughness: 0.1,
+          clearcoat: 1.0,
+          clearcoatRoughness: 0.08,
+          transparent: true,
+          opacity: keep ? 0.86 : 0.38,
+        });
+        grp.add(new THREE.Mesh(modBoxGeo, glassMat));
 
-          const homePos = new THREE.Vector3(colX, 3.65 - rIdx * 1.28, curveZ);
-          const spawnPos = new THREE.Vector3(colX * 1.5, 5.4 - rIdx * 0.4, -9.5);
-          const planPos = keep
-            ? new THREE.Vector3(colX * 0.92, 3.55 - rIdx * 1.24, curveZ + 1.45)
-            : new THREE.Vector3(colX, 3.65 - rIdx * 1.28, curveZ - 0.35);
+        // Glowing inner micro-cube core (triggers selective HDR bloom when adopted)
+        const barMat = new THREE.MeshStandardMaterial({
+          color: keep ? 0xe0f2fe : 0x334155,
+          emissive: keep ? cat.color : 0x000000,
+          emissiveIntensity: keep ? 2.0 : 0.0,
+          transparent: true,
+          opacity: keep ? 0.82 : 0.12,
+        });
+        grp.add(new THREE.Mesh(modCoreGeo, barMat));
 
-          const slotOffset = CORE_SLOTS[keptIdx % CORE_SLOTS.length];
-          const buildPos = coreAnchor.clone().add(slotOffset);
-          if (keep) keptIdx++;
+        const edgeMat = new THREE.LineBasicMaterial({
+          color: keep ? 0xbae6fd : 0x475569,
+          transparent: true,
+          opacity: keep ? 0.78 : 0.24,
+        });
+        grp.add(new THREE.LineSegments(modWireGeo, edgeMat));
 
-          grp.position.copy(spawnPos);
-          grp.rotation.y = rotY;
-          modulesGroup.add(grp);
+        const labelMat = new THREE.MeshBasicMaterial({
+          map: makeCubeLabelTexture(itemName, cat.glyph, cat.hex, keep),
+          transparent: true,
+          opacity: keep ? 0.99 : 0.55,
+        });
+        const frontLabel = new THREE.Mesh(modLabelGeo, labelMat);
+        frontLabel.position.z = 0.725;
+        grp.add(frontLabel);
 
-          partModules.push({
-            catIdx: cIdx,
-            rowIdx: rIdx,
-            phase: cIdx * 1.1 + rIdx * 0.7,
-            order: cIdx * 0.2 + rIdx * 0.13,
-            keep,
-            group: grp,
-            glassMat,
-            barMat,
-            edgeMat,
-            labelMat,
-            homePos,
-            spawnPos,
-            planPos,
-            buildPos,
-            slotOffset,
-            homeRotY: rotY,
-          });
+        const homePos = new THREE.Vector3(colX, posY, curveZ);
+        const spawnPos = new THREE.Vector3(colX * 1.4, posY + 2.2, -7.5);
+        const planPos = keep
+          ? new THREE.Vector3(colX * 0.94, posY + 0.12, curveZ + 1.15)
+          : new THREE.Vector3(colX, posY, curveZ - 0.55);
+
+        const slotOffset = CORE_SLOTS[keptIdx % CORE_SLOTS.length];
+        const buildPos = coreAnchor.clone().add(slotOffset);
+        if (keep) keptIdx++;
+
+        grp.position.copy(spawnPos);
+        grp.rotation.y = rotY;
+        modulesGroup.add(grp);
+
+        partModules.push({
+          catIdx: entry.cIdx,
+          rowIdx: entry.rIdx,
+          phase: idx * 0.75,
+          order: idx * 0.14,
+          keep,
+          group: grp,
+          glassMat,
+          barMat,
+          edgeMat,
+          labelMat,
+          homePos,
+          spawnPos,
+          planPos,
+          buildPos,
+          slotOffset,
+          homeRotY: rotY,
         });
       });
     }
@@ -1326,8 +1362,8 @@
     rebuildPartModules(currentPartsData);
 
     // Silky Drag-to-Orbit + Wheel Zoom + Subtle Pointer Parallax
-    let camYaw = 0, camPitch = 0.26, camDist = 14.2;
-    let targetYaw = 0, targetPitch = 0.26, targetDist = 14.2;
+    let camYaw = 0, camPitch = 0.16, camDist = 8.8;
+    let targetYaw = 0, targetPitch = 0.16, targetDist = 8.8;
     let pointerX = 0, pointerY = 0;
     let dragging = false, lastX = 0, lastY = 0;
 
@@ -1350,23 +1386,23 @@
       }
     });
     renderer.domElement.addEventListener("wheel", (ev) => {
-      targetDist = THREE.MathUtils.clamp(targetDist + ev.deltaY * 0.008, 9.8, 19.5);
+      targetDist = THREE.MathUtils.clamp(targetDist + ev.deltaY * 0.008, 6.0, 16.0);
     }, { passive: true });
 
     function syncViewportLayout() {
       const w = container.clientWidth || window.innerWidth;
       const h = container.clientHeight || window.innerHeight;
       const isMobile = window.innerWidth <= 768;
-      camera.fov = isMobile ? 44 : 38;
+      camera.fov = isMobile ? 42 : 38;
       camera.aspect = w / Math.max(1, h);
       camera.updateProjectionMatrix();
       renderer.setSize(w, h);
       composer.setSize(w, h);
       bloomPass.setSize(w, h);
       lookTarget.set(
-        isMobile ? 0.35 : -1.55,
-        isMobile ? -0.55 : 0.35,
-        isMobile ? 1.8 : 0.25
+        isMobile ? 0.35 : -1.25,
+        isMobile ? 0.15 : 0.35,
+        isMobile ? 1.85 : 1.2
       );
     }
     window.addEventListener("resize", syncViewportLayout);
@@ -1384,14 +1420,14 @@
     }
 
     const STAGE_CAM = [
-      { yaw: -0.04, pitch: 0.22, dist: 12.6 }, // 1. ヒアリング（中央の1ブロックだけ・静かな弱い光）
-      { yaw:  0.06, pitch: 0.24, dist: 12.8 }, // 2. 要件定義（輪郭が目覚める）
-      { yaw:  0.00, pitch: 0.20, dist: 14.4 }, // 3. 探索（正立方体が奥から空間へ入る）
-      { yaw: -0.20, pitch: 0.23, dist: 13.0 }, // 4. 計画（使うキューブだけ前へ浮く）
-      { yaw:  0.14, pitch: 0.19, dist: 11.2 }, // 5. 構築（採用キューブが中央へ合体）
-      { yaw:  0.00, pitch: 0.25, dist: 11.6 }, // 6. レビュー（軌道検査スイープ）
-      { yaw: -0.10, pitch: 0.17, dist: 11.2 }, // 7. デバッグ（エメラルドレーザー走査）
-      { yaw:  0.04, pitch: 0.21, dist: 10.6 }, // 8. 完成（完成体モノリスへ寄り、光が最高潮）
+      { yaw: -0.04, pitch: 0.16, dist: 9.2 }, // 1. ヒアリング（中央の1ブロックだけ）
+      { yaw:  0.05, pitch: 0.18, dist: 9.2 }, // 2. 要件定義（輪郭が目覚める）
+      { yaw:  0.00, pitch: 0.14, dist: 8.4 }, // 3. 探索（大きなブロックが目の前へ！）
+      { yaw: -0.14, pitch: 0.16, dist: 8.2 }, // 4. 計画（採用ブロックが手前へ浮く）
+      { yaw:  0.12, pitch: 0.15, dist: 8.6 }, // 5. 構築（中央へ合体）
+      { yaw:  0.00, pitch: 0.20, dist: 8.8 }, // 6. レビュー（軌道検査スイープ）
+      { yaw: -0.08, pitch: 0.15, dist: 8.6 }, // 7. デバッグ（エメラルドレーザー走査）
+      { yaw:  0.04, pitch: 0.16, dist: 8.4 }, // 8. 完成（完成体モノリスへ寄る）
     ];
     let userOrbited = false;
     renderer.domElement.addEventListener("pointerdown", () => { userOrbited = true; });
@@ -2212,59 +2248,191 @@
         .trim();
     }
 
+    let activeAbortController = null;
+    function getCompactHistory() {
+      return chatHistory.slice(-6).map((t) => ({
+        role: t.role,
+        text: String(t.text || "").slice(0, 1000),
+      }));
+    }
+
     async function callDirectBrowserAI(text, provider, model, apiKey, baseUrl, attachments = [], onStream = null) {
       await brainReady;
+      if (activeAbortController) {
+        try { activeAbortController.abort(); } catch (_) {}
+      }
+      activeAbortController = new AbortController();
+      const timeoutId = setTimeout(() => {
+        try { activeAbortController && activeAbortController.abort(); } catch (_) {}
+      }, 45000);
+      const signal = activeAbortController.signal;
+
       const textBlocks = attachments
         .filter((f) => f.kind === "text")
         .map((f) => `\n\n--- 添付ファイル (${f.source === "drive" ? "Googleドライブ" : "PC"}): ${f.name} ---\n${f.text}\n--- 添付ここまで ---`)
         .join("");
       const combinedText = (text || "添付ファイルの内容を確認してください。") + textBlocks;
+      const recent = getCompactHistory();
 
-      if (provider === "claude") {
-        const claudeMsgs = [];
-        chatHistory.slice(-10).forEach((t) => {
-          const role = t.role === "user" ? "user" : "assistant";
-          if (claudeMsgs.length && claudeMsgs[claudeMsgs.length - 1].role === role) {
-            claudeMsgs[claudeMsgs.length - 1].content += "\n" + t.text;
-          } else {
-            claudeMsgs.push({ role, content: t.text });
-          }
-        });
-        const binFiles = attachments.filter((f) => f.kind === "binary");
-        let userContent = combinedText;
-        if (binFiles.length) {
-          userContent = [{ type: "text", text: combinedText }];
-          binFiles.forEach((f) => {
-            if ((f.mimeType || "").startsWith("image/")) {
-              userContent.push({ type: "image", source: { type: "base64", media_type: f.mimeType, data: f.base64 } });
-            } else if (f.mimeType === "application/pdf") {
-              userContent.push({ type: "document", source: { type: "base64", media_type: "application/pdf", data: f.base64 } });
+      try {
+        if (provider === "claude") {
+          const claudeMsgs = [];
+          recent.forEach((t) => {
+            const role = t.role === "user" ? "user" : "assistant";
+            if (claudeMsgs.length && claudeMsgs[claudeMsgs.length - 1].role === role) {
+              claudeMsgs[claudeMsgs.length - 1].content += "\n" + t.text;
             } else {
-              userContent.push({ type: "text", text: `\n[バイナリ添付: ${f.name} (${f.mimeType})]` });
+              claudeMsgs.push({ role, content: t.text });
             }
           });
-        }
-        claudeMsgs.push({ role: "user", content: userContent });
+          const binFiles = attachments.filter((f) => f.kind === "binary");
+          let userContent = combinedText;
+          if (binFiles.length) {
+            userContent = [{ type: "text", text: combinedText }];
+            binFiles.forEach((f) => {
+              if ((f.mimeType || "").startsWith("image/")) {
+                userContent.push({ type: "image", source: { type: "base64", media_type: f.mimeType, data: f.base64 } });
+              } else if (f.mimeType === "application/pdf") {
+                userContent.push({ type: "document", source: { type: "base64", media_type: "application/pdf", data: f.base64 } });
+              } else {
+                userContent.push({ type: "text", text: `\n[バイナリ添付: ${f.name} (${f.mimeType})]` });
+              }
+            });
+          }
+          claudeMsgs.push({ role: "user", content: userContent });
 
-        const headers = {
-          "content-type": "application/json",
-          "x-api-key": apiKey,
-          "anthropic-version": "2023-06-01",
-          "anthropic-dangerous-direct-browser-access": "true",
-        };
-        const baseBody = {
-          model: model || "claude-sonnet-4-20250514",
-          max_tokens: 4096,
-          system: getFullSystemPrompt(),
-          messages: claudeMsgs,
-        };
+          const headers = {
+            "content-type": "application/json",
+            "x-api-key": apiKey,
+            "anthropic-version": "2023-06-01",
+            "anthropic-dangerous-direct-browser-access": "true",
+          };
+          const baseBody = {
+            model: model || "claude-sonnet-4-20250514",
+            max_tokens: 4096,
+            system: getFullSystemPrompt(),
+            messages: claudeMsgs,
+          };
+          if (onStream) {
+            try {
+              const sr = await fetch("https://api.anthropic.com/v1/messages", {
+                method: "POST",
+                headers,
+                signal,
+                body: JSON.stringify({ ...baseBody, stream: true }),
+              });
+              if (sr.ok && sr.body) {
+                const reader = sr.body.getReader();
+                const dec = new TextDecoder();
+                let buf = "";
+                let full = "";
+                while (true) {
+                  const { value, done } = await reader.read();
+                  if (done) break;
+                  buf += dec.decode(value, { stream: true });
+                  const lines = buf.split("\n");
+                  buf = lines.pop() || "";
+                  for (const line of lines) {
+                    const trimmed = line.trim();
+                    if (!trimmed.startsWith("data:")) continue;
+                    const jsonStr = trimmed.slice(5).trim();
+                    if (!jsonStr || jsonStr === "[DONE]") continue;
+                    try {
+                      const ev = JSON.parse(jsonStr);
+                      if (ev.type === "content_block_delta" && ev.delta && ev.delta.type === "text_delta" && ev.delta.text) {
+                        full += ev.delta.text;
+                        onStream(full);
+                      }
+                    } catch (_) {}
+                  }
+                }
+                if (full.trim()) return full.trim();
+              }
+            } catch (e) {
+              if (e && e.name === "AbortError") throw e;
+            }
+          }
+          const r = await fetch("https://api.anthropic.com/v1/messages", {
+            method: "POST",
+            headers,
+            signal,
+            body: JSON.stringify(baseBody),
+          });
+          const d = await r.json();
+          if (!r.ok) throw new Error((d.error && d.error.message) || `Claude HTTP ${r.status}`);
+          return (Array.isArray(d.content) ? d.content.filter((b) => b.type === "text").map((b) => b.text).join("") : "").trim();
+        }
+
+        if (provider === "openai" || provider === "custom") {
+          const endpoint =
+            provider === "custom"
+              ? baseUrl || "https://openrouter.ai/api/v1/chat/completions"
+              : "https://api.openai.com/v1/chat/completions";
+          const msgs = [{ role: "system", content: getFullSystemPrompt() }];
+          recent.forEach((t) => msgs.push({ role: t.role === "user" ? "user" : "assistant", content: t.text }));
+          const binFiles = attachments.filter((f) => f.kind === "binary");
+          if (binFiles.length) {
+            const contentParts = [{ type: "text", text: combinedText }];
+            binFiles.forEach((f) => {
+              if ((f.mimeType || "").startsWith("image/")) {
+                contentParts.push({ type: "image_url", image_url: { url: `data:${f.mimeType};base64,${f.base64}` } });
+              } else {
+                contentParts.push({ type: "text", text: `\n[非画像バイナリ添付: ${f.name} (${f.mimeType})]` });
+              }
+            });
+            msgs.push({ role: "user", content: contentParts });
+          } else {
+            msgs.push({ role: "user", content: combinedText });
+          }
+          const r = await fetch(endpoint, {
+            method: "POST",
+            headers: { "Content-Type": "application/json", Authorization: `Bearer ${apiKey}` },
+            signal,
+            body: JSON.stringify({ model: model || "gpt-4.1-mini", messages: msgs }),
+          });
+          const d = await r.json();
+          if (!r.ok) throw new Error((d.error && d.error.message) || `API HTTP ${r.status}`);
+          return ((d.choices && d.choices[0] && d.choices[0].message && d.choices[0].message.content) || "").trim();
+        }
+
+        // Google Gemini direct browser API: SSE Streaming + On-Demand Google Search Grounding (fast TTFT!)
+        const contents = recent.map((t) => ({
+          role: t.role === "user" ? "user" : "model",
+          parts: [{ text: t.text }],
+        }));
+        const userParts = [{ text: combinedText }];
+        attachments
+          .filter((f) => f.kind === "binary")
+          .forEach((f) => {
+            userParts.push({ inline_data: { mime_type: f.mimeType || "application/octet-stream", data: f.base64 } });
+          });
+        contents.push({ role: "user", parts: userParts });
+
+        const gemModel = encodeURIComponent(model || "gemini-4-neon");
+        const basePayload = { system_instruction: { parts: [{ text: getFullSystemPrompt() }] }, contents };
+        const needsWebSearch =
+          currentStage === "explore" ||
+          currentStage === "requirements" ||
+          /(調べて|検索|SaaS|アプリ|サービス|料金|価格|いくら|比較|最新|ツール|OSS|ショート動画|動画編集)/i.test(text || "");
+        const payload = needsWebSearch ? { ...basePayload, tools: [{ google_search: {} }] } : basePayload;
+
         if (onStream) {
           try {
-            const sr = await fetch("https://api.anthropic.com/v1/messages", {
+            const streamUrl = `https://generativelanguage.googleapis.com/v1beta/models/${gemModel}:streamGenerateContent?alt=sse`;
+            let sr = await fetch(streamUrl, {
               method: "POST",
-              headers,
-              body: JSON.stringify({ ...baseBody, stream: true }),
+              headers: { "Content-Type": "application/json", "x-goog-api-key": apiKey },
+              signal,
+              body: JSON.stringify(payload),
             });
+            if (!sr.ok && sr.status === 400 && needsWebSearch) {
+              sr = await fetch(streamUrl, {
+                method: "POST",
+                headers: { "Content-Type": "application/json", "x-goog-api-key": apiKey },
+                signal,
+                body: JSON.stringify(basePayload),
+              });
+            }
             if (sr.ok && sr.body) {
               const reader = sr.body.getReader();
               const dec = new TextDecoder();
@@ -2282,9 +2450,11 @@
                   const jsonStr = trimmed.slice(5).trim();
                   if (!jsonStr || jsonStr === "[DONE]") continue;
                   try {
-                    const ev = JSON.parse(jsonStr);
-                    if (ev.type === "content_block_delta" && ev.delta && ev.delta.type === "text_delta" && ev.delta.text) {
-                      full += ev.delta.text;
+                    const chunk = JSON.parse(jsonStr);
+                    const parts = (chunk.candidates && chunk.candidates[0] && chunk.candidates[0].content && chunk.candidates[0].content.parts) || [];
+                    const delta = parts.map((p) => p.text || "").join("");
+                    if (delta) {
+                      full += delta;
                       onStream(full);
                     }
                   } catch (_) {}
@@ -2292,136 +2462,34 @@
               }
               if (full.trim()) return full.trim();
             }
-          } catch (_) {}
-        }
-        const r = await fetch("https://api.anthropic.com/v1/messages", {
-          method: "POST",
-          headers,
-          body: JSON.stringify(baseBody),
-        });
-        const d = await r.json();
-        if (!r.ok) throw new Error((d.error && d.error.message) || `Claude HTTP ${r.status}`);
-        return (Array.isArray(d.content) ? d.content.filter((b) => b.type === "text").map((b) => b.text).join("") : "").trim();
-      }
-
-      if (provider === "openai" || provider === "custom") {
-        const endpoint =
-          provider === "custom"
-            ? baseUrl || "https://openrouter.ai/api/v1/chat/completions"
-            : "https://api.openai.com/v1/chat/completions";
-        const msgs = [{ role: "system", content: getFullSystemPrompt() }];
-        chatHistory.slice(-10).forEach((t) => msgs.push({ role: t.role === "user" ? "user" : "assistant", content: t.text }));
-        const binFiles = attachments.filter((f) => f.kind === "binary");
-        if (binFiles.length) {
-          const contentParts = [{ type: "text", text: combinedText }];
-          binFiles.forEach((f) => {
-            if ((f.mimeType || "").startsWith("image/")) {
-              contentParts.push({ type: "image_url", image_url: { url: `data:${f.mimeType};base64,${f.base64}` } });
-            } else {
-              contentParts.push({ type: "text", text: `\n[非画像バイナリ添付: ${f.name} (${f.mimeType})]` });
-            }
-          });
-          msgs.push({ role: "user", content: contentParts });
-        } else {
-          msgs.push({ role: "user", content: combinedText });
-        }
-        const r = await fetch(endpoint, {
-          method: "POST",
-          headers: { "Content-Type": "application/json", Authorization: `Bearer ${apiKey}` },
-          body: JSON.stringify({ model: model || "gpt-4.1-mini", messages: msgs }),
-        });
-        const d = await r.json();
-        if (!r.ok) throw new Error((d.error && d.error.message) || `API HTTP ${r.status}`);
-        return ((d.choices && d.choices[0] && d.choices[0].message && d.choices[0].message.content) || "").trim();
-      }
-
-      // Google Gemini direct browser API: SSE Streaming + On-Demand Google Search Grounding (fast TTFT!)
-      const contents = chatHistory.slice(-10).map((t) => ({
-        role: t.role === "user" ? "user" : "model",
-        parts: [{ text: t.text }],
-      }));
-      const userParts = [{ text: combinedText }];
-      attachments
-        .filter((f) => f.kind === "binary")
-        .forEach((f) => {
-          userParts.push({ inline_data: { mime_type: f.mimeType || "application/octet-stream", data: f.base64 } });
-        });
-      contents.push({ role: "user", parts: userParts });
-
-      const gemModel = encodeURIComponent(model || "gemini-4-neon");
-      const basePayload = { system_instruction: { parts: [{ text: getFullSystemPrompt() }] }, contents };
-      const needsWebSearch =
-        currentStage === "explore" ||
-        currentStage === "requirements" ||
-        /(調べて|検索|SaaS|アプリ|サービス|料金|価格|いくら|比較|最新|ツール|OSS|ショート動画|動画編集)/i.test(text || "");
-      const payload = needsWebSearch ? { ...basePayload, tools: [{ google_search: {} }] } : basePayload;
-
-      // Try fast SSE streaming first
-      if (onStream) {
-        try {
-          const streamUrl = `https://generativelanguage.googleapis.com/v1beta/models/${gemModel}:streamGenerateContent?alt=sse`;
-          let sr = await fetch(streamUrl, {
-            method: "POST",
-            headers: { "Content-Type": "application/json", "x-goog-api-key": apiKey },
-            body: JSON.stringify(payload),
-          });
-          if (!sr.ok && sr.status === 400 && needsWebSearch) {
-            sr = await fetch(streamUrl, {
-              method: "POST",
-              headers: { "Content-Type": "application/json", "x-goog-api-key": apiKey },
-              body: JSON.stringify(basePayload),
-            });
+          } catch (e) {
+            if (e && e.name === "AbortError") throw e;
           }
-          if (sr.ok && sr.body) {
-            const reader = sr.body.getReader();
-            const dec = new TextDecoder();
-            let buf = "";
-            let full = "";
-            while (true) {
-              const { value, done } = await reader.read();
-              if (done) break;
-              buf += dec.decode(value, { stream: true });
-              const lines = buf.split("\n");
-              buf = lines.pop() || "";
-              for (const line of lines) {
-                const trimmed = line.trim();
-                if (!trimmed.startsWith("data:")) continue;
-                const jsonStr = trimmed.slice(5).trim();
-                if (!jsonStr || jsonStr === "[DONE]") continue;
-                try {
-                  const chunk = JSON.parse(jsonStr);
-                  const parts = (chunk.candidates && chunk.candidates[0] && chunk.candidates[0].content && chunk.candidates[0].content.parts) || [];
-                  const delta = parts.map((p) => p.text || "").join("");
-                  if (delta) {
-                    full += delta;
-                    onStream(full);
-                  }
-                } catch (_) {}
-              }
-            }
-            if (full.trim()) return full.trim();
-          }
-        } catch (_) {}
-      }
+        }
 
-      // Fallback to standard generateContent
-      const url = `https://generativelanguage.googleapis.com/v1beta/models/${gemModel}:generateContent`;
-      let r = await fetch(url, {
-        method: "POST",
-        headers: { "Content-Type": "application/json", "x-goog-api-key": apiKey },
-        body: JSON.stringify(payload),
-      });
-      if (!r.ok && r.status === 400 && needsWebSearch) {
-        r = await fetch(url, {
+        const url = `https://generativelanguage.googleapis.com/v1beta/models/${gemModel}:generateContent`;
+        let r = await fetch(url, {
           method: "POST",
           headers: { "Content-Type": "application/json", "x-goog-api-key": apiKey },
-          body: JSON.stringify(basePayload),
+          signal,
+          body: JSON.stringify(payload),
         });
+        if (!r.ok && r.status === 400 && needsWebSearch) {
+          r = await fetch(url, {
+            method: "POST",
+            headers: { "Content-Type": "application/json", "x-goog-api-key": apiKey },
+            signal,
+            body: JSON.stringify(basePayload),
+          });
+        }
+        const d = await r.json();
+        if (!r.ok) throw new Error((d.error && d.error.message) || `Gemini HTTP ${r.status}`);
+        const parts = (d.candidates && d.candidates[0] && d.candidates[0].content && d.candidates[0].content.parts) || [];
+        return parts.map((p) => p.text || "").join("").trim();
+      } finally {
+        clearTimeout(timeoutId);
+        activeAbortController = null;
       }
-      const d = await r.json();
-      if (!r.ok) throw new Error((d.error && d.error.message) || `Gemini HTTP ${r.status}`);
-      const parts = (d.candidates && d.candidates[0] && d.candidates[0].content && d.candidates[0].content.parts) || [];
-      return parts.map((p) => p.text || "").join("").trim();
     }
 
     async function applyRealOssSearch(searchQuery) {
@@ -2893,9 +2961,10 @@
         .catch(() => {});
     }
 
-    // Chat form (Shift+Enter newline, IME-safe Enter submit, in-flight lock)
+    // Chat form (Shift+Enter newline, IME-safe Enter submit, Abort/Stop button so sending NEVER locks up!)
     const chatInput = document.getElementById("chatInput");
     const chatForm = document.getElementById("chatForm");
+    const sendBtn = chatForm.querySelector(".send-btn");
     let isSending = false;
     function resizeChatInput() {
       chatInput.style.height = "auto";
@@ -2910,7 +2979,14 @@
     });
     chatForm.addEventListener("submit", async (ev) => {
       ev.preventDefault();
-      if (isSending) return;
+      if (isSending) {
+        if (activeAbortController) {
+          try { activeAbortController.abort(); } catch (_) {}
+        }
+        isSending = false;
+        sendBtn.textContent = "送信";
+        return;
+      }
       const text = chatInput.value.trim();
       if (!text && !pendingFiles.length) return;
       const filesToSend = pendingFiles.splice(0, pendingFiles.length);
@@ -2918,10 +2994,13 @@
       chatInput.value = "";
       resizeChatInput();
       isSending = true;
+      sendBtn.textContent = "停止";
       try {
         await handleUserText(text, filesToSend);
       } finally {
         isSending = false;
+        sendBtn.textContent = "送信";
+        saveSessionState();
       }
     });
 
@@ -2966,6 +3045,7 @@
 
     function saveSessionState() {
       try {
+        if (!chatHistory.length) return;
         const snapshot = {
           v: 1,
           savedAt: Date.now(),
@@ -2975,11 +3055,14 @@
           flowState: {
             requirementsLocked: flowState.requirementsLocked,
             reviewPassed: flowState.reviewPassed,
-            lastReviewReport: flowState.lastReviewReport,
+            lastReviewReport: String(flowState.lastReviewReport || "").slice(0, 2000),
             lastReviewStatus: flowState.lastReviewStatus,
           },
-          files: [...generatedFiles.entries()],
-          chatHistory: chatHistory.slice(-40),
+          files: [...generatedFiles.entries()].slice(0, 12),
+          chatHistory: chatHistory.slice(-16).map((m) => ({
+            role: m.role,
+            text: String(m.text || "").slice(0, 1200),
+          })),
         };
         localStorage.setItem("linq_session_v1", JSON.stringify(snapshot));
       } catch (_) {}
@@ -3032,12 +3115,7 @@
       }
     }
 
-    // Auto-save whenever chat updates, stage changes, or page hides/closes
     window.addEventListener("pagehide", saveSessionState);
-    const chatLogObserver = new MutationObserver(() => {
-      if (chatHistory.length > 0) saveSessionState();
-    });
-    chatLogObserver.observe(document.getElementById("chatLog"), { childList: true, subtree: true });
 
     if (!restoreSessionState()) {
       setStage("hearing");
