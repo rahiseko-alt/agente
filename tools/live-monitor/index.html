@@ -609,7 +609,6 @@
 
   <script type="module">
     import * as THREE from "three";
-    import { RoomEnvironment } from "three/addons/environments/RoomEnvironment.js";
     import { RoundedBoxGeometry } from "three/addons/geometries/RoundedBoxGeometry.js";
     import { EffectComposer } from "three/addons/postprocessing/EffectComposer.js";
     import { RenderPass } from "three/addons/postprocessing/RenderPass.js";
@@ -665,14 +664,14 @@
     };
 
     // =========================================================================
-    // 2. CINEMA-GRADE THREE.JS HDR BLOOM + PMREM STUDIO ENGINE (60FPS SILKY)
+    // 2. AAA COSMIC CINEMA THREE.JS ENGINE (HDR BLOOM + SOFTBOX PMREM + 60FPS)
     // =========================================================================
     const container = document.getElementById("stage3d");
     const scene = new THREE.Scene();
-    scene.fog = new THREE.FogExp2(0x04060b, 0.026);
+    scene.fog = new THREE.FogExp2(0x03050a, 0.016);
 
-    const camera = new THREE.PerspectiveCamera(38, window.innerWidth / window.innerHeight, 0.1, 120);
-    const lookTarget = new THREE.Vector3(-1.55, 0.35, 0.25);
+    const camera = new THREE.PerspectiveCamera(40, window.innerWidth / window.innerHeight, 0.1, 180);
+    const lookTarget = new THREE.Vector3(-1.45, 0.15, 0.2);
 
     const renderer = new THREE.WebGLRenderer({
       antialias: true,
@@ -682,97 +681,124 @@
     renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 1.75));
     renderer.setSize(window.innerWidth, window.innerHeight);
     renderer.toneMapping = THREE.ACESFilmicToneMapping;
-    renderer.toneMappingExposure = 1.15;
+    renderer.toneMappingExposure = 1.18;
     container.appendChild(renderer.domElement);
 
-    // Studio HDRI Reflection Environment (makes beveled glass & titanium gleam!)
-    const pmrem = new THREE.PMREMGenerator(renderer);
-    const envTex = pmrem.fromScene(new RoomEnvironment(), 0.04).texture;
-    scene.environment = envTex;
-    scene.environmentIntensity = 0.65;
+    // Custom Luxury Studio Softbox HDRI Environment (automotive/watchmaking specular reflections!)
+    function buildStudioSoftboxEnv() {
+      const envScene = new THREE.Scene();
+      envScene.background = new THREE.Color(0x040710);
+      const addPanel = (w, h, colorHex, intensity, pos, look) => {
+        const m = new THREE.Mesh(
+          new THREE.PlaneGeometry(w, h),
+          new THREE.MeshBasicMaterial({ color: new THREE.Color(colorHex).multiplyScalar(intensity), side: THREE.DoubleSide })
+        );
+        m.position.set(...pos);
+        m.lookAt(...look);
+        envScene.add(m);
+      };
+      addPanel(18, 4,  0xe0f2fe, 3.2, [0, 14, 2],    [0, 0, 0]);  // Overhead ice-white softbox strip
+      addPanel(10, 12, 0x38bdf8, 2.2, [-14, 5, 6],   [0, 0, 0]);  // Left sapphire rim panel
+      addPanel(10, 12, 0xfbbf24, 1.8, [14, 6, -4],   [0, 0, 0]);  // Right warm champagne-gold rim panel
+      addPanel(14, 6,  0x818cf8, 1.4, [0, 4, -14],   [0, 0, 0]);  // Back deep-violet fill
+      addPanel(16, 16, 0x0f172a, 0.7, [0, -10, 0],   [0, 0, 0]);  // Subtle floor bounce
+      const gen = new THREE.PMREMGenerator(renderer);
+      const tex = gen.fromScene(envScene, 0.03).texture;
+      gen.dispose();
+      return tex;
+    }
+    scene.environment = buildStudioSoftboxEnv();
+    scene.environmentIntensity = 1.15;
 
     // Selective HDR UnrealBloom Post-Processing
     const composer = new EffectComposer(renderer);
     composer.addPass(new RenderPass(scene, camera));
     const bloomPass = new UnrealBloomPass(
       new THREE.Vector2(window.innerWidth, window.innerHeight),
-      0.68, // luminous volumetric glow without washing out labels
-      0.52,
-      0.55
+      0.42,
+      0.58,
+      0.52
     );
     composer.addPass(bloomPass);
     composer.addPass(new OutputPass());
 
-    // Sculpted 3-Point + Volumetric Core Lighting
-    scene.add(new THREE.AmbientLight(0x94a3b8, 0.28));
-    const keyLight = new THREE.DirectionalLight(0xe0f2fe, 1.8);
-    keyLight.position.set(6, 12, 9);
+    // Multi-point Filmic Studio Lights
+    scene.add(new THREE.AmbientLight(0x94a3b8, 0.18));
+    const keyLight = new THREE.DirectionalLight(0xe0f2fe, 1.7);
+    keyLight.position.set(7, 13, 10);
     scene.add(keyLight);
-    const fillLight = new THREE.DirectionalLight(0x3b82f6, 0.85);
-    fillLight.position.set(-8, 5, -6);
-    scene.add(fillLight);
+    const rimGold = new THREE.DirectionalLight(0xfcd34d, 0.55);
+    rimGold.position.set(10, 4, -8);
+    scene.add(rimGold);
+    const rimBlue = new THREE.DirectionalLight(0x38bdf8, 0.85);
+    rimBlue.position.set(-10, 6, -6);
+    scene.add(rimBlue);
 
-    const coreLight = new THREE.PointLight(0x38bdf8, 6.5, 22, 1.6);
-    coreLight.position.set(0.35, -1.4, 2.5);
+    const coreLight = new THREE.PointLight(0x93c5fd, 1.6, 28, 1.5);
+    coreLight.position.set(0.35, -0.5, 1.8);
     scene.add(coreLight);
 
-    // Custom GLSL Reflective Obsidian Floor with Volumetric Glow Pool & Energy Ripples
-    const floorUniforms = {
-      uTime: { value: 0 },
-      uCoreColor: { value: new THREE.Color(0x38bdf8) },
-      uEnergy: { value: 0.45 },
-    };
-    const floorMat = new THREE.ShaderMaterial({
-      uniforms: floorUniforms,
+    // 1. Vast 3D Cosmic Starfield (1,600 multi-depth twinkling stars with realistic color temperatures)
+    const starCount = 1600;
+    const starPos = new Float32Array(starCount * 3);
+    const starMeta = new Float32Array(starCount * 3); // size, phase, temp
+    for (let i = 0; i < starCount; i++) {
+      const r = 24 + Math.random() * 58;
+      const theta = Math.random() * Math.PI * 2;
+      const phi = Math.acos(2 * Math.random() - 1);
+      starPos[i * 3]     = r * Math.sin(phi) * Math.cos(theta);
+      starPos[i * 3 + 1] = r * Math.cos(phi) * 0.72 + 4.0;
+      starPos[i * 3 + 2] = r * Math.sin(phi) * Math.sin(theta);
+      starMeta[i * 3]     = 0.7 + Math.random() * 1.9;
+      starMeta[i * 3 + 1] = Math.random() * 6.283;
+      starMeta[i * 3 + 2] = Math.random();
+    }
+    const starGeo = new THREE.BufferGeometry();
+    starGeo.setAttribute("position", new THREE.BufferAttribute(starPos, 3));
+    starGeo.setAttribute("aMeta", new THREE.BufferAttribute(starMeta, 3));
+    const starUniforms = { uTime: { value: 0 }, uBoost: { value: 0.45 } };
+    const starMat = new THREE.ShaderMaterial({
+      uniforms: starUniforms,
       transparent: true,
       depthWrite: false,
+      blending: THREE.AdditiveBlending,
       vertexShader: `
-        varying vec3 vWorld;
+        attribute vec3 aMeta;
+        uniform float uTime;
+        uniform float uBoost;
+        varying float vAlpha;
+        varying vec3 vCol;
         void main() {
-          vec4 wp = modelMatrix * vec4(position, 1.0);
-          vWorld = wp.xyz;
-          gl_Position = projectionMatrix * viewMatrix * wp;
+          vec4 mv = modelViewMatrix * vec4(position, 1.0);
+          gl_Position = projectionMatrix * mv;
+          float twinkle = 0.65 + 0.35 * sin(uTime * (1.2 + aMeta.x) + aMeta.y);
+          gl_PointSize = aMeta.x * (1.1 + uBoost * 0.5) * (36.0 / max(8.0, -mv.z));
+          vAlpha = twinkle * (0.45 + 0.55 * uBoost);
+          // Warm champagne, pure white, or ice-blue starlight
+          vec3 cWarm = vec3(1.0, 0.90, 0.72);
+          vec3 cIce  = vec3(0.72, 0.88, 1.0);
+          vCol = mix(cIce, cWarm, smoothstep(0.35, 0.85, aMeta.z));
         }
       `,
       fragmentShader: `
-        uniform float uTime;
-        uniform vec3 uCoreColor;
-        uniform float uEnergy;
-        varying vec3 vWorld;
+        varying float vAlpha;
+        varying vec3 vCol;
         void main() {
-          vec2 p = vWorld.xz - vec2(0.35, 2.4);
-          float dist = length(p);
-
-          // Crisp fading perspective micro-grid
-          vec2 g = abs(fract(vWorld.xz * 0.75 - 0.5) - 0.5) / fwidth(vWorld.xz * 0.75);
-          float line = 1.0 - min(min(g.x, g.y), 1.0);
-          float gridFade = exp(-dist * 0.14);
-
-          // Volumetric radial reflection pool under the central crystal core
-          float pool = exp(-dist * 0.42) * (0.45 + 0.55 * uEnergy);
-          float ripple = exp(-abs(dist - mod(uTime * 1.35, 7.5)) * 4.5) * exp(-dist * 0.25) * uEnergy;
-          float haloRing = exp(-abs(dist - 2.15) * 14.0) * (0.35 + 0.45 * uEnergy);
-
-          vec3 col = vec3(0.012, 0.018, 0.032);
-          col += uCoreColor * line * gridFade * 0.22;
-          col += uCoreColor * (pool * 0.42 + ripple * 0.35 + haloRing * 0.65);
-
-          float alpha = clamp(gridFade * 0.85 + pool * 0.9, 0.0, 0.96);
-          gl_FragColor = vec4(col, alpha);
+          float d = length(gl_PointCoord - 0.5);
+          float core = exp(-d * d * 28.0);
+          gl_FragColor = vec4(vCol * 1.35, core * vAlpha);
         }
       `,
     });
-    const floorMesh = new THREE.Mesh(new THREE.PlaneGeometry(52, 52), floorMat);
-    floorMesh.rotation.x = -Math.PI / 2;
-    floorMesh.position.y = -3.12;
-    scene.add(floorMesh);
+    const starField = new THREE.Points(starGeo, starMat);
+    scene.add(starField);
 
-    // Volumetric Deep-Space Aurora & God-Ray GLSL Dome (living atmospheric lighting!)
+    // 2. Volumetric Deep-Space Nebula & Aurora Dome
     const auroraUniforms = {
       uTime: { value: 0 },
-      uColA: { value: new THREE.Color(0x0c4a6e) },
+      uColA: { value: new THREE.Color(0x0b1f3a) },
       uColB: { value: new THREE.Color(0x38bdf8) },
-      uIntensity: { value: 0.72 },
+      uIntensity: { value: 0.14 },
     };
     const auroraMat = new THREE.ShaderMaterial({
       uniforms: auroraUniforms,
@@ -799,40 +825,113 @@
         }
         float fbm(vec2 p){
           float v = 0.0, a = 0.5;
-          for(int i=0;i<4;i++){ v += a * noise(p); p = p * 2.05 + vec2(0.13, -0.17); a *= 0.5; }
+          for(int i=0;i<4;i++){ v += a * noise(p); p = p * 2.04 + vec2(0.11, -0.19); a *= 0.5; }
           return v;
         }
         void main() {
           vec3 d = normalize(vDir);
-          float angle = atan(d.x, -d.z);
+          float ang = atan(d.x, -d.z);
           float elev = d.y;
-          vec2 uv = vec2(angle * 1.4, elev * 2.8);
-          float n1 = fbm(uv + vec2(uTime * 0.08, -uTime * 0.05));
-          float n2 = fbm(uv * 1.8 - vec2(uTime * 0.12, uTime * 0.06) + n1 * 1.2);
-          float ribbon = smoothstep(0.32, 0.82, n2) * exp(-abs(elev - 0.12) * 3.2);
-          float rays = pow(0.5 + 0.5 * sin(angle * 7.0 + uTime * 0.35 + n1 * 2.5), 4.0) * exp(-abs(elev) * 2.6);
-          vec3 col = vec3(0.015, 0.022, 0.042);
-          col += mix(uColA, uColB, n1) * (ribbon * 0.72 + rays * 0.42) * uIntensity;
+          vec2 uv = vec2(ang * 1.25, elev * 2.4);
+          float n1 = fbm(uv + vec2(uTime * 0.055, -uTime * 0.035));
+          float n2 = fbm(uv * 1.9 - vec2(uTime * 0.08, uTime * 0.04) + n1 * 1.15);
+          float nebula = smoothstep(0.28, 0.84, n2) * exp(-abs(elev - 0.14) * 2.8);
+          float shafts = pow(0.5 + 0.5 * sin(ang * 6.0 + uTime * 0.28 + n1 * 2.2), 4.0) * exp(-abs(elev) * 2.4);
+          vec3 col = vec3(0.008, 0.012, 0.024);
+          col += mix(uColA, uColB, n1) * (nebula * 0.78 + shafts * 0.45) * uIntensity;
           gl_FragColor = vec4(col, 1.0);
         }
       `,
     });
-    scene.add(new THREE.Mesh(new THREE.SphereGeometry(48, 32, 24), auroraMat));
+    scene.add(new THREE.Mesh(new THREE.SphereGeometry(90, 32, 24), auroraMat));
 
-    // GPU-Driven 650-Particle Kinetic Vortex & Ambient Energy Streamers (zero CPU overhead -> 60fps!)
-    const sparkCount = 650;
+    // 3. Crystal Plaza Obsidian Mirror Floor (GLSL radial reflections, radar sweep, & harmonic rings)
+    const floorUniforms = {
+      uTime: { value: 0 },
+      uCoreColor: { value: new THREE.Color(0x60a5fa) },
+      uAccentColor: { value: new THREE.Color(0xfcd34d) },
+      uEnergy: { value: 0.08 },
+      uRadar: { value: 0.0 },
+      uDone: { value: 0.0 },
+    };
+    const floorMat = new THREE.ShaderMaterial({
+      uniforms: floorUniforms,
+      transparent: true,
+      depthWrite: false,
+      vertexShader: `
+        varying vec3 vWorld;
+        void main() {
+          vec4 wp = modelMatrix * vec4(position, 1.0);
+          vWorld = wp.xyz;
+          gl_Position = projectionMatrix * viewMatrix * wp;
+        }
+      `,
+      fragmentShader: `
+        uniform float uTime;
+        uniform vec3 uCoreColor;
+        uniform vec3 uAccentColor;
+        uniform float uEnergy;
+        uniform float uRadar;
+        uniform float uDone;
+        varying vec3 vWorld;
+        void main() {
+          vec2 p = vWorld.xz - vec2(0.35, 1.8);
+          float dist = length(p);
+          float ang = atan(p.y, p.x);
+
+          // Ultra-fine perspective plaza grid fading smoothly into deep space
+          vec2 g = abs(fract(vWorld.xz * 0.65 - 0.5) - 0.5) / fwidth(vWorld.xz * 0.65);
+          float line = 1.0 - min(min(g.x, g.y), 1.0);
+          float gridFade = exp(-dist * 0.11);
+
+          // Crystal Plaza subtle concentric architectural rings
+          float plazaRing1 = exp(-abs(dist - 2.35) * 16.0) * (0.2 + 0.65 * uEnergy);
+          float plazaRing2 = exp(-abs(dist - 5.6) * 10.0) * (0.12 + 0.45 * uEnergy);
+
+          // Volumetric reflection pool under the central Crystal Core
+          float pool = exp(-dist * 0.38) * (0.22 + 0.78 * uEnergy);
+
+          // Cosmic Search Radar Sweep (Stage 3: Explore)
+          float sweepDist = mod(uTime * 5.2, 22.0);
+          float radarWave = exp(-abs(dist - sweepDist) * 2.2) * exp(-dist * 0.07) * uRadar;
+          float sweepSector = pow(0.5 + 0.5 * cos(ang - uTime * 1.6), 12.0) * exp(-dist * 0.08) * uRadar;
+
+          // Celebratory Golden-Emerald Harmonic Ripples (Stage 8: Done)
+          float doneWave1 = exp(-abs(dist - mod(uTime * 2.4, 14.0)) * 3.8) * exp(-dist * 0.12) * uDone;
+          float doneWave2 = exp(-abs(dist - mod(uTime * 2.4 + 7.0, 14.0)) * 3.8) * exp(-dist * 0.12) * uDone;
+
+          vec3 col = vec3(0.008, 0.012, 0.022);
+          col += uCoreColor * line * gridFade * (0.08 + 0.18 * uEnergy);
+          col += uCoreColor * (pool * 0.45 + plazaRing1 * 0.55 + plazaRing2 * 0.35);
+          col += mix(uCoreColor, vec3(0.85, 0.96, 1.0), 0.4) * (radarWave * 0.95 + sweepSector * 0.45);
+          col += mix(uCoreColor, uAccentColor, 0.55) * (doneWave1 + doneWave2) * 0.9;
+
+          float alpha = clamp(gridFade * 0.72 + pool * 0.9 + radarWave * 0.8 + (doneWave1 + doneWave2) * 0.8, 0.0, 0.96);
+          gl_FragColor = vec4(col, alpha);
+        }
+      `,
+    });
+    const floorMesh = new THREE.Mesh(new THREE.PlaneGeometry(90, 90), floorMat);
+    floorMesh.rotation.x = -Math.PI / 2;
+    floorMesh.position.y = -3.15;
+    scene.add(floorMesh);
+
+    // 4. GPU-Driven 800-Particle Kinetic Energy Vortex & Celebratory Rising Embers
+    const sparkCount = 800;
     const sparkSeed = new Float32Array(sparkCount * 3);
     for (let i = 0; i < sparkCount; i++) {
-      sparkSeed[i * 3]     = Math.random();                  // angle phase
-      sparkSeed[i * 3 + 1] = Math.random();                  // height/life phase
-      sparkSeed[i * 3 + 2] = 0.4 + Math.random() * 1.6;      // radius factor
+      sparkSeed[i * 3]     = Math.random();
+      sparkSeed[i * 3 + 1] = Math.random();
+      sparkSeed[i * 3 + 2] = 0.35 + Math.random() * 1.85;
     }
     const sparkGeo = new THREE.BufferGeometry();
     sparkGeo.setAttribute("position", new THREE.BufferAttribute(sparkSeed, 3));
     const sparkUniforms = {
       uTime: { value: 0 },
-      uVortex: { value: 0.25 },
-      uColor: { value: new THREE.Color(0x7dd3fc) },
+      uVortex: { value: 0.03 },
+      uDone: { value: 0.0 },
+      uColorA: { value: new THREE.Color(0x7dd3fc) },
+      uColorB: { value: new THREE.Color(0xfcd34d) },
     };
     const sparkMat = new THREE.ShaderMaterial({
       uniforms: sparkUniforms,
@@ -842,36 +941,44 @@
       vertexShader: `
         uniform float uTime;
         uniform float uVortex;
+        uniform float uDone;
         varying float vAlpha;
+        varying float vMix;
         void main() {
           float a0 = position.x * 6.283185;
-          float life = fract(position.y + uTime * (0.08 + uVortex * 0.22));
-          float r = mix(position.z * 5.2, 0.8 + position.z * 1.4, uVortex * life);
-          float ang = a0 + uTime * (0.18 + uVortex * 1.15) + life * uVortex * 3.8;
+          float speed = 0.06 + uVortex * 0.24 + uDone * 0.14;
+          float life = fract(position.y + uTime * speed);
+          float rBase = mix(position.z * 6.5, 0.75 + position.z * 1.5, uVortex * life);
+          float r = mix(rBase, 0.65 + position.z * 2.2, uDone);
+          float ang = a0 + uTime * (0.14 + uVortex * 1.25 + uDone * 0.35) + life * uVortex * 3.6;
           vec3 p = vec3(
             0.35 + cos(ang) * r,
-            mix(-3.0, 4.6, life) - uVortex * 1.3 * life,
-            mix(0.4, 2.4, uVortex) + sin(ang) * r * 0.72
+            mix(-3.1, 6.2, life) - uVortex * 1.4 * life + uDone * 2.2 * life,
+            1.8 + sin(ang) * r * 0.78
           );
           vec4 mv = modelViewMatrix * vec4(p, 1.0);
           gl_Position = projectionMatrix * mv;
-          gl_PointSize = (16.0 + 18.0 * uVortex) * (1.0 / max(1.0, -mv.z));
-          vAlpha = sin(life * 3.14159) * (0.35 + 0.65 * uVortex);
+          gl_PointSize = (12.0 + 22.0 * max(uVortex, uDone)) * (1.0 / max(1.0, -mv.z));
+          vAlpha = sin(life * 3.14159) * clamp(0.08 + uVortex * 0.85 + uDone * 0.9, 0.0, 1.0);
+          vMix = fract(position.x * 7.13);
         }
       `,
       fragmentShader: `
-        uniform vec3 uColor;
+        uniform vec3 uColorA;
+        uniform vec3 uColorB;
         varying float vAlpha;
+        varying float vMix;
         void main() {
           float d = length(gl_PointCoord - 0.5);
-          float glow = exp(-d * d * 18.0);
-          gl_FragColor = vec4(uColor * 1.4, glow * vAlpha);
+          float glow = exp(-d * d * 20.0);
+          vec3 col = mix(uColorA, uColorB, vMix);
+          gl_FragColor = vec4(col * 1.5, glow * vAlpha);
         }
       `,
     });
     scene.add(new THREE.Points(sparkGeo, sparkMat));
 
-    // Stage-Transition Floor Shockwave Ring
+    // Stage-Transition Shockwave Ring
     const shockMat = new THREE.MeshBasicMaterial({
       color: 0x7dd3fc,
       transparent: true,
@@ -880,136 +987,83 @@
       blending: THREE.AdditiveBlending,
       depthWrite: false,
     });
-    const shockRing = new THREE.Mesh(new THREE.RingGeometry(0.92, 1.0, 64), shockMat);
+    const shockRing = new THREE.Mesh(new THREE.RingGeometry(0.92, 1.0, 72), shockMat);
     shockRing.rotation.x = -Math.PI / 2;
-    shockRing.position.set(0.35, -3.09, 2.4);
+    shockRing.position.set(0.35, -3.11, 1.8);
     scene.add(shockRing);
 
     const studioRoot = new THREE.Group();
     studioRoot.position.set(0.35, 0.0, 0.0);
     scene.add(studioRoot);
 
-    // High-DPI Crisp Square Cube-Face Texture (512x512, ultra-minimal glass face)
-    function makeCubeLabelTexture(text, glyph = "◈", accentHex = "#38bdf8", keep = true) {
-      const c = document.createElement("canvas");
-      c.width = 512;
-      c.height = 512;
-      const ctx = c.getContext("2d");
-      ctx.clearRect(0, 0, 512, 512);
-
-      // Subtle diagonal frosted glass sheen
-      const g = ctx.createLinearGradient(0, 0, 512, 512);
-      g.addColorStop(0, keep ? "rgba(56, 189, 248, 0.22)" : "rgba(30, 41, 59, 0.18)");
-      g.addColorStop(0.55, "rgba(10, 18, 36, 0.34)");
-      g.addColorStop(1, keep ? "rgba(56, 189, 248, 0.08)" : "rgba(15, 23, 42, 0.22)");
-      ctx.fillStyle = g;
-      ctx.fillRect(0, 0, 512, 512);
-
-      // Delicate top specular edge line
-      const rim = ctx.createLinearGradient(48, 0, 464, 0);
-      rim.addColorStop(0, "rgba(255,255,255,0)");
-      rim.addColorStop(0.5, keep ? "rgba(186,230,253,0.72)" : "rgba(148,163,184,0.2)");
-      rim.addColorStop(1, "rgba(255,255,255,0)");
-      ctx.fillStyle = rim;
-      ctx.fillRect(48, 18, 416, 4);
-
-      // Centered minimal glyph
-      ctx.font = "700 84px 'Inter', sans-serif";
-      ctx.fillStyle = keep ? accentHex : "#64748b";
-      ctx.textAlign = "center";
-      ctx.textBaseline = "middle";
-      ctx.fillText(glyph, 256, 186);
-
-      // Crisp part name centered on the cube face
-      const clean = String(text || "Cube").trim();
-      const trimmed = clean.length > 12 ? clean.slice(0, 11) + "…" : clean;
-      const fontSize = trimmed.length > 9 ? 46 : trimmed.length > 6 ? 54 : 62;
-      ctx.font = `700 ${fontSize}px 'Inter', 'Yu Gothic UI', sans-serif`;
-      ctx.fillStyle = keep ? "#f8fafc" : "#94a3b8";
-      ctx.fillText(trimmed, 256, 326);
-
-      const tex = new THREE.CanvasTexture(c);
-      tex.anisotropy = Math.min(8, renderer.capabilities.getMaxAnisotropy());
-      tex.colorSpace = THREE.SRGBColorSpace;
-      return tex;
-    }
-
     // =========================================================================
-    // HERO CENTRAL MULTI-CUBE CRYSTALLINE CORE (Exact Design F Centerpiece!)
+    // HERO SOLO CRYSTAL CORE (核のクリスタルだけ！初期は一切ブロックを付けない)
     // =========================================================================
-    const coreAnchor = new THREE.Vector3(0.0, -1.55, 2.4);
+    const coreAnchor = new THREE.Vector3(0.0, -0.55, 1.8);
     const coreGroup = new THREE.Group();
     coreGroup.position.copy(coreAnchor);
     studioRoot.add(coreGroup);
 
-    // Radiant inner diamond heart (triggers selective HDR bloom!)
-    const heartMat = new THREE.MeshStandardMaterial({
-      color: 0xe0f2fe,
-      emissive: 0x38bdf8,
-      emissiveIntensity: 2.6,
-      roughness: 0.08,
+    // Inner glowing energy seed (subtle in Hearing, blazing diamond in Done!)
+    const seedMat = new THREE.MeshStandardMaterial({
+      color: 0xf8fafc,
+      emissive: 0x93c5fd,
+      emissiveIntensity: 0.55,
+      roughness: 0.05,
       metalness: 0.1,
     });
-    const heartMesh = new THREE.Mesh(new THREE.OctahedronGeometry(0.46, 0), heartMat);
-    coreGroup.add(heartMesh);
+    const seedMesh = new THREE.Mesh(new THREE.OctahedronGeometry(0.42, 0), seedMat);
+    coreGroup.add(seedMesh);
 
-    // Architectural 14-subcube crystalline lattice surrounding the heart
-    const subCubeGeo = new RoundedBoxGeometry(0.42, 0.42, 0.42, 3, 0.05);
-    const subCubeEdgeGeo = new THREE.EdgesGeometry(new THREE.BoxGeometry(0.43, 0.43, 0.43));
-    const coreSubCubes = [];
-    const subCoords = [
-      [-1,-1,-1],[1,-1,-1],[-1,1,-1],[1,1,-1],
-      [-1,-1, 1],[1,-1, 1],[-1,1, 1],[1,1, 1],
-      [ 1.35,0,0],[-1.35,0,0],[0,1.35,0],[0,-1.35,0],[0,0,1.35],[0,0,-1.35],
-    ];
-    subCoords.forEach(([sx, sy, sz], i) => {
-      const g = new THREE.Group();
-      const mat = new THREE.MeshPhysicalMaterial({
-        color: 0x0f274a,
-        emissive: 0x0284c7,
-        emissiveIntensity: 0.65,
-        metalness: 0.25,
-        roughness: 0.1,
-        clearcoat: 1.0,
-        transparent: true,
-        opacity: 0.78,
-      });
-      g.add(new THREE.Mesh(subCubeGeo, mat));
-      const eMat = new THREE.LineBasicMaterial({ color: 0x7dd3fc, transparent: true, opacity: 0.75 });
-      g.add(new THREE.LineSegments(subCubeEdgeGeo, eMat));
-      const rest = new THREE.Vector3(sx * 0.56, sy * 0.56, sz * 0.56);
-      g.position.copy(rest);
-      coreGroup.add(g);
-      coreSubCubes.push({ group: g, rest, mat, eMat, phase: i * 0.55 });
+    // Outer faceted refractive crystal prism (THE SOLO CRYSTAL CORE!)
+    const crystalGeo = new THREE.OctahedronGeometry(0.95, 0);
+    crystalGeo.scale(0.86, 1.28, 0.86);
+    const crystalMat = new THREE.MeshPhysicalMaterial({
+      color: 0x162b4a,
+      emissive: 0x1e40af,
+      emissiveIntensity: 0.18,
+      metalness: 0.08,
+      roughness: 0.05,
+      clearcoat: 1.0,
+      clearcoatRoughness: 0.03,
+      reflectivity: 1.0,
+      transparent: true,
+      opacity: 0.74,
     });
+    const crystalMesh = new THREE.Mesh(crystalGeo, crystalMat);
+    coreGroup.add(crystalMesh);
 
-    // Precision outer titanium gimbal rings (for Review & Requirements blueprint)
+    const crystalEdgeMat = new THREE.LineBasicMaterial({ color: 0xbae6fd, transparent: true, opacity: 0.42 });
+    const crystalEdges = new THREE.LineSegments(new THREE.EdgesGeometry(crystalGeo), crystalEdgeMat);
+    coreGroup.add(crystalEdges);
+
+    // Precision Optical Gimbal Rings (Requirements blueprint & Review inspection)
     const gimbalMatA = new THREE.MeshStandardMaterial({
-      color: 0xbae6fd,
+      color: 0xe0f2fe,
       emissive: 0x38bdf8,
-      emissiveIntensity: 1.2,
-      metalness: 0.85,
-      roughness: 0.18,
+      emissiveIntensity: 1.3,
+      metalness: 0.9,
+      roughness: 0.15,
       transparent: true,
       opacity: 0.0,
     });
-    const gimbalA = new THREE.Mesh(new THREE.TorusGeometry(1.78, 0.016, 16, 96), gimbalMatA);
+    const gimbalA = new THREE.Mesh(new THREE.TorusGeometry(2.15, 0.015, 16, 108), gimbalMatA);
     coreGroup.add(gimbalA);
 
     const gimbalMatB = new THREE.MeshStandardMaterial({
-      color: 0xe0f2fe,
-      emissive: 0x60a5fa,
-      emissiveIntensity: 1.0,
-      metalness: 0.85,
-      roughness: 0.18,
+      color: 0xfcd34d,
+      emissive: 0xfbbf24,
+      emissiveIntensity: 1.1,
+      metalness: 0.9,
+      roughness: 0.15,
       transparent: true,
       opacity: 0.0,
     });
-    const gimbalB = new THREE.Mesh(new THREE.TorusGeometry(2.08, 0.012, 16, 96), gimbalMatB);
-    gimbalB.rotation.x = Math.PI / 2.2;
+    const gimbalB = new THREE.Mesh(new THREE.TorusGeometry(2.48, 0.012, 16, 108), gimbalMatB);
+    gimbalB.rotation.x = Math.PI / 2.25;
     coreGroup.add(gimbalB);
 
-    // Volumetric Emerald Debug Laser Scanner Disc & Anomaly Nodes
+    // Stage 7 (Debug): Volumetric Emerald Laser Scan Disc & Crimson Anomaly Nodes
     const debugDiscMat = new THREE.MeshBasicMaterial({
       color: 0x34d399,
       transparent: true,
@@ -1018,26 +1072,136 @@
       blending: THREE.AdditiveBlending,
       depthWrite: false,
     });
-    const debugDisc = new THREE.Mesh(new THREE.RingGeometry(1.15, 2.05, 64), debugDiscMat);
+    const debugDisc = new THREE.Mesh(new THREE.RingGeometry(1.1, 2.5, 72), debugDiscMat);
     debugDisc.rotation.x = -Math.PI / 2;
     coreGroup.add(debugDisc);
 
     const bugNodes = [];
-    [[0.92, 0.52, 0.68], [-0.88, -0.32, 0.78], [0.22, 0.78, -0.82]].forEach(([bx, by, bz]) => {
+    [[1.05, 0.62, 0.78], [-0.98, -0.36, 0.86], [0.25, 0.88, -0.92]].forEach(([bx, by, bz]) => {
       const m = new THREE.Mesh(
-        new THREE.OctahedronGeometry(0.15, 0),
-        new THREE.MeshStandardMaterial({ color: 0xf43f5e, emissive: 0xf43f5e, emissiveIntensity: 3.0, transparent: true, opacity: 0.0 })
+        new THREE.OctahedronGeometry(0.16, 0),
+        new THREE.MeshStandardMaterial({ color: 0xf43f5e, emissive: 0xf43f5e, emissiveIntensity: 3.4, transparent: true, opacity: 0.0 })
       );
       m.position.set(bx, by, bz);
       coreGroup.add(m);
       bugNodes.push(m);
     });
 
-    // Shared Equilateral Chamfered Cube Geometries (pure 3D cubes, zero threads!)
-    const modBoxGeo = new RoundedBoxGeometry(0.94, 0.94, 0.94, 4, 0.1);
-    const modWireGeo = new THREE.EdgesGeometry(new THREE.BoxGeometry(0.95, 0.95, 0.95));
-    const modCoreGeo = new THREE.BoxGeometry(0.34, 0.34, 0.34);
-    const modLabelGeo = new THREE.PlaneGeometry(0.86, 0.86);
+    // Stage 8 (Done): Celestial Volumetric Light Pillar (完成の光の柱!) & Halo Crown
+    const pillarUniforms = {
+      uTime: { value: 0 },
+      uOpacity: { value: 0.0 },
+    };
+    const pillarMat = new THREE.ShaderMaterial({
+      uniforms: pillarUniforms,
+      transparent: true,
+      depthWrite: false,
+      side: THREE.DoubleSide,
+      blending: THREE.AdditiveBlending,
+      vertexShader: `
+        varying vec2 vUv;
+        void main() {
+          vUv = uv;
+          gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0);
+        }
+      `,
+      fragmentShader: `
+        uniform float uTime;
+        uniform float uOpacity;
+        varying vec2 vUv;
+        void main() {
+          float yFade = smoothstep(0.0, 0.14, vUv.y) * pow(1.0 - vUv.y, 1.65);
+          float streak = 0.65 + 0.35 * sin(vUv.x * 25.13 + uTime * 2.2) * sin(vUv.y * 12.0 - uTime * 3.5);
+          vec3 col = mix(vec3(0.20, 0.92, 0.68), vec3(1.0, 0.88, 0.52), smoothstep(0.1, 0.75, vUv.y));
+          col = mix(col, vec3(0.98, 1.0, 1.0), 0.32);
+          gl_FragColor = vec4(col * 1.45, yFade * streak * uOpacity * 0.55);
+        }
+      `,
+    });
+    const lightPillar = new THREE.Mesh(new THREE.CylinderGeometry(1.15, 1.95, 16, 48, 1, true), pillarMat);
+    lightPillar.position.set(0.0, 5.2, 0.0);
+    coreGroup.add(lightPillar);
+
+    const crownMat = new THREE.MeshStandardMaterial({
+      color: 0xfef3c7,
+      emissive: 0xfcd34d,
+      emissiveIntensity: 2.6,
+      metalness: 0.9,
+      roughness: 0.1,
+      transparent: true,
+      opacity: 0.0,
+    });
+    const crownRing = new THREE.Mesh(new THREE.TorusGeometry(2.65, 0.024, 16, 120), crownMat);
+    crownRing.rotation.x = Math.PI / 2;
+    crownRing.position.y = -2.45;
+    coreGroup.add(crownRing);
+
+    // =========================================================================
+    // LUXURY CRYSTAL ARTIFACT CUBES (正立方体・レーザー刻印ガラス＋内部回転プリズム)
+    // =========================================================================
+    function makeCubeLabelTexture(text, glyph = "◈", accentHex = "#38bdf8", keep = true) {
+      const c = document.createElement("canvas");
+      c.width = 512;
+      c.height = 512;
+      const ctx = c.getContext("2d");
+      ctx.clearRect(0, 0, 512, 512);
+
+      // Subtle architectural laser-etched corner brackets [  ]
+      ctx.strokeStyle = keep ? "rgba(224, 242, 254, 0.72)" : "rgba(148, 163, 184, 0.25)";
+      ctx.lineWidth = 4;
+      const b = 34, L = 34;
+      [[b,b,1,1],[512-b,b,-1,1],[b,512-b,1,-1],[512-b,512-b,-1,-1]].forEach(([x,y,sx,sy]) => {
+        ctx.beginPath();
+        ctx.moveTo(x + sx * L, y); ctx.lineTo(x, y); ctx.lineTo(x, y + sy * L);
+        ctx.stroke();
+      });
+
+      // Soft top specular glass glint
+      const glint = ctx.createLinearGradient(60, 20, 452, 20);
+      glint.addColorStop(0, "rgba(255,255,255,0)");
+      glint.addColorStop(0.5, keep ? "rgba(224,242,254,0.8)" : "rgba(148,163,184,0.2)");
+      glint.addColorStop(1, "rgba(255,255,255,0)");
+      ctx.fillStyle = glint;
+      ctx.fillRect(60, 20, 392, 3);
+
+      // Glowing emblem glyph
+      ctx.font = "700 86px 'Inter', sans-serif";
+      ctx.fillStyle = keep ? accentHex : "#64748b";
+      ctx.textAlign = "center";
+      ctx.textBaseline = "middle";
+      ctx.shadowColor = keep ? accentHex : "transparent";
+      ctx.shadowBlur = keep ? 22 : 0;
+      ctx.fillText(glyph, 256, 182);
+
+      // Crisp laser-etched typography
+      ctx.shadowBlur = keep ? 10 : 0;
+      ctx.shadowColor = "rgba(186, 230, 253, 0.45)";
+      const clean = String(text || "Cube").trim();
+      const trimmed = clean.length > 12 ? clean.slice(0, 11) + "…" : clean;
+      const fontSize = trimmed.length > 9 ? 46 : trimmed.length > 6 ? 54 : 62;
+      ctx.font = `700 ${fontSize}px 'Inter', 'Yu Gothic UI', sans-serif`;
+      ctx.fillStyle = keep ? "#f8fafc" : "#94a3b8";
+      ctx.fillText(trimmed, 256, 326);
+
+      // Minimal luminous underline accent
+      ctx.shadowBlur = 0;
+      const bar = ctx.createLinearGradient(140, 0, 372, 0);
+      bar.addColorStop(0, "rgba(255,255,255,0)");
+      bar.addColorStop(0.5, keep ? accentHex : "rgba(100,116,139,0.3)");
+      bar.addColorStop(1, "rgba(255,255,255,0)");
+      ctx.fillStyle = bar;
+      ctx.fillRect(140, 398, 232, 4);
+
+      const tex = new THREE.CanvasTexture(c);
+      tex.anisotropy = Math.min(8, renderer.capabilities.getMaxAnisotropy());
+      tex.colorSpace = THREE.SRGBColorSpace;
+      return tex;
+    }
+
+    const modBoxGeo = new RoundedBoxGeometry(1.02, 1.02, 1.02, 5, 0.12);
+    const modWireGeo = new THREE.EdgesGeometry(new THREE.BoxGeometry(1.03, 1.03, 1.03));
+    const modInnerPrismGeo = new THREE.OctahedronGeometry(0.28, 0);
+    const modLabelGeo = new THREE.PlaneGeometry(0.92, 0.92);
 
     const modulesGroup = new THREE.Group();
     studioRoot.add(modulesGroup);
@@ -1046,24 +1210,24 @@
     let currentPartsData = { oss: [], skill: [], lib: [], mcp: [] };
     let hasRealDiscoveredParts = false;
 
-    // Tight 3D cube-matrix docking offsets around the central cube
+    // Precision 3D Cube-Matrix docking offsets around the central Crystal Core
     const CORE_SLOTS = [
-      new THREE.Vector3(-0.78,  0.78,  0.78),
-      new THREE.Vector3( 0.78,  0.78,  0.78),
-      new THREE.Vector3(-0.78, -0.78,  0.78),
-      new THREE.Vector3( 0.78, -0.78,  0.78),
-      new THREE.Vector3(-0.78,  0.78, -0.78),
-      new THREE.Vector3( 0.78,  0.78, -0.78),
-      new THREE.Vector3(-0.78, -0.78, -0.78),
-      new THREE.Vector3( 0.78, -0.78, -0.78),
-      new THREE.Vector3( 0.0,   1.02,  0.0),
-      new THREE.Vector3( 0.0,  -1.02,  0.0),
-      new THREE.Vector3(-1.02,  0.0,   0.0),
-      new THREE.Vector3( 1.02,  0.0,   0.0),
-      new THREE.Vector3( 0.0,   0.0,   1.02),
-      new THREE.Vector3( 0.0,   0.0,  -1.02),
-      new THREE.Vector3(-1.02,  0.78,  0.0),
-      new THREE.Vector3( 1.02,  0.78,  0.0),
+      new THREE.Vector3(-0.96,  0.96,  0.96),
+      new THREE.Vector3( 0.96,  0.96,  0.96),
+      new THREE.Vector3(-0.96, -0.96,  0.96),
+      new THREE.Vector3( 0.96, -0.96,  0.96),
+      new THREE.Vector3(-0.96,  0.96, -0.96),
+      new THREE.Vector3( 0.96,  0.96, -0.96),
+      new THREE.Vector3(-0.96, -0.96, -0.96),
+      new THREE.Vector3( 0.96, -0.96, -0.96),
+      new THREE.Vector3( 0.0,   1.36,  0.0),
+      new THREE.Vector3( 0.0,  -1.36,  0.0),
+      new THREE.Vector3(-1.36,  0.0,   0.0),
+      new THREE.Vector3( 1.36,  0.0,   0.0),
+      new THREE.Vector3( 0.0,   0.0,   1.36),
+      new THREE.Vector3( 0.0,   0.0,  -1.36),
+      new THREE.Vector3(-1.36,  0.96,  0.0),
+      new THREE.Vector3( 1.36,  0.96,  0.0),
     ];
 
     function rebuildPartModules(partsObj) {
@@ -1073,114 +1237,142 @@
           m.labelMat.dispose();
         }
         if (m.glassMat) m.glassMat.dispose();
-        if (m.barMat) m.barMat.dispose();
+        if (m.innerMat) m.innerMat.dispose();
         if (m.edgeMat) m.edgeMat.dispose();
       });
       while (modulesGroup.children.length) modulesGroup.remove(modulesGroup.children[0]);
       partModules = [];
 
-      let keptIdx = 0;
+      // Collect flattened list so cubes arrange in a grand sweeping cosmic arc around the Crystal Plaza!
+      const flat = [];
       CATEGORIES.forEach((cat, cIdx) => {
         const list = (partsObj && Array.isArray(partsObj[cat.key]) ? partsObj[cat.key] : []).slice(0, 4);
-        const colX = (cIdx - 1.5) * 2.15;
-        const curveZ = -2.6 + Math.abs(colX) * 0.14;
-        const rotY = -colX * 0.06;
-
         list.forEach((rawItem, rIdx) => {
           const item = typeof rawItem === "string"
             ? { name: rawItem, keep: true }
             : (rawItem && typeof rawItem === "object" ? rawItem : null);
           if (!item) return;
-          const itemName = String(item.name || "Cube").trim() || "Cube";
-          const keep = item.keep !== false;
-          const grp = new THREE.Group();
+          flat.push({ cat, cIdx, rIdx, name: String(item.name || "Cube").trim() || "Cube", keep: item.keep !== false });
+        });
+      });
 
-          // Chamfered equilateral dark-sapphire crystal cube
-          const glassMat = new THREE.MeshPhysicalMaterial({
-            color: keep ? 0x0d2244 : 0x090d16,
-            emissive: keep ? cat.color : 0x070a12,
-            emissiveIntensity: keep ? 0.34 : 0.03,
-            metalness: 0.22,
-            roughness: 0.1,
-            clearcoat: 1.0,
-            clearcoatRoughness: 0.08,
-            transparent: true,
-            opacity: keep ? 0.84 : 0.36,
-          });
-          grp.add(new THREE.Mesh(modBoxGeo, glassMat));
+      let keptIdx = 0;
+      const total = Math.max(1, flat.length);
+      flat.forEach((entry, i) => {
+        const { cat, cIdx, rIdx, name, keep } = entry;
+        const grp = new THREE.Group();
 
-          // Glowing inner micro-cube core (triggers selective HDR bloom when adopted)
-          const barMat = new THREE.MeshStandardMaterial({
-            color: keep ? 0xe0f2fe : 0x334155,
-            emissive: keep ? cat.color : 0x000000,
-            emissiveIntensity: keep ? 2.0 : 0.0,
-            transparent: true,
-            opacity: keep ? 0.82 : 0.12,
-          });
-          grp.add(new THREE.Mesh(modCoreGeo, barMat));
+        // Luxury refractive obsidian-crystal beveled cube
+        const glassMat = new THREE.MeshPhysicalMaterial({
+          color: keep ? 0x0b1d3d : 0x090d16,
+          emissive: keep ? cat.color : 0x060911,
+          emissiveIntensity: keep ? 0.24 : 0.02,
+          metalness: 0.16,
+          roughness: 0.06,
+          clearcoat: 1.0,
+          clearcoatRoughness: 0.04,
+          reflectivity: 1.0,
+          transparent: true,
+          opacity: keep ? 0.78 : 0.34,
+        });
+        grp.add(new THREE.Mesh(modBoxGeo, glassMat));
 
-          const edgeMat = new THREE.LineBasicMaterial({
-            color: keep ? 0xbae6fd : 0x475569,
-            transparent: true,
-            opacity: keep ? 0.72 : 0.22,
-          });
-          grp.add(new THREE.LineSegments(modWireGeo, edgeMat));
+        // Floating luminous inner diamond prism (rotates inside the glass cube!)
+        const innerMat = new THREE.MeshStandardMaterial({
+          color: keep ? 0xf8fafc : 0x334155,
+          emissive: keep ? cat.color : 0x000000,
+          emissiveIntensity: keep ? 2.4 : 0.0,
+          roughness: 0.1,
+          metalness: 0.2,
+          transparent: true,
+          opacity: keep ? 0.92 : 0.14,
+        });
+        const innerPrism = new THREE.Mesh(modInnerPrismGeo, innerMat);
+        grp.add(innerPrism);
 
-          const labelMat = new THREE.MeshBasicMaterial({
-            map: makeCubeLabelTexture(itemName, cat.glyph, cat.hex, keep),
-            transparent: true,
-            opacity: keep ? 0.96 : 0.5,
-          });
-          const frontLabel = new THREE.Mesh(modLabelGeo, labelMat);
-          frontLabel.position.z = 0.48;
-          grp.add(frontLabel);
+        const edgeMat = new THREE.LineBasicMaterial({
+          color: keep ? 0xe0f2fe : 0x475569,
+          transparent: true,
+          opacity: keep ? 0.72 : 0.22,
+        });
+        grp.add(new THREE.LineSegments(modWireGeo, edgeMat));
 
-          const homePos = new THREE.Vector3(colX, 3.65 - rIdx * 1.28, curveZ);
-          const spawnPos = new THREE.Vector3(colX * 1.5, 5.4 - rIdx * 0.4, -9.5);
-          const planPos = keep
-            ? new THREE.Vector3(colX * 0.92, 3.55 - rIdx * 1.24, curveZ + 1.45)
-            : new THREE.Vector3(colX, 3.65 - rIdx * 1.28, curveZ - 0.35);
+        const labelMat = new THREE.MeshBasicMaterial({
+          map: makeCubeLabelTexture(name, cat.glyph, cat.hex, keep),
+          transparent: true,
+          opacity: keep ? 0.98 : 0.52,
+        });
+        const frontLabel = new THREE.Mesh(modLabelGeo, labelMat);
+        frontLabel.position.z = 0.52;
+        grp.add(frontLabel);
 
-          const slotOffset = CORE_SLOTS[keptIdx % CORE_SLOTS.length];
-          const buildPos = coreAnchor.clone().add(slotOffset);
-          if (keep) keptIdx++;
+        // 1. Deep-Space Discovery Origin: scattered wide across the vast 3D cosmos!
+        const cosmosAngle = ((i / total) - 0.5) * Math.PI * 1.45 + (cIdx - 1.5) * 0.22;
+        const cosmosDist = 14.5 + (i % 3) * 3.8;
+        const cosmosY = 2.6 + Math.sin(i * 1.9) * 3.8;
+        const cosmosPos = new THREE.Vector3(
+          Math.sin(cosmosAngle) * cosmosDist,
+          cosmosY,
+          -Math.cos(cosmosAngle) * cosmosDist - 4.0
+        );
 
-          grp.position.copy(spawnPos);
-          grp.rotation.y = rotY;
-          modulesGroup.add(grp);
+        // 2. Crystal Plaza Gallery Position: grand semicircular floating amphitheater around the central crystal!
+        const row = i % 2;
+        const colNorm = (Math.floor(i / 2) / Math.max(1, Math.ceil(total / 2) - 1)) - 0.5;
+        const arcAngle = colNorm * 1.65;
+        const plazaR = 5.4 + row * 1.35;
+        const plazaY = 1.65 + (1 - row) * 1.55 + Math.cos(arcAngle) * 0.35;
+        const homePos = new THREE.Vector3(
+          Math.sin(arcAngle) * plazaR,
+          plazaY,
+          coreAnchor.z - Math.cos(arcAngle) * plazaR * 0.88
+        );
+        const homeRotY = -arcAngle * 0.55;
 
-          partModules.push({
-            catIdx: cIdx,
-            rowIdx: rIdx,
-            phase: cIdx * 1.1 + rIdx * 0.7,
-            order: cIdx * 0.2 + rIdx * 0.13,
-            keep,
-            group: grp,
-            glassMat,
-            barMat,
-            edgeMat,
-            labelMat,
-            homePos,
-            spawnPos,
-            planPos,
-            buildPos,
-            slotOffset,
-            homeRotY: rotY,
-          });
+        // 3. Plan Position: adopted cubes step forward into golden highlight; unused remain in outer plaza
+        const planPos = keep
+          ? homePos.clone().lerp(new THREE.Vector3(0, plazaY - 0.25, coreAnchor.z + 0.6), 0.32)
+          : homePos.clone().add(new THREE.Vector3(0, 0, -0.8));
+
+        const slotOffset = CORE_SLOTS[keptIdx % CORE_SLOTS.length];
+        if (keep) keptIdx++;
+
+        grp.position.copy(cosmosPos);
+        grp.rotation.y = homeRotY;
+        modulesGroup.add(grp);
+
+        partModules.push({
+          idx: i,
+          phase: i * 0.85,
+          discoverAt: 0.25 + i * 0.16,
+          flyAt: 0.95 + i * 0.16,
+          keep,
+          catColor: cat.color,
+          group: grp,
+          innerPrism,
+          glassMat,
+          innerMat,
+          edgeMat,
+          labelMat,
+          cosmosPos,
+          homePos,
+          planPos,
+          slotOffset,
+          homeRotY,
         });
       });
     }
 
-    rebuildPartModules(currentPartsData);
-
     // Silky Drag-to-Orbit + Wheel Zoom + Subtle Pointer Parallax
-    let camYaw = 0, camPitch = 0.26, camDist = 14.2;
-    let targetYaw = 0, targetPitch = 0.26, targetDist = 14.2;
+    let camYaw = 0, camPitch = 0.2, camDist = 11.5;
+    let targetYaw = 0, targetPitch = 0.2, targetDist = 11.5;
     let pointerX = 0, pointerY = 0;
     let dragging = false, lastX = 0, lastY = 0;
+    let userOrbited = false;
 
     renderer.domElement.addEventListener("pointerdown", (ev) => {
       dragging = true;
+      userOrbited = true;
       lastX = ev.clientX;
       lastY = ev.clientY;
     });
@@ -1193,12 +1385,12 @@
         const dy = ev.clientY - lastY;
         lastX = ev.clientX;
         lastY = ev.clientY;
-        targetYaw = THREE.MathUtils.clamp(targetYaw - dx * 0.0045, -0.78, 0.78);
-        targetPitch = THREE.MathUtils.clamp(targetPitch + dy * 0.0035, 0.04, 0.62);
+        targetYaw = THREE.MathUtils.clamp(targetYaw - dx * 0.0045, -1.1, 1.1);
+        targetPitch = THREE.MathUtils.clamp(targetPitch + dy * 0.0035, 0.02, 0.68);
       }
     });
     renderer.domElement.addEventListener("wheel", (ev) => {
-      targetDist = THREE.MathUtils.clamp(targetDist + ev.deltaY * 0.008, 9.8, 19.5);
+      targetDist = THREE.MathUtils.clamp(targetDist + ev.deltaY * 0.01, 8.2, 24.0);
     }, { passive: true });
 
     window.addEventListener("resize", () => {
@@ -1211,7 +1403,7 @@
     });
 
     // =========================================================================
-    // 3. STAGE STATE CONTROLLER & FRAME-RATE-INDEPENDENT 60FPS ANIMATION LOOP
+    // 3. 8-STAGE COSMIC CHOREOGRAPHY & 60FPS ANIMATION LOOP
     // =========================================================================
     let currentStage = "hearing";
     let stageEnteredAt = performance.now();
@@ -1223,17 +1415,15 @@
     }
 
     const STAGE_CAM = [
-      { yaw: -0.04, pitch: 0.22, dist: 12.6 }, // 1. ヒアリング（中央の1ブロックだけ・静かな弱い光）
-      { yaw:  0.06, pitch: 0.24, dist: 12.8 }, // 2. 要件定義（輪郭が目覚める）
-      { yaw:  0.00, pitch: 0.20, dist: 14.4 }, // 3. 探索（正立方体が奥から空間へ入る）
-      { yaw: -0.20, pitch: 0.23, dist: 13.0 }, // 4. 計画（使うキューブだけ前へ浮く）
-      { yaw:  0.14, pitch: 0.19, dist: 11.2 }, // 5. 構築（採用キューブが中央へ合体）
-      { yaw:  0.00, pitch: 0.25, dist: 11.6 }, // 6. レビュー（軌道検査スイープ）
-      { yaw: -0.10, pitch: 0.17, dist: 11.2 }, // 7. デバッグ（エメラルドレーザー走査）
-      { yaw:  0.04, pitch: 0.21, dist: 10.6 }, // 8. 完成（完成体モノリスへ寄り、光が最高潮）
+      { yaw: -0.04, pitch: 0.18, dist: 10.2 }, // 1. ヒアリング（核のクリスタルだけ・静かな近い距離）
+      { yaw:  0.08, pitch: 0.22, dist: 11.0 }, // 2. 要件定義（輪郭が目覚める）
+      { yaw:  0.00, pitch: 0.24, dist: 16.8 }, // 3. 探索（宇宙空間へワイドに引き、遠くから広場へ飛来！）
+      { yaw: -0.22, pitch: 0.24, dist: 14.2 }, // 4. 計画（広場で採用キューブが金色に浮く）
+      { yaw:  0.14, pitch: 0.18, dist: 10.8 }, // 5. 構築（中央クリスタルへ合体）
+      { yaw:  0.00, pitch: 0.24, dist: 11.4 }, // 6. レビュー（軌道スイープ検査）
+      { yaw: -0.10, pitch: 0.16, dist: 11.0 }, // 7. デバッグ（エメラルド走査）
+      { yaw:  0.04, pitch: 0.19, dist: 12.2 }, // 8. 完成（光の柱＋完成体モノリスを堂々と見せる）
     ];
-    let userOrbited = false;
-    renderer.domElement.addEventListener("pointerdown", () => { userOrbited = true; });
 
     function setStage(stageKey, customSub = null) {
       if (!STAGE_META[stageKey]) stageKey = "hearing";
@@ -1264,11 +1454,12 @@
 
     const tmpVec = new THREE.Vector3();
     const yAxis = new THREE.Vector3(0, 1, 0);
+    const midnightBlue = new THREE.Color(0x1e3a8a);
     const sapphireColor = new THREE.Color(0x38bdf8);
-    const violetColor = new THREE.Color(0x818cf8);
-    const goldColor = new THREE.Color(0xf59e0b);
+    const cosmicViolet = new THREE.Color(0x7c3aed);
+    const champagneGold = new THREE.Color(0xfcd34d);
     const emeraldColor = new THREE.Color(0x34d399);
-    const platinumColor = new THREE.Color(0xe2f8f3);
+    const platinumColor = new THREE.Color(0xf0fdf9);
     const clock = new THREE.Clock();
 
     function damp(cur, target, lambda, dt) {
@@ -1281,91 +1472,98 @@
       const t = clock.elapsedTime;
       const stSec = (performance.now() - stageEnteredAt) / 1000;
       const idx = STAGE_META[currentStage].idx;
+      const isExplore = idx === 2;
       const isDebug = idx === 6;
       const isDone = idx === 7;
 
-      // Dynamic cinema camera orbit (auto-sweeps gently in Review & Done; respects user drag)
-      const autoSweep = !userOrbited && (idx === 5 || isDone) ? Math.sin(t * (isDone ? 0.3 : 0.45)) * (isDone ? 0.22 : 0.32) : 0;
+      // Cinema Camera Orbit (gentle cosmic drift in Explore, orbital sweep in Review & Done)
+      const autoSweep = !userOrbited
+        ? (isExplore ? Math.sin(t * 0.25) * 0.18 : idx === 5 ? Math.sin(t * 0.42) * 0.34 : isDone ? Math.sin(t * 0.26) * 0.26 : 0)
+        : 0;
       const desiredYaw = targetYaw + autoSweep - pointerX * 0.14;
-      const desiredPitch = targetPitch + pointerY * 0.06 + Math.sin(t * 0.45) * 0.014;
-      camYaw = damp(camYaw, desiredYaw, 4.2, dt);
-      camPitch = damp(camPitch, desiredPitch, 4.2, dt);
-      camDist = damp(camDist, targetDist, 4.0, dt);
+      const desiredPitch = targetPitch + pointerY * 0.06 + Math.sin(t * 0.4) * 0.014;
+      camYaw = damp(camYaw, desiredYaw, 3.8, dt);
+      camPitch = damp(camPitch, desiredPitch, 3.8, dt);
+      camDist = damp(camDist, targetDist, 3.4, dt);
 
       camera.position.set(
         lookTarget.x + Math.sin(camYaw) * Math.cos(camPitch) * camDist,
-        lookTarget.y + Math.sin(camPitch) * camDist + 0.35,
+        lookTarget.y + Math.sin(camPitch) * camDist + 0.45,
         lookTarget.z + Math.cos(camYaw) * Math.cos(camPitch) * camDist
       );
       camera.lookAt(lookTarget);
 
-      // Dynamic 8-stage light intensity arc: quiet & dim in Hearing -> radiant crescendo in Build/Done!
-      const stageCol = isDone ? emeraldColor : isDebug ? emeraldColor : idx === 2 ? violetColor : sapphireColor;
-      const stageColB = isDone ? platinumColor : isDebug ? emeraldColor : idx === 4 ? goldColor : idx === 2 ? sapphireColor : violetColor;
+      // Rich Multi-Stop Filmic Palette per Stage
+      const colPrimary = [midnightBlue, sapphireColor, cosmicViolet, sapphireColor, sapphireColor, platinumColor, emeraldColor, emeraldColor][idx];
+      const colAccent  = [sapphireColor, sapphireColor, sapphireColor, champagneGold, champagneGold, sapphireColor, emeraldColor, champagneGold][idx];
 
-      const wantAurora = [0.14, 0.28, 0.62, 0.78, 1.05, 0.96, 1.05, 1.32][idx];
-      const wantVortex = [0.04, 0.12, 0.45, 0.58, 0.90, 0.50, 0.58, 0.42][idx];
-      const wantFloor  = [0.10, 0.22, 0.52, 0.68, 0.95, 0.88, 0.95, 1.18][idx];
-      const wantLight  = [1.4,  2.6,  4.8,  6.2,  9.2,  8.5,  9.0,  11.5][idx];
-      const wantBloom  = [0.36, 0.46, 0.64, 0.72, 0.86, 0.80, 0.84, 0.98][idx];
+      // Subtle starfield drift & brightness
+      starField.rotation.y = t * 0.012;
+      starUniforms.uTime.value = t;
+      starUniforms.uBoost.value = damp(starUniforms.uBoost.value, isExplore ? 1.0 : isDone ? 1.15 : idx === 0 ? 0.35 : 0.65, 3.5, dt);
+
+      // Light crescendo: truly quiet & dim in Hearing -> majestic radiant finale in Done!
+      const wantAurora = [0.10, 0.24, 0.72, 0.78, 1.05, 0.92, 1.02, 1.45][idx];
+      const wantVortex = [0.02, 0.08, 0.36, 0.48, 0.92, 0.45, 0.52, 0.38][idx];
+      const wantFloor  = [0.08, 0.18, 0.55, 0.68, 0.92, 0.85, 0.92, 1.25][idx];
+      const wantLight  = [1.4,  2.8,  5.5,  6.5,  9.5,  8.5,  9.2,  13.5][idx];
+      const wantBloom  = [0.30, 0.42, 0.64, 0.70, 0.84, 0.76, 0.82, 1.05][idx];
 
       auroraUniforms.uTime.value = t;
-      auroraUniforms.uColA.value.lerp(stageCol, 1 - Math.exp(-3.5 * dt));
-      auroraUniforms.uColB.value.lerp(stageColB, 1 - Math.exp(-3.5 * dt));
-      auroraUniforms.uIntensity.value = damp(auroraUniforms.uIntensity.value, wantAurora, 4.0, dt);
+      auroraUniforms.uColA.value.lerp(colPrimary, 1 - Math.exp(-3.2 * dt));
+      auroraUniforms.uColB.value.lerp(colAccent, 1 - Math.exp(-3.2 * dt));
+      auroraUniforms.uIntensity.value = damp(auroraUniforms.uIntensity.value, wantAurora, 3.8, dt);
 
       sparkUniforms.uTime.value = t;
-      sparkUniforms.uColor.value.lerp(isDone ? platinumColor : isDebug ? emeraldColor : idx === 4 ? goldColor : sapphireColor, 1 - Math.exp(-4.0 * dt));
+      sparkUniforms.uColorA.value.lerp(colPrimary, 1 - Math.exp(-3.5 * dt));
+      sparkUniforms.uColorB.value.lerp(colAccent, 1 - Math.exp(-3.5 * dt));
       sparkUniforms.uVortex.value = damp(sparkUniforms.uVortex.value, wantVortex, 3.8, dt);
+      sparkUniforms.uDone.value = damp(sparkUniforms.uDone.value, isDone ? 1.0 : 0.0, 3.2, dt);
 
-      // Stage-Transition Shockwave Ring & Bloom Pulse (subtle in Hearing)
-      const shockT = Math.min(stSec * 1.15, 1.0);
-      shockRing.scale.setScalar(0.6 + shockT * 9.5);
-      shockMat.color.copy(stageCol);
-      shockMat.opacity = idx > 0 && stSec < 0.9 ? Math.pow(1.0 - shockT, 1.8) * 0.68 : 0.0;
-      bloomPass.strength = damp(bloomPass.strength, idx > 0 && stSec < 0.35 ? wantBloom + 0.22 : wantBloom, 5.5, dt);
+      // Stage-Transition Shockwave Ring
+      const shockT = Math.min(stSec * 1.1, 1.0);
+      shockRing.scale.setScalar(0.6 + shockT * 12.0);
+      shockMat.color.copy(colAccent);
+      shockMat.opacity = idx > 0 && stSec < 0.95 ? Math.pow(1.0 - shockT, 1.7) * 0.72 : 0.0;
+      bloomPass.strength = damp(bloomPass.strength, idx > 0 && stSec < 0.35 ? wantBloom + 0.24 : wantBloom, 5.0, dt);
 
-      // Update reflective obsidian floor shader & core light
+      // Crystal Plaza Floor
       floorUniforms.uTime.value = t;
-      floorUniforms.uCoreColor.value.lerp(stageCol, 1 - Math.exp(-4 * dt));
-      floorUniforms.uEnergy.value = damp(floorUniforms.uEnergy.value, wantFloor, 4.5, dt);
-      coreLight.color.copy(floorUniforms.uCoreColor.value);
-      coreLight.intensity = damp(coreLight.intensity, wantLight, 4.5, dt);
+      floorUniforms.uCoreColor.value.lerp(colPrimary, 1 - Math.exp(-3.8 * dt));
+      floorUniforms.uAccentColor.value.lerp(colAccent, 1 - Math.exp(-3.8 * dt));
+      floorUniforms.uEnergy.value = damp(floorUniforms.uEnergy.value, wantFloor, 4.0, dt);
+      floorUniforms.uRadar.value = damp(floorUniforms.uRadar.value, isExplore ? 1.0 : 0.0, 4.5, dt);
+      floorUniforms.uDone.value = damp(floorUniforms.uDone.value, isDone ? 1.0 : 0.0, 3.5, dt);
 
-      // Central Hero Cube Core: quiet single dimly-lit crystal in Hearing -> fused radiant monolith in Done!
-      coreGroup.rotation.y += dt * (isDone ? 0.28 : idx >= 4 ? 0.42 : 0.14);
-      heartMesh.rotation.x = t * (idx === 0 ? 0.25 : 0.6);
-      heartMesh.rotation.y = -t * (idx === 0 ? 0.35 : 0.8);
-      heartMat.emissive.lerp(isDone || isDebug ? emeraldColor : sapphireColor, 1 - Math.exp(-5 * dt));
-      const wantHeartGlow = [0.45, 0.95, 1.5, 1.8, 2.5, 2.2, 2.4, 3.2][idx];
-      heartMat.emissiveIntensity = damp(heartMat.emissiveIntensity, wantHeartGlow + 0.3 * Math.sin(t * 2.4), 5.0, dt);
+      coreLight.color.lerp(isDone ? champagneGold : colPrimary, 1 - Math.exp(-4.0 * dt));
+      coreLight.intensity = damp(coreLight.intensity, wantLight, 4.0, dt);
 
-      // In Hearing (0), sub-cubes tuck cleanly inside as 1 quiet central block; expand & lock into matrix from Build->Done
-      const latticeSpread = [0.32, 0.72, 1.05, 1.08, 0.95, 0.95, 0.95, 0.78][idx];
-      const latticeScale  = [0.48, 0.64, 0.76, 0.82, 1.00, 1.00, 1.00, 1.08][idx];
-      const latticeEmiss  = [0.10, 0.22, 0.34, 0.44, 0.78, 0.72, 0.80, 1.05][idx];
-      coreSubCubes.forEach((sc) => {
-        const pulse = 1.0 + (idx === 0 ? 0.015 : 0.04) * Math.sin(t * 2.0 + sc.phase);
-        tmpVec.copy(sc.rest).multiplyScalar(latticeSpread * pulse);
-        sc.group.position.lerp(tmpVec, 1 - Math.exp(-5.0 * dt));
-        const s = damp(sc.group.scale.x, latticeScale, 5.0, dt);
-        sc.group.scale.setScalar(s);
-        sc.mat.emissive.lerp(isDone || isDebug ? emeraldColor : sapphireColor, 1 - Math.exp(-5 * dt));
-        sc.mat.emissiveIntensity = damp(sc.mat.emissiveIntensity, latticeEmiss, 5.0, dt);
-      });
+      // SOLO CRYSTAL CORE (核のクリスタル)
+      coreGroup.rotation.y += dt * (isDone ? 0.3 : idx >= 4 ? 0.42 : 0.14);
+      coreGroup.position.y = coreAnchor.y + Math.sin(t * 1.2) * 0.08;
+      seedMesh.rotation.x = t * (idx === 0 ? 0.25 : 0.7);
+      seedMesh.rotation.y = -t * (idx === 0 ? 0.35 : 0.9);
+      seedMat.emissive.lerp(isDone ? champagneGold : isDebug ? emeraldColor : sapphireColor, 1 - Math.exp(-4.5 * dt));
+      const wantSeedGlow = [0.45, 0.95, 1.55, 1.85, 2.6, 2.3, 2.5, 3.8][idx];
+      seedMat.emissiveIntensity = damp(seedMat.emissiveIntensity, wantSeedGlow + 0.28 * Math.sin(t * 2.5), 4.5, dt);
 
-      // Review & Requirements Titanium Gimbal Rings
-      const wantGimbal = idx === 5 ? 0.9 : idx === 1 ? 0.25 : 0.0;
-      gimbalMatA.opacity = damp(gimbalMatA.opacity, wantGimbal, 5.5, dt);
-      gimbalMatB.opacity = damp(gimbalMatB.opacity, wantGimbal * 0.78, 5.5, dt);
-      gimbalA.rotation.x = t * 0.95;
-      gimbalA.rotation.y = t * 0.62;
-      gimbalB.rotation.y = -t * 0.85;
-      gimbalB.rotation.z = t * 0.48;
+      crystalMat.emissive.lerp(isDone ? emeraldColor : colPrimary, 1 - Math.exp(-4.0 * dt));
+      crystalMat.emissiveIntensity = damp(crystalMat.emissiveIntensity, [0.10, 0.22, 0.35, 0.42, 0.65, 0.58, 0.65, 1.05][idx], 4.0, dt);
+      crystalEdgeMat.color.lerp(isDone ? champagneGold : colAccent, 1 - Math.exp(-4.0 * dt));
+      crystalEdgeMat.opacity = damp(crystalEdgeMat.opacity, [0.32, 0.52, 0.65, 0.72, 0.85, 0.82, 0.85, 1.0][idx], 4.5, dt);
 
-      // Debug Volumetric Laser Disc & Crimson -> Emerald Anomaly Purge
-      debugDiscMat.opacity = damp(debugDiscMat.opacity, isDebug ? 0.62 : 0.0, 6.0, dt);
-      debugDisc.position.y = Math.sin(t * 2.4) * 1.18;
+      // Gimbal Rings (Requirements & Review)
+      const wantGimbal = idx === 5 ? 0.92 : idx === 1 ? 0.28 : 0.0;
+      gimbalMatA.opacity = damp(gimbalMatA.opacity, wantGimbal, 5.0, dt);
+      gimbalMatB.opacity = damp(gimbalMatB.opacity, wantGimbal * 0.8, 5.0, dt);
+      gimbalA.rotation.x = t * 0.92;
+      gimbalA.rotation.y = t * 0.60;
+      gimbalB.rotation.y = -t * 0.82;
+      gimbalB.rotation.z = t * 0.46;
+
+      // Debug Laser Disc & Anomaly Purge
+      debugDiscMat.opacity = damp(debugDiscMat.opacity, isDebug ? 0.68 : 0.0, 5.5, dt);
+      debugDisc.position.y = Math.sin(t * 2.4) * 1.35;
       bugNodes.forEach((bn, bi) => {
         if (!isDebug) {
           bn.material.opacity = damp(bn.material.opacity, 0.0, 8.0, dt);
@@ -1375,77 +1573,90 @@
         const isRed = cycle < 0.42;
         bn.material.color.setHex(isRed ? 0xf43f5e : 0x34d399);
         bn.material.emissive.setHex(isRed ? 0xf43f5e : 0x34d399);
-        bn.material.opacity = isRed ? 0.96 : Math.max(0.0, 0.85 - (cycle - 0.42) * 1.6);
-        bn.scale.setScalar(isRed ? 1.0 + Math.sin(t * 15.0) * 0.22 : 0.65);
+        bn.material.opacity = isRed ? 0.98 : Math.max(0.0, 0.85 - (cycle - 0.42) * 1.6);
+        bn.scale.setScalar(isRed ? 1.0 + Math.sin(t * 15.0) * 0.24 : 0.65);
       });
 
-      // Animate all Pure Equilateral 3D Cubes (Zero Threads!)
+      // Stage 8 (Done): Celestial Light Pillar & Golden Crown Ring!
+      pillarUniforms.uTime.value = t;
+      pillarUniforms.uOpacity.value = damp(pillarUniforms.uOpacity.value, isDone ? 1.0 : 0.0, 3.0, dt);
+      crownMat.opacity = damp(crownMat.opacity, isDone ? 0.92 : 0.0, 3.5, dt);
+      crownRing.scale.setScalar(1.0 + Math.sin(t * 1.8) * 0.03);
+
+      // Animate Luxury Artifact Cubes: Deep-Space Discovery -> Flight to Crystal Plaza -> Curation -> Docking -> Fused Finale!
       partModules.forEach((m) => {
+        m.innerPrism.rotation.x = t * 1.1 + m.phase;
+        m.innerPrism.rotation.y = t * 1.4 + m.phase;
+
         let targetPos = m.homePos;
         let targetScale = 1.0;
-        let targetGlassOp = 0.86;
+        let targetGlassOp = 0.80;
         let targetLabelOp = 0.96;
         let targetRotY = m.homeRotY;
-        let bobY = Math.sin(t * 1.5 + m.phase) * 0.045;
+        let bobY = Math.sin(t * 1.4 + m.phase) * 0.06;
 
         if (idx <= 1) {
-          // Hearing & Requirements: no floating parts yet (only the quiet central block!)
-          targetPos = m.spawnPos;
-          targetScale = 0.4;
+          // Hearing & Requirements: ZERO blocks visible! Solo crystal core only!
+          targetPos = m.cosmosPos;
+          targetScale = 0.2;
           targetGlassOp = 0.0;
           targetLabelOp = 0.0;
           bobY = 0;
-        } else if (idx === 2) {
-          // Explore: equilateral cubes fly in cleanly from deep back into space
-          const arrived = stSec > m.order;
-          targetPos = arrived ? m.homePos : m.spawnPos;
-          targetScale = arrived ? 1.0 : 0.35;
-          targetGlassOp = arrived ? 0.86 : 0.0;
-          targetLabelOp = arrived ? 0.96 : 0.0;
-          m.barMat.emissiveIntensity = arrived ? 2.0 : 0.1;
+        } else if (isExplore) {
+          // Explore: Ignite far out in the cosmos (discovery flare!) -> sweep into the Crystal Plaza!
+          const discovered = stSec > m.discoverAt;
+          const flyingIn = stSec > m.flyAt;
+          targetPos = flyingIn ? m.homePos : m.cosmosPos;
+          targetScale = flyingIn ? 1.0 : discovered ? 0.85 : 0.15;
+          targetGlassOp = discovered ? 0.82 : 0.0;
+          targetLabelOp = flyingIn ? 0.96 : discovered ? 0.7 : 0.0;
+          m.innerMat.emissive.setHex(m.catColor);
+          m.innerMat.emissiveIntensity = !flyingIn && discovered ? 4.2 : 2.2;
         } else if (idx === 3) {
-          // Plan: adopted cubes glow & float forward; unused stay dimmed behind
+          // Plan: Adopted cubes shine warm champagne-gold & step forward; unused stay back in outer plaza
           targetPos = m.planPos;
           targetScale = m.keep ? 1.06 : 0.88;
-          targetGlassOp = m.keep ? 0.92 : 0.28;
-          targetLabelOp = m.keep ? 1.0 : 0.42;
-          m.barMat.emissiveIntensity = m.keep ? 2.6 : 0.04;
+          targetGlassOp = m.keep ? 0.88 : 0.28;
+          targetLabelOp = m.keep ? 1.0 : 0.44;
+          m.innerMat.emissive.lerp(m.keep ? champagneGold : midnightBlue, 1 - Math.exp(-5 * dt));
+          m.innerMat.emissiveIntensity = m.keep ? 3.0 : 0.05;
         } else {
           // Build (4) / Review (5) / Debug (6) / Done (7):
-          // Adopted cubes dock directly onto the central cube; unused cubes stay quietly in the back!
+          // Adopted cubes dock directly onto the Crystal Core; unused cubes remain quietly in the outer Crystal Plaza!
           if (m.keep) {
-            const tighten = isDone ? 0.82 : 1.0;
+            const tighten = isDone ? 0.84 : 1.0;
             const rotOff = m.slotOffset.clone().multiplyScalar(tighten).applyAxisAngle(yAxis, coreGroup.rotation.y);
-            targetPos = coreAnchor.clone().add(rotOff);
-            targetScale = isDone ? 0.76 : 0.72;
-            targetGlassOp = 0.94;
-            targetLabelOp = isDone ? 0.82 : 0.94;
+            targetPos = coreGroup.position.clone().add(rotOff);
+            targetScale = isDone ? 0.74 : 0.70;
+            targetGlassOp = 0.88;
+            targetLabelOp = isDone ? 0.75 : 0.92;
             targetRotY = coreGroup.rotation.y;
-            bobY = isDone ? Math.sin(t * 1.4) * 0.02 : Math.sin(t * 2.2 + m.phase) * 0.02;
-            m.barMat.emissiveIntensity = isDone ? 3.0 : idx === 6 ? 2.5 : 2.2;
+            bobY = 0;
+            m.innerMat.emissive.lerp(isDone ? champagneGold : isDebug ? emeraldColor : sapphireColor, 1 - Math.exp(-4.5 * dt));
+            m.innerMat.emissiveIntensity = isDone ? 3.6 : 2.4;
           } else {
             targetPos = m.homePos;
-            targetScale = 0.9;
-            targetGlassOp = isDone ? 0.22 : 0.34;
-            targetLabelOp = isDone ? 0.36 : 0.56;
+            targetScale = 0.88;
+            targetGlassOp = isDone ? 0.18 : 0.30;
+            targetLabelOp = isDone ? 0.32 : 0.52;
             targetRotY = m.homeRotY;
-            bobY = Math.sin(t * 1.1 + m.phase) * 0.015;
-            m.barMat.emissiveIntensity = 0.04;
+            bobY = Math.sin(t * 1.0 + m.phase) * 0.02;
+            m.innerMat.emissiveIntensity = 0.03;
           }
         }
 
-        const posLambda = idx === 4 || isDone ? 4.4 : 6.2;
+        const posLambda = isExplore ? 3.2 : idx === 4 || isDone ? 4.2 : 5.5;
         tmpVec.copy(targetPos);
         tmpVec.y += bobY;
         m.group.position.lerp(tmpVec, 1 - Math.exp(-posLambda * dt));
 
-        const s = damp(m.group.scale.x, targetScale, 6.0, dt);
+        const s = damp(m.group.scale.x, targetScale, 5.5, dt);
         m.group.scale.setScalar(s);
-        m.group.rotation.y = damp(m.group.rotation.y, targetRotY, 6.0, dt);
-        m.glassMat.opacity = damp(m.glassMat.opacity, targetGlassOp, 6.0, dt);
-        m.barMat.opacity = damp(m.barMat.opacity, targetGlassOp, 6.0, dt);
-        m.edgeMat.opacity = damp(m.edgeMat.opacity, targetGlassOp * 0.85, 6.0, dt);
-        m.labelMat.opacity = damp(m.labelMat.opacity, targetLabelOp, 6.0, dt);
+        m.group.rotation.y = damp(m.group.rotation.y, targetRotY, 5.5, dt);
+        m.glassMat.opacity = damp(m.glassMat.opacity, targetGlassOp, 5.5, dt);
+        m.innerMat.opacity = damp(m.innerMat.opacity, targetGlassOp, 5.5, dt);
+        m.edgeMat.opacity = damp(m.edgeMat.opacity, targetGlassOp * 0.85, 5.5, dt);
+        m.labelMat.opacity = damp(m.labelMat.opacity, targetLabelOp, 5.5, dt);
       });
 
       composer.render();
