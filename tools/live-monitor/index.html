@@ -338,7 +338,15 @@
       <label for="aiProvider">AIプロバイダ</label>
       <select id="aiProvider">
         <option value="gemini">Google Gemini（無料枠あり・おすすめ）</option>
-        <option value="openai">OpenAI（GPT-4.1 mini）</option>
+        <option value="openai">OpenAI</option>
+      </select>
+      <label for="aiModel">使用モデル</label>
+      <select id="aiModel">
+        <option value="gemini-2.5-flash">gemini-2.5-flash（高速・無料枠おすすめ）</option>
+        <option value="gemini-2.5-pro">gemini-2.5-pro（高精度・設計/構築向け）</option>
+        <option value="gemini-2.0-flash">gemini-2.0-flash（軽量）</option>
+        <option value="gpt-4.1-mini">gpt-4.1-mini（OpenAI 標準）</option>
+        <option value="gpt-4.1">gpt-4.1（OpenAI 高精度）</option>
       </select>
       <label for="aiApiKey">APIキー</label>
       <input type="password" id="aiApiKey" placeholder="AIza... または sk-..." autocomplete="off">
@@ -775,23 +783,26 @@
 
     function getSavedKey() {
       try {
+        const provider = localStorage.getItem("agente_ai_provider") || "gemini";
+        const defaultModel = provider === "openai" ? "gpt-4.1-mini" : "gemini-2.5-flash";
         return {
-          provider: localStorage.getItem("agente_ai_provider") || "gemini",
+          provider,
+          model: localStorage.getItem("agente_ai_model") || defaultModel,
           key: (localStorage.getItem("agente_ai_key") || "").trim(),
         };
       } catch (_) {
-        return { provider: "gemini", key: "" };
+        return { provider: "gemini", model: "gemini-2.5-flash", key: "" };
       }
     }
 
     function refreshKeyBadge() {
       const btn = document.getElementById("btnKeySettings");
-      const { provider, key } = getSavedKey();
+      const { model, key } = getSavedKey();
       if (liveBackendAvailable) {
         btn.textContent = "✓ ローカルAI接続中";
         btn.classList.add("ready");
       } else if (key) {
-        btn.textContent = provider === "openai" ? "✓ OpenAI接続中" : "✓ Gemini接続中";
+        btn.textContent = `✓ ${model}`;
         btn.classList.add("ready");
       } else {
         btn.textContent = "⚙ AIキー設定";
@@ -799,7 +810,7 @@
       }
     }
 
-    async function callDirectBrowserAI(text, provider, apiKey) {
+    async function callDirectBrowserAI(text, provider, model, apiKey) {
       if (provider === "openai") {
         const msgs = [{ role: "system", content: SYS_PROMPT }];
         chatHistory.slice(-10).forEach((t) => msgs.push({ role: t.role === "user" ? "user" : "assistant", content: t.text }));
@@ -807,7 +818,7 @@
         const r = await fetch("https://api.openai.com/v1/chat/completions", {
           method: "POST",
           headers: { "Content-Type": "application/json", Authorization: `Bearer ${apiKey}` },
-          body: JSON.stringify({ model: "gpt-4.1-mini", messages: msgs }),
+          body: JSON.stringify({ model: model || "gpt-4.1-mini", messages: msgs }),
         });
         const d = await r.json();
         if (!r.ok) throw new Error((d.error && d.error.message) || `OpenAI HTTP ${r.status}`);
@@ -819,7 +830,8 @@
         parts: [{ text: t.text }],
       }));
       contents.push({ role: "user", parts: [{ text }] });
-      const url = "https://generativelanguage.googleapis.com/v1beta/models/gemini-2.5-flash:generateContent";
+      const gemModel = encodeURIComponent(model || "gemini-2.5-flash");
+      const url = `https://generativelanguage.googleapis.com/v1beta/models/${gemModel}:generateContent`;
       const r = await fetch(url, {
         method: "POST",
         headers: { "Content-Type": "application/json", "x-goog-api-key": apiKey },
@@ -856,7 +868,7 @@
       }
 
       // 2. Direct browser AI call (GitHub Pages / any external browser on any PC!)
-      const { provider, key } = getSavedKey();
+      const { provider, model, key } = getSavedKey();
       if (key) {
         const isBuild = /進め|作っ|構築|実装|直し|修正|検証|テスト|おｋ|おk|はい|ご|^go$|^ok$/i.test(text);
         setStage(isBuild ? "running" : "thinking", {
@@ -864,7 +876,7 @@
           title: isBuild ? "0から構築・生成中" : "探索・要件整理中",
         });
         try {
-          const reply = await callDirectBrowserAI(text, provider, key);
+          const reply = await callDirectBrowserAI(text, provider, model, key);
           chatHistory.push({ role: "user", text });
           chatHistory.push({ role: "ai", text: reply });
           if (isBuild) {
@@ -896,21 +908,28 @@
 
     // Key settings modal wiring
     const keyModal = document.getElementById("keyModal");
+    const aiProviderEl = document.getElementById("aiProvider");
+    const aiModelEl = document.getElementById("aiModel");
+    aiProviderEl.addEventListener("change", () => {
+      aiModelEl.value = aiProviderEl.value === "openai" ? "gpt-4.1-mini" : "gemini-2.5-flash";
+    });
     document.getElementById("btnKeySettings").addEventListener("click", () => {
-      const { provider, key } = getSavedKey();
-      document.getElementById("aiProvider").value = provider;
+      const { provider, model, key } = getSavedKey();
+      aiProviderEl.value = provider;
+      aiModelEl.value = model;
       document.getElementById("aiApiKey").value = key;
       keyModal.classList.add("open");
     });
     document.getElementById("btnCloseKey").addEventListener("click", () => keyModal.classList.remove("open"));
     document.getElementById("btnSaveKey").addEventListener("click", () => {
       try {
-        localStorage.setItem("agente_ai_provider", document.getElementById("aiProvider").value);
+        localStorage.setItem("agente_ai_provider", aiProviderEl.value);
+        localStorage.setItem("agente_ai_model", aiModelEl.value);
         localStorage.setItem("agente_ai_key", document.getElementById("aiApiKey").value.trim());
       } catch (_) {}
       refreshKeyBadge();
       keyModal.classList.remove("open");
-      addMsg("ai", "APIキーをこのブラウザ内へ保存しました。このまま普通にチャットできます。");
+      addMsg("ai", `${aiModelEl.value} の設定を保存しました。このまま普通にチャットできます。`);
     });
     document.getElementById("btnClearKey").addEventListener("click", () => {
       try {
