@@ -3,87 +3,220 @@
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
-  <title>AGENTE // 5-STAGE WEBGL STUDIO</title>
+  <title>AGENTE STUDIO // 7-STAGE 3D WORKBENCH</title>
   <script src="https://accounts.google.com/gsi/client" async defer></script>
   <style>
-    :root { --accent: #38bdf8; }
+    :root {
+      --bg: #05070c;
+      --panel: rgba(10, 14, 24, 0.78);
+      --border: rgba(148, 163, 184, 0.16);
+      --border-hi: rgba(96, 165, 250, 0.55);
+      --accent: #38bdf8;
+      --accent-soft: rgba(56, 189, 248, 0.16);
+      --emerald: #34d399;
+      --text: #f1f5f9;
+      --muted: #94a3b8;
+    }
     * { box-sizing: border-box; }
     html, body {
       margin: 0;
       width: 100%;
       height: 100%;
       overflow: hidden;
-      background: #02040a;
-      color: #f8fafc;
-      font-family: "Yu Gothic UI", "Meiryo UI", "Hiragino Kaku Gothic ProN", system-ui, sans-serif;
+      background: var(--bg);
+      color: var(--text);
+      font-family: "Inter", "Yu Gothic UI", "Hiragino Kaku Gothic ProN", "Meiryo UI", system-ui, sans-serif;
       -webkit-font-smoothing: antialiased;
     }
 
-    #glCanvas {
+    /* Full-bleed 3D canvas */
+    #stage3d {
       position: fixed;
       inset: 0;
       width: 100%;
       height: 100%;
-      display: block;
       z-index: 0;
+      background: radial-gradient(circle at 66% 52%, #0c162b 0%, #05070c 62%, #030408 100%);
     }
 
-    .chat-reopen {
-      position: fixed;
-      top: 18px;
-      left: 18px;
-      z-index: 7;
-      border: 1px solid rgba(148, 163, 184, 0.28);
-      background: rgba(8, 14, 28, 0.72);
-      color: #f1f5f9;
-      padding: 7px 14px;
-      border-radius: 999px;
-      font-size: 12px;
-      font-weight: 700;
-      font-family: inherit;
-      cursor: pointer;
-      backdrop-filter: blur(10px);
-      opacity: 0;
-      pointer-events: none;
-      transition: opacity 0.35s ease;
-    }
-    body.stage-focus .chat-reopen { opacity: 0.94; pointer-events: auto; }
-
-    .chat-stage {
+    /* Top 7-Stage Pipeline Bar */
+    .topbar {
       position: fixed;
       top: 0;
       left: 0;
-      bottom: 0;
-      width: min(430px, 92vw);
-      z-index: 5;
-      display: flex;
-      flex-direction: column;
-      padding: 22px 20px 18px;
-      background: linear-gradient(90deg, rgba(2, 5, 14, 0.90) 0%, rgba(2, 5, 14, 0.64) 80%, rgba(2, 5, 14, 0) 100%);
-      transition: transform 0.8s cubic-bezier(0.22, 1, 0.36, 1), opacity 0.55s ease;
-    }
-    body.stage-focus .chat-stage {
-      transform: translateX(-104%);
-      opacity: 0;
-      pointer-events: none;
-    }
-
-    .chat-brand {
+      right: 0;
+      height: 68px;
+      z-index: 10;
       display: flex;
       align-items: center;
-      gap: 10px;
-      margin-bottom: 16px;
-      font-size: 11.5px;
-      font-weight: 800;
-      letter-spacing: 0.2em;
-      color: rgba(241, 245, 249, 0.86);
+      justify-content: space-between;
+      padding: 0 22px;
+      background: linear-gradient(180deg, rgba(5, 7, 12, 0.92) 0%, rgba(5, 7, 12, 0.55) 75%, transparent 100%);
+      pointer-events: none;
     }
-    .conn-dot {
+    .topbar > * { pointer-events: auto; }
+
+    .brand-spacer { width: 170px; display: flex; align-items: center; gap: 8px; }
+    .brand-dot {
       width: 8px;
       height: 8px;
       border-radius: 50%;
       background: var(--accent);
       box-shadow: 0 0 12px var(--accent);
+    }
+    .brand-name {
+      font-size: 12px;
+      font-weight: 700;
+      letter-spacing: 0.18em;
+      color: rgba(226, 232, 240, 0.85);
+    }
+
+    .pipeline {
+      display: flex;
+      align-items: center;
+      gap: 0;
+      padding: 6px 10px;
+      border-radius: 14px;
+      background: rgba(8, 12, 22, 0.62);
+      border: 1px solid rgba(148, 163, 184, 0.12);
+      backdrop-filter: blur(14px);
+    }
+    .step-btn {
+      position: relative;
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+      gap: 5px;
+      background: transparent;
+      border: 1px solid transparent;
+      color: var(--muted);
+      padding: 6px 14px;
+      border-radius: 10px;
+      cursor: pointer;
+      font-family: inherit;
+      transition: all 0.25s ease;
+      min-width: 78px;
+    }
+    .step-btn:hover { color: #e2e8f0; background: rgba(148, 163, 184, 0.08); }
+    .step-label { font-size: 11.5px; font-weight: 600; letter-spacing: 0.04em; white-space: nowrap; }
+    .step-num {
+      width: 20px;
+      height: 20px;
+      border-radius: 50%;
+      border: 1px solid rgba(148, 163, 184, 0.32);
+      background: rgba(15, 23, 42, 0.85);
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      font-size: 10px;
+      font-weight: 700;
+      color: #94a3b8;
+      transition: all 0.25s ease;
+    }
+    .step-conn {
+      width: 20px;
+      height: 1px;
+      background: rgba(148, 163, 184, 0.22);
+      margin-top: 18px;
+      transition: background 0.3s ease, box-shadow 0.3s ease;
+    }
+    .step-conn.passed {
+      background: var(--accent);
+      box-shadow: 0 0 8px rgba(56, 189, 248, 0.65);
+    }
+    .step-btn.passed .step-label { color: rgba(226, 232, 240, 0.82); }
+    .step-btn.passed .step-num {
+      border-color: rgba(56, 189, 248, 0.6);
+      color: #bae6fd;
+      background: rgba(56, 189, 248, 0.16);
+    }
+    .step-btn.active {
+      color: #ffffff;
+      border-color: rgba(56, 189, 248, 0.52);
+      background: linear-gradient(180deg, rgba(56, 189, 248, 0.2) 0%, rgba(15, 23, 42, 0.72) 100%);
+      box-shadow: 0 0 22px rgba(56, 189, 248, 0.22), inset 0 1px 0 rgba(255, 255, 255, 0.12);
+    }
+    .step-btn.active .step-num {
+      border-color: #7dd3fc;
+      background: #38bdf8;
+      color: #020617;
+      box-shadow: 0 0 12px rgba(56, 189, 248, 0.85);
+    }
+    .step-btn[data-stage="debug"].active {
+      border-color: rgba(52, 211, 153, 0.58);
+      background: linear-gradient(180deg, rgba(52, 211, 153, 0.22) 0%, rgba(15, 23, 42, 0.72) 100%);
+      box-shadow: 0 0 22px rgba(52, 211, 153, 0.22);
+    }
+    .step-btn[data-stage="debug"].active .step-num {
+      border-color: #6ee7b7;
+      background: #34d399;
+      box-shadow: 0 0 12px rgba(52, 211, 153, 0.85);
+    }
+
+    .top-actions {
+      width: 170px;
+      display: flex;
+      justify-content: flex-end;
+      gap: 8px;
+    }
+    .key-btn {
+      border: 1px solid rgba(148, 163, 184, 0.24);
+      background: rgba(10, 15, 28, 0.78);
+      color: #e2e8f0;
+      padding: 7px 13px;
+      border-radius: 10px;
+      font-size: 11.5px;
+      font-weight: 700;
+      font-family: inherit;
+      cursor: pointer;
+      backdrop-filter: blur(12px);
+      white-space: nowrap;
+      transition: all 0.2s ease;
+    }
+    .key-btn:hover { border-color: var(--accent); color: #fff; }
+    .key-btn.ready { border-color: rgba(52, 211, 153, 0.55); color: #6ee7b7; }
+
+    /* Left Glass Chat Column (Design F style) */
+    .chat-stage {
+      position: fixed;
+      top: 78px;
+      left: 18px;
+      bottom: 18px;
+      width: min(370px, 32vw);
+      min-width: 290px;
+      z-index: 6;
+      display: flex;
+      flex-direction: column;
+      background: var(--panel);
+      border: 1px solid var(--border);
+      border-radius: 16px;
+      backdrop-filter: blur(18px);
+      box-shadow: 0 20px 50px rgba(0, 0, 0, 0.55), inset 0 1px 0 rgba(255, 255, 255, 0.06);
+      overflow: hidden;
+      transition: border-color 0.2s ease;
+    }
+    .chat-stage.drag-over {
+      border-color: var(--accent);
+      box-shadow: 0 0 0 2px rgba(56, 189, 248, 0.35), 0 20px 50px rgba(0, 0, 0, 0.6);
+    }
+    .chat-head {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      padding: 13px 16px;
+      border-bottom: 1px solid rgba(148, 163, 184, 0.12);
+      font-size: 12.5px;
+      font-weight: 700;
+      color: #e2e8f0;
+    }
+    .chat-head-stage {
+      font-size: 11px;
+      font-weight: 600;
+      color: #7dd3fc;
+      background: rgba(56, 189, 248, 0.12);
+      border: 1px solid rgba(56, 189, 248, 0.28);
+      padding: 3px 9px;
+      border-radius: 999px;
     }
 
     .chat-log {
@@ -91,273 +224,61 @@
       overflow-y: auto;
       display: flex;
       flex-direction: column;
-      gap: 13px;
-      padding-right: 8px;
-      scrollbar-width: none;
+      gap: 12px;
+      padding: 14px 15px;
+      scrollbar-width: thin;
+      scrollbar-color: rgba(148, 163, 184, 0.22) transparent;
     }
-    .chat-log::-webkit-scrollbar { display: none; }
-
     .msg {
       max-width: 92%;
-      font-size: 13.5px;
-      line-height: 1.6;
+      font-size: 13px;
+      line-height: 1.62;
       white-space: pre-wrap;
       word-break: break-word;
-      animation: msgIn 0.35s cubic-bezier(0.22, 1, 0.36, 1) forwards;
+      animation: msgIn 0.28s cubic-bezier(0.22, 1, 0.36, 1) forwards;
     }
     @keyframes msgIn {
-      from { opacity: 0; transform: translateY(8px); }
+      from { opacity: 0; transform: translateY(6px); }
       to   { opacity: 1; transform: translateY(0); }
     }
     .msg-user {
       align-self: flex-end;
-      color: #fff;
+      color: #f8fafc;
       background: rgba(56, 189, 248, 0.16);
       border: 1px solid rgba(56, 189, 248, 0.34);
-      padding: 8px 13px;
-      border-radius: 14px 14px 4px 14px;
+      padding: 8px 12px;
+      border-radius: 13px 13px 4px 13px;
     }
     .msg-ai {
       align-self: flex-start;
       color: rgba(241, 245, 249, 0.94);
-      padding: 3px 2px;
-      text-shadow: 0 1px 12px rgba(0, 0, 0, 0.8);
-    }
-    .msg-ai .rec { display: block; margin-top: 4px; font-size: 12px; color: #7dd3fc; }
-
-    .quick-chips { display: flex; gap: 6px; flex-wrap: wrap; margin-top: 8px; }
-    .quick-chip {
-      border: 1px solid rgba(56, 189, 248, 0.32);
-      background: rgba(56, 189, 248, 0.1);
-      color: #bae6fd;
-      padding: 5px 11px;
-      border-radius: 999px;
-      font-size: 11.5px;
-      font-weight: 600;
-      font-family: inherit;
-      cursor: pointer;
-    }
-    .quick-chip:hover { background: rgba(56, 189, 248, 0.25); color: #fff; }
-
-    .chat-input-row {
-      display: flex;
-      align-items: flex-end;
-      gap: 8px;
-      margin-top: 10px;
-      padding-top: 10px;
-      border-top: 1px solid rgba(148, 163, 184, 0.14);
-    }
-    .chat-input {
-      flex: 1;
-      background: rgba(15, 23, 42, 0.72);
-      border: 1px solid rgba(148, 163, 184, 0.24);
-      border-radius: 16px;
-      padding: 9px 14px;
-      color: #fff;
-      font-size: 13px;
-      line-height: 1.5;
-      font-family: inherit;
-      outline: none;
-      resize: none;
-      min-height: 38px;
-      max-height: 140px;
-      overflow-y: auto;
-    }
-    .chat-input:focus { border-color: var(--accent); }
-    .send-btn {
-      border: none;
-      background: var(--accent);
-      color: #02040a;
-      font-weight: 800;
-      font-size: 12.5px;
-      height: 38px;
-      padding: 0 17px;
-      border-radius: 999px;
-      cursor: pointer;
-      font-family: inherit;
-      flex-shrink: 0;
-    }
-
-    /* Minimal floating stage caption (zero cards) */
-    .stage-readout {
-      position: fixed;
-      left: 50%;
-      bottom: 66px;
-      transform: translateX(-50%);
-      text-align: center;
-      pointer-events: none;
-      z-index: 3;
-      transition: opacity 0.6s ease;
-    }
-    .stage-tag {
-      font-size: 11px;
-      font-weight: 800;
-      letter-spacing: 0.28em;
-      text-transform: uppercase;
-      color: var(--accent);
-      text-shadow: 0 0 18px var(--accent);
-    }
-    .stage-title {
-      font-size: 22px;
-      font-weight: 800;
-      letter-spacing: 0.06em;
-      margin-top: 5px;
-      color: #fff;
-      text-shadow: 0 2px 24px rgba(0, 0, 0, 0.9);
-    }
-    .stage-sub {
-      font-size: 12.5px;
-      color: rgba(203, 213, 225, 0.85);
-      margin-top: 4px;
-      text-shadow: 0 1px 12px rgba(0, 0, 0, 0.9);
-    }
-    .stage-done-action {
-      margin-top: 14px;
-      pointer-events: auto;
-      opacity: 0;
-      transform: translateY(8px);
-      transition: all 0.5s ease;
-    }
-    .stage-done-action.visible { opacity: 1; transform: translateY(0); }
-    .pill-cta {
-      display: inline-flex;
-      align-items: center;
-      gap: 8px;
-      background: rgba(52, 211, 153, 0.2);
-      border: 1px solid rgba(52, 211, 153, 0.65);
-      color: #ecfdf5;
-      padding: 8px 20px;
-      border-radius: 999px;
-      font-size: 12.5px;
-      font-weight: 700;
-      cursor: pointer;
-      font-family: inherit;
-      backdrop-filter: blur(12px);
-      box-shadow: 0 0 26px rgba(52, 211, 153, 0.3);
-    }
-
-    /* Whisper-quiet bottom stage switcher */
-    .dock {
-      position: fixed;
-      left: 50%;
-      bottom: 16px;
-      transform: translateX(-50%);
-      display: flex;
-      gap: 6px;
-      z-index: 6;
-      opacity: 0.52;
-      transition: opacity 0.25s;
-      flex-wrap: wrap;
-      justify-content: center;
-    }
-    .dock:hover { opacity: 1; }
-    .dock button {
-      border: none;
-      background: rgba(255, 255, 255, 0.08);
-      color: #e2e8f0;
-      padding: 6px 12px;
-      border-radius: 999px;
-      font-size: 11px;
-      font-weight: 700;
-      font-family: inherit;
-      cursor: pointer;
-      backdrop-filter: blur(8px);
-      white-space: nowrap;
-    }
-    .dock button.active {
-      background: var(--accent);
-      color: #02040a;
-      box-shadow: 0 0 16px var(--accent);
-    }
-    .key-btn {
-      position: fixed;
-      top: 18px;
-      right: 18px;
-      z-index: 7;
-      border: 1px solid rgba(148, 163, 184, 0.28);
-      background: rgba(8, 14, 28, 0.72);
-      color: #e2e8f0;
-      padding: 7px 14px;
-      border-radius: 999px;
-      font-size: 11.5px;
-      font-weight: 700;
-      font-family: inherit;
-      cursor: pointer;
-      backdrop-filter: blur(10px);
-    }
-    .key-btn.ready { border-color: rgba(52, 211, 153, 0.55); color: #6ee7b7; }
-    .key-modal {
-      position: fixed;
-      inset: 0;
-      z-index: 20;
-      background: rgba(2, 5, 14, 0.76);
-      backdrop-filter: blur(10px);
-      display: none;
-      align-items: center;
-      justify-content: center;
-      padding: 20px;
-    }
-    .key-modal.open { display: flex; }
-    .key-box {
-      width: min(440px, 94vw);
-      background: #0b1326;
-      border: 1px solid rgba(148, 163, 184, 0.24);
-      border-radius: 16px;
-      padding: 22px 24px;
-      color: #f1f5f9;
-      box-shadow: 0 24px 60px rgba(0, 0, 0, 0.65);
-    }
-    .key-box h3 { margin: 0 0 8px; font-size: 16px; }
-    .key-box p { margin: 0 0 14px; font-size: 12.5px; color: #94a3b8; line-height: 1.6; }
-    .key-box label { display: block; font-size: 12px; font-weight: 700; color: #cbd5e1; margin: 10px 0 4px; }
-    .key-box select, .key-box input {
-      width: 100%;
-      background: rgba(15, 23, 42, 0.85);
-      border: 1px solid rgba(148, 163, 184, 0.28);
-      border-radius: 8px;
+      background: rgba(15, 23, 42, 0.62);
+      border: 1px solid rgba(148, 163, 184, 0.14);
       padding: 9px 12px;
-      color: #fff;
-      font-size: 13px;
-      font-family: inherit;
+      border-radius: 13px 13px 13px 4px;
     }
-    .key-actions { display: flex; justify-content: flex-end; gap: 8px; margin-top: 16px; }
-    .key-actions button {
-      border: 1px solid rgba(148, 163, 184, 0.28);
-      background: rgba(15, 23, 42, 0.8);
-      color: #e2e8f0;
-      padding: 8px 14px;
-      border-radius: 8px;
-      font-size: 12.5px;
-      font-weight: 700;
-      font-family: inherit;
-      cursor: pointer;
-    }
-    .key-actions .save-btn { background: #38bdf8; color: #02040a; border-color: #38bdf8; }
-    .key-actions .del-btn { color: #fca5a5; border-color: rgba(248, 113, 113, 0.4); margin-right: auto; }
-    .key-hint { margin: 4px 0 0; font-size: 11px; color: #94a3b8; line-height: 1.5; }
-    .chat-stage.drag-over { outline: 2px dashed var(--accent); outline-offset: -8px; background: linear-gradient(90deg, rgba(14, 30, 58, 0.9), rgba(2, 4, 10, 0.32) 86%, transparent); }
+    .msg-ai .rec { display: block; margin-top: 5px; font-size: 11.5px; color: #7dd3fc; }
+
     .attach-strip {
       display: none;
       flex-wrap: wrap;
       gap: 6px;
-      margin-top: 8px;
-      padding-top: 8px;
-      border-top: 1px solid rgba(148, 163, 184, 0.14);
+      padding: 8px 13px 0;
+      border-top: 1px solid rgba(148, 163, 184, 0.12);
     }
     .attach-strip.has-items { display: flex; }
     .attach-chip {
       display: inline-flex;
       align-items: center;
       gap: 6px;
-      max-width: 100%;
       background: rgba(56, 189, 248, 0.14);
       border: 1px solid rgba(56, 189, 248, 0.35);
       color: #e0f2fe;
-      font-size: 11.5px;
-      padding: 4px 9px;
+      font-size: 11px;
+      padding: 3px 9px;
       border-radius: 999px;
     }
-    .attach-chip span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; max-width: 210px; }
+    .attach-chip span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; max-width: 190px; }
     .attach-chip button {
       border: none;
       background: transparent;
@@ -365,36 +286,171 @@
       cursor: pointer;
       padding: 0 2px;
       font-size: 13px;
-      line-height: 1;
     }
     .attach-chip button:hover { color: #fff; }
+
+    .chat-input-row {
+      display: flex;
+      align-items: flex-end;
+      gap: 7px;
+      padding: 10px 12px 12px;
+      border-top: 1px solid rgba(148, 163, 184, 0.12);
+      background: rgba(6, 9, 16, 0.55);
+    }
     .icon-btn {
-      border: 1px solid rgba(148, 163, 184, 0.24);
-      background: rgba(15, 23, 42, 0.72);
-      color: #e2e8f0;
-      width: 36px;
-      height: 38px;
-      border-radius: 999px;
+      border: 1px solid rgba(148, 163, 184, 0.22);
+      background: rgba(15, 23, 42, 0.75);
+      color: #cbd5e1;
+      width: 34px;
+      height: 36px;
+      border-radius: 10px;
       cursor: pointer;
-      font-size: 15px;
+      font-size: 14px;
       display: inline-flex;
       align-items: center;
       justify-content: center;
       flex-shrink: 0;
-      transition: border-color 0.2s ease, background 0.2s ease;
+      transition: all 0.2s ease;
     }
-    .icon-btn:hover { border-color: var(--accent); background: rgba(30, 41, 59, 0.9); }
+    .icon-btn:hover { border-color: var(--accent); color: #fff; }
     .icon-btn.connected { border-color: rgba(52, 211, 153, 0.55); color: #6ee7b7; }
+    .chat-input {
+      flex: 1;
+      background: rgba(15, 23, 42, 0.78);
+      border: 1px solid rgba(148, 163, 184, 0.22);
+      border-radius: 12px;
+      padding: 8px 12px;
+      color: #fff;
+      font-size: 12.8px;
+      line-height: 1.5;
+      font-family: inherit;
+      outline: none;
+      resize: none;
+      min-height: 36px;
+      max-height: 130px;
+      overflow-y: auto;
+    }
+    .chat-input:focus { border-color: var(--accent); }
+    .send-btn {
+      border: none;
+      background: var(--accent);
+      color: #020617;
+      font-weight: 800;
+      font-size: 12px;
+      height: 36px;
+      padding: 0 14px;
+      border-radius: 10px;
+      cursor: pointer;
+      font-family: inherit;
+      flex-shrink: 0;
+    }
+    .send-btn:hover { filter: brightness(1.08); }
+
+    /* Bottom-right HUD readout & demo trigger */
+    .stage-hud {
+      position: fixed;
+      right: 22px;
+      bottom: 20px;
+      z-index: 6;
+      display: flex;
+      align-items: center;
+      gap: 12px;
+      pointer-events: none;
+    }
+    .stage-hud > * { pointer-events: auto; }
+    .hud-caption {
+      text-align: right;
+      background: rgba(8, 12, 22, 0.64);
+      border: 1px solid rgba(148, 163, 184, 0.14);
+      backdrop-filter: blur(12px);
+      padding: 8px 14px;
+      border-radius: 12px;
+    }
+    .hud-title { font-size: 12.5px; font-weight: 700; color: #f1f5f9; }
+    .hud-sub { font-size: 11px; color: #94a3b8; margin-top: 2px; }
+    .demo-btn {
+      border: 1px solid rgba(56, 189, 248, 0.42);
+      background: rgba(14, 24, 44, 0.82);
+      color: #e0f2fe;
+      padding: 10px 15px;
+      border-radius: 12px;
+      font-size: 12px;
+      font-weight: 700;
+      font-family: inherit;
+      cursor: pointer;
+      backdrop-filter: blur(12px);
+      transition: all 0.2s ease;
+    }
+    .demo-btn:hover { background: rgba(56, 189, 248, 0.22); border-color: #7dd3fc; }
+
+    /* Modals (Settings & Google Drive) */
+    .modal-backdrop {
+      position: fixed;
+      inset: 0;
+      z-index: 30;
+      background: rgba(2, 4, 10, 0.78);
+      backdrop-filter: blur(12px);
+      display: none;
+      align-items: center;
+      justify-content: center;
+    }
+    .modal-backdrop.open { display: flex; }
+    .modal-box {
+      width: min(460px, 92vw);
+      background: #0b1120;
+      border: 1px solid rgba(56, 189, 248, 0.34);
+      border-radius: 16px;
+      padding: 20px 22px;
+      box-shadow: 0 24px 64px rgba(0, 0, 0, 0.75);
+    }
+    .modal-box h3 { margin: 0 0 6px; font-size: 15px; color: #f8fafc; }
+    .modal-box p { margin: 0 0 14px; font-size: 12px; color: #94a3b8; line-height: 1.6; }
+    .modal-box label { display: block; font-size: 11.5px; color: #cbd5e1; margin: 10px 0 4px; font-weight: 700; }
+    .modal-box select, .modal-box input[type="text"], .modal-box input[type="password"] {
+      width: 100%;
+      background: rgba(15, 23, 42, 0.92);
+      border: 1px solid rgba(148, 163, 184, 0.26);
+      color: #fff;
+      border-radius: 8px;
+      padding: 9px 11px;
+      font-size: 12.5px;
+      font-family: inherit;
+    }
+    .key-hint { margin: 5px 0 0; font-size: 11px; color: #94a3b8; line-height: 1.5; }
+    .modal-actions { display: flex; justify-content: flex-end; gap: 8px; margin-top: 16px; }
+    .modal-actions button {
+      border: 1px solid rgba(148, 163, 184, 0.28);
+      background: rgba(15, 23, 42, 0.85);
+      color: #e2e8f0;
+      padding: 8px 14px;
+      border-radius: 8px;
+      font-size: 12px;
+      font-weight: 700;
+      font-family: inherit;
+      cursor: pointer;
+    }
+    .modal-actions .save-btn { background: #38bdf8; color: #020617; border-color: #38bdf8; }
+    .modal-actions .del-btn { color: #fca5a5; border-color: rgba(248, 113, 113, 0.4); margin-right: auto; }
+
     .drive-search-row { display: flex; gap: 6px; margin-bottom: 10px; }
-    .drive-search-row input { flex: 1; background: rgba(15, 23, 42, 0.9); border: 1px solid rgba(148, 163, 184, 0.26); color: #fff; border-radius: 8px; padding: 8px 10px; font-size: 12.5px; font-family: inherit; }
-    .drive-search-row button { border: 1px solid rgba(56, 189, 248, 0.45); background: rgba(56, 189, 248, 0.16); color: #e0f2fe; border-radius: 8px; padding: 0 12px; font-size: 12px; font-weight: 700; cursor: pointer; font-family: inherit; }
-    .drive-list { max-height: 280px; overflow-y: auto; display: flex; flex-direction: column; gap: 6px; margin: 6px 0 12px; }
+    .drive-search-row button {
+      border: 1px solid rgba(56, 189, 248, 0.45);
+      background: rgba(56, 189, 248, 0.16);
+      color: #e0f2fe;
+      border-radius: 8px;
+      padding: 0 13px;
+      font-size: 12px;
+      font-weight: 700;
+      cursor: pointer;
+      font-family: inherit;
+      white-space: nowrap;
+    }
+    .drive-list { max-height: 270px; overflow-y: auto; display: flex; flex-direction: column; gap: 6px; margin: 6px 0 12px; }
     .drive-item {
       display: flex;
       align-items: center;
       justify-content: space-between;
       gap: 10px;
-      text-align: left;
       width: 100%;
       border: 1px solid rgba(148, 163, 184, 0.2);
       background: rgba(15, 23, 42, 0.72);
@@ -403,21 +459,78 @@
       padding: 9px 11px;
       cursor: pointer;
       font-family: inherit;
+      text-align: left;
     }
     .drive-item:hover { border-color: #38bdf8; background: rgba(30, 41, 59, 0.9); }
     .drive-item .d-name { font-size: 12.5px; font-weight: 700; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
     .drive-item .d-meta { font-size: 11px; color: #94a3b8; white-space: nowrap; flex-shrink: 0; }
-    .drive-status { font-size: 12px; color: #94a3b8; margin: 6px 0; min-height: 18px; }
+    .drive-status { font-size: 12px; color: #94a3b8; margin: 4px 0; min-height: 18px; }
+
+    @media (max-width: 980px) {
+      .brand-spacer { display: none; }
+      .step-btn { min-width: 56px; padding: 5px 8px; }
+      .step-conn { width: 8px; }
+      .chat-stage { width: min(340px, 44vw); }
+    }
   </style>
 </head>
 <body>
-  <canvas id="glCanvas"></canvas>
+  <div id="stage3d"></div>
 
-  <button type="button" class="chat-reopen" id="btnReopenChat">💬 チャットを開く</button>
-  <button type="button" class="key-btn" id="btnKeySettings">⚙ AIキー設定</button>
+  <header class="topbar">
+    <div class="brand-spacer">
+      <span class="brand-dot"></span>
+      <span class="brand-name">AGENTE</span>
+    </div>
 
-  <div class="key-modal" id="keyModal" role="dialog" aria-modal="true" aria-label="AIキー設定">
-    <div class="key-box">
+    <nav class="pipeline" id="pipelineNav" aria-label="7工程パイプライン">
+      <button type="button" class="step-btn active" data-stage="hearing"><span class="step-label">ヒアリング</span><span class="step-num">1</span></button>
+      <div class="step-conn"></div>
+      <button type="button" class="step-btn" data-stage="requirements"><span class="step-label">要件定義</span><span class="step-num">2</span></button>
+      <div class="step-conn"></div>
+      <button type="button" class="step-btn" data-stage="explore"><span class="step-label">探索</span><span class="step-num">3</span></button>
+      <div class="step-conn"></div>
+      <button type="button" class="step-btn" data-stage="plan"><span class="step-label">計画</span><span class="step-num">4</span></button>
+      <div class="step-conn"></div>
+      <button type="button" class="step-btn" data-stage="build"><span class="step-label">構築</span><span class="step-num">5</span></button>
+      <div class="step-conn"></div>
+      <button type="button" class="step-btn" data-stage="review"><span class="step-label">レビュー</span><span class="step-num">6</span></button>
+      <div class="step-conn"></div>
+      <button type="button" class="step-btn" data-stage="debug"><span class="step-label">デバッグ</span><span class="step-num">7</span></button>
+    </nav>
+
+    <div class="top-actions">
+      <button type="button" class="key-btn" id="btnKeySettings">⚙ AI・Drive設定</button>
+    </div>
+  </header>
+
+  <aside class="chat-stage" id="chatStage" aria-label="チャット">
+    <div class="chat-head">
+      <span>Studio Assistant</span>
+      <span class="chat-head-stage" id="chatStageBadge">1. ヒアリング</span>
+    </div>
+    <div class="chat-log" id="chatLog"></div>
+    <div class="attach-strip" id="attachStrip"></div>
+    <form class="chat-input-row" id="chatForm">
+      <input type="file" id="fileInput" multiple style="display:none;">
+      <button type="button" class="icon-btn" id="btnAttach" title="PCからファイルを添付（ドラッグ&ドロップも可）">📎</button>
+      <button type="button" class="icon-btn" id="btnDrive" title="Googleドライブから読み込み">📁</button>
+      <textarea class="chat-input" id="chatInput" rows="1" placeholder="Shift+Enterで改行 / Enterで送信..." autocomplete="off"></textarea>
+      <button class="send-btn" type="submit">送信</button>
+    </form>
+  </aside>
+
+  <div class="stage-hud">
+    <div class="hud-caption">
+      <div class="hud-title" id="hudTitle">1. ヒアリング</div>
+      <div class="hud-sub" id="hudSub">作りたい仕組み・困りごとを伺っています</div>
+    </div>
+    <button type="button" class="demo-btn" id="btnDemo">▶ 全7工程デモ</button>
+  </div>
+
+  <!-- Settings Modal -->
+  <div class="modal-backdrop" id="keyModal" role="dialog" aria-modal="true" aria-label="AI・Drive設定">
+    <div class="modal-box">
       <h3>ブラウザ内 AI・Googleドライブ接続設定</h3>
       <p>入力したキーはこのブラウザ内（localStorage）だけに保存され、GitHub や外部中継サーバには一切送信されません。</p>
       <label for="aiProvider">AIプロバイダ</label>
@@ -449,14 +562,14 @@
             <option value="gpt-4.1">GPT-4.1（gpt-4.1）</option>
           </optgroup>
         </select>
-        <button type="button" id="btnFetchModels" title="APIキーから利用可能な最新モデル一覧を取得" style="white-space:nowrap;border:1px solid rgba(148,163,184,0.28);background:rgba(15,23,42,0.85);color:#7dd3fc;border-radius:8px;padding:0 10px;font-size:11.5px;font-weight:700;cursor:pointer;">🔄 最新取得</button>
+        <button type="button" id="btnFetchModels" style="white-space:nowrap;border:1px solid rgba(148,163,184,0.28);background:rgba(15,23,42,0.85);color:#7dd3fc;border-radius:8px;padding:0 10px;font-size:11.5px;font-weight:700;cursor:pointer;">🔄 最新取得</button>
       </div>
       <label for="aiApiKey">APIキー</label>
       <input type="password" id="aiApiKey" placeholder="AIza... または sk-..." autocomplete="off">
       <label for="gdriveClientId">Googleドライブ連携用 OAuthクライアントID（任意・読み取り専用）</label>
       <input type="text" id="gdriveClientId" placeholder="xxxx.apps.googleusercontent.com" autocomplete="off">
-      <div class="key-hint">※ Google Cloud の OAuthクライアントID（承認済みJavaScript生成元：<code>https://rahiseko-alt.github.io</code>）を入れると 📁 ボタンから直接 Google ドライブを読み込めます。</div>
-      <div class="key-actions">
+      <div class="key-hint">※ 承認済みJavaScript生成元：<code>https://rahiseko-alt.github.io</code></div>
+      <div class="modal-actions">
         <button type="button" class="del-btn" id="btnClearKey">キー削除</button>
         <button type="button" id="btnCloseKey">閉じる</button>
         <button type="button" class="save-btn" id="btnSaveKey">保存する</button>
@@ -464,8 +577,9 @@
     </div>
   </div>
 
-  <div class="key-modal" id="driveModal" role="dialog" aria-modal="true" aria-label="Googleドライブから読み込み">
-    <div class="key-box" style="width:min(480px,94vw);">
+  <!-- Google Drive Picker Modal -->
+  <div class="modal-backdrop" id="driveModal" role="dialog" aria-modal="true" aria-label="Googleドライブから読み込み">
+    <div class="modal-box" style="width:min(480px,94vw);">
       <h3>Googleドライブからファイルを読み込み</h3>
       <p>選んだファイルはこの会話にだけ読み込み、GitHub 等へは一切保存しません（読み取り専用）。</p>
       <div class="drive-search-row">
@@ -474,390 +588,702 @@
       </div>
       <div class="drive-status" id="driveStatus"></div>
       <div class="drive-list" id="driveList"></div>
-      <div class="key-actions">
+      <div class="modal-actions">
         <button type="button" id="btnDriveRelogin">Google再ログイン</button>
         <button type="button" id="btnCloseDrive">閉じる</button>
       </div>
     </div>
   </div>
 
-  <aside class="chat-stage" id="chatStage" aria-label="チャットヒアリング">
-    <div class="chat-log" id="chatLog"></div>
-    <div class="attach-strip" id="attachStrip"></div>
-    <form class="chat-input-row" id="chatForm">
-      <input type="file" id="fileInput" multiple style="display:none;">
-      <button type="button" class="icon-btn" id="btnAttach" title="PCからファイルを添付（ドラッグ&ドロップも可）">📎</button>
-      <button type="button" class="icon-btn" id="btnDrive" title="Googleドライブから読み込み">📁</button>
-      <textarea class="chat-input" id="chatInput" rows="1" placeholder="Shift+Enterで改行 / Enterで送信..." autocomplete="off"></textarea>
-      <button class="send-btn" type="submit">送信</button>
-    </form>
-  </aside>
+  <script type="module">
+    import * as THREE from "https://esm.sh/three@0.170.0";
 
-  <div class="stage-readout">
-    <div class="stage-tag" id="stageTag">STANDBY</div>
-    <div class="stage-title" id="stageTitle">ヒアリング待機中</div>
-    <div class="stage-sub" id="stageSub">静かに呼吸しながら次の要望を待っています</div>
-    <div class="stage-done-action" id="doneAction">
-      <button type="button" class="pill-cta" id="btnReplay">✓ 完了しました — もう一度チャットへ戻る</button>
-    </div>
-  </div>
-
-  <div class="dock" aria-label="工程シーン切替">
-    <button type="button" data-mode="idle" class="active">1. 待機</button>
-    <button type="button" data-mode="thinking">2. 探索・調査</button>
-    <button type="button" data-mode="running">3. 0から構築</button>
-    <button type="button" data-mode="verifying">4. デバッグ・バグ撃破</button>
-    <button type="button" data-mode="done">5. 結晶完成</button>
-    <button type="button" id="btnStory">▶ 通し再生</button>
-  </div>
-
-  <script>
-  (function () {
-    const canvas = document.getElementById("glCanvas");
-    const gl = canvas.getContext("webgl", { antialias: true, alpha: false });
-
-    const vs = "attribute vec2 aPos; void main(){ gl_Position = vec4(aPos,0.0,1.0); }";
-
-    // 5 COMPLETELY DISTINCT PROCEDURAL WEBGL SCENES BLENDED BY WEIGHTS uW0..uW4:
-    // Scene 0 (idle):      Serene deep-ocean liquid core breathing in stillness
-    // Scene 1 (thinking):  Deep-space radar sweep + constellation nodes lighting up & linking (EXPLORATION)
-    // Scene 2 (running):   3D rotating wireframe blueprint cube/architecture materializing layer-by-layer from 0 (CONSTRUCTION)
-    // Scene 3 (verifying): High-speed laser scanlines + pulsing red bug anomalies locked & purged into emerald green (DEBUGGING)
-    // Scene 4 (done):      Radiant faceted emerald-platinum crystal & harmonic aurora halo (COMPLETION)
-    const fs = `
-      precision highp float;
-      uniform vec2 uRes;
-      uniform float uTime;
-      uniform float uStageTime;
-      uniform float uW0; // idle
-      uniform float uW1; // thinking / exploring
-      uniform float uW2; // running / building from 0
-      uniform float uW3; // verifying / debugging
-      uniform float uW4; // done / crystal
-      uniform float uShiftX;
-
-      float hash21(vec2 p) {
-        p = fract(p * vec2(123.34, 456.21));
-        p += dot(p, p + 45.32);
-        return fract(p.x * p.y);
-      }
-
-      float hash31(vec3 p) {
-        p = fract(p * 0.3183099 + 0.1);
-        p *= 17.0;
-        return fract(p.x * p.y * p.z * (p.x + p.y + p.z));
-      }
-
-      float noise(vec3 x) {
-        vec3 i = floor(x), f = fract(x);
-        f = f * f * (3.0 - 2.0 * f);
-        return mix(
-          mix(mix(hash31(i+vec3(0,0,0)), hash31(i+vec3(1,0,0)), f.x),
-              mix(hash31(i+vec3(0,1,0)), hash31(i+vec3(1,1,0)), f.x), f.y),
-          mix(mix(hash31(i+vec3(0,0,1)), hash31(i+vec3(1,0,1)), f.x),
-              mix(hash31(i+vec3(0,1,1)), hash31(i+vec3(1,1,1)), f.x), f.y),
-          f.z
-        );
-      }
-
-      float fbm(vec3 p) {
-        float v = 0.0, a = 0.5;
-        for (int i = 0; i < 4; i++) {
-          v += a * noise(p);
-          p = p * 2.04 + vec3(1.7, -1.3, 0.8);
-          a *= 0.5;
-        }
-        return v;
-      }
-
-      mat2 rot(float a) {
-        float c = cos(a), s = sin(a);
-        return mat2(c, -s, s, c);
-      }
-
-      float sdSeg(vec2 p, vec2 a, vec2 b) {
-        vec2 pa = p - a, ba = b - a;
-        float h = clamp(dot(pa, ba) / max(0.0001, dot(ba, ba)), 0.0, 1.0);
-        return length(pa - ba * h);
-      }
-
-      // --- SCENE 0: IDLE (Serene Deep-Blue Breathing Core) ---
-      vec3 sceneIdle(vec2 uv, float t) {
-        float d = length(uv);
-        vec3 col = vec3(0.01, 0.02, 0.055);
-        float r = 0.24 + 0.012 * sin(t * 1.4);
-        col += vec3(0.08, 0.36, 0.78) * exp(-max(0.0, d - r) * 5.8) * 0.55;
-        if (d < r) {
-          float z = sqrt(max(0.0, r * r - d * d));
-          vec3 n = normalize(vec3(uv, z));
-          float f = fbm(n * 2.4 + vec3(0.0, t * 0.25, t * 0.3));
-          float fres = pow(1.0 - max(0.0, n.z), 2.6);
-          vec3 core = mix(vec3(0.03, 0.12, 0.35), vec3(0.16, 0.62, 0.96), smoothstep(0.28, 0.8, f));
-          core += vec3(0.55, 0.88, 1.0) * fres * 0.85;
-          col = mix(col, core, smoothstep(r, r - 0.004, d));
-        }
-        return col;
-      }
-
-      // --- SCENE 1: EXPLORING / RESEARCHING (3D Radar Sweep + Constellation Discovery) ---
-      vec3 sceneExplore(vec2 uv, float t) {
-        vec3 col = vec3(0.012, 0.014, 0.048);
-        float d = length(uv);
-        float ang = atan(uv.y, uv.x);
-
-        // Concentric radar rings & polar crosshairs
-        float rings = 0.0;
-        for (int i = 1; i <= 4; i++) {
-          float rr = float(i) * 0.145;
-          rings += exp(-abs(d - rr) * 150.0) * 0.35;
-        }
-        float crossH = (exp(-abs(uv.x) * 180.0) + exp(-abs(uv.y) * 180.0)) * smoothstep(0.65, 0.0, d) * 0.22;
-        col += vec3(0.18, 0.65, 0.95) * (rings + crossH);
-
-        // Rotating volumetric radar sweep beam
-        float sweepA = mod(-t * 1.65, 6.283185) - 3.1415926;
-        float diff = mod(ang - sweepA + 6.283185, 6.283185);
-        float trail = exp(-diff * 2.4) * smoothstep(0.64, 0.02, d);
-        float beamEdge = exp(-diff * 45.0) * smoothstep(0.62, 0.0, d);
-        col += vec3(0.25, 0.78, 1.0) * trail * 0.42 + vec3(0.75, 0.55, 1.0) * beamEdge * 0.9;
-
-        // 7 discovery nodes lighting up as radar sweeps past & linking into a constellation
-        vec2 prevPt = vec2(0.0);
-        for (int i = 0; i < 7; i++) {
-          float fi = float(i);
-          float na = fi * 0.897 + 0.35 * sin(t * 0.3 + fi);
-          float nr = 0.16 + 0.36 * fract(fi * 0.417);
-          vec2 pt = vec2(cos(na), sin(na)) * nr;
-
-          float nodeDiff = mod(na - sweepA + 6.283185, 6.283185);
-          float ping = exp(-nodeDiff * 1.4);
-          float nd = length(uv - pt);
-          col += mix(vec3(0.22, 0.85, 1.0), vec3(0.85, 0.55, 1.0), fract(fi * 0.37))
-               * (exp(-nd * 62.0) * (0.45 + 1.15 * ping) + exp(-abs(nd - (0.04 * (1.0 - ping))) * 90.0) * ping * 0.6);
-
-          if (i > 0) {
-            float seg = sdSeg(uv, prevPt, pt);
-            col += vec3(0.45, 0.72, 1.0) * exp(-seg * 130.0) * (0.25 + 0.5 * ping);
-          }
-          prevPt = pt;
-        }
-        return col;
-      }
-
-      // --- SCENE 2: BUILDING FROM 0 (3D Perspective Blueprint & Layer-by-Layer Construction) ---
-      vec2 proj3D(vec3 p) {
-        float z = p.z + 2.45;
-        return p.xy / z * 1.42;
-      }
-
-      vec3 sceneBuild(vec2 uv, float t, float st) {
-        vec3 col = vec3(0.025, 0.018, 0.010);
-
-        // Perspective blueprint floor grid
-        vec2 gUv = vec2(uv.x / max(0.08, (0.55 - uv.y)), 0.4 / max(0.08, (0.55 - uv.y)) + t * 0.8);
-        if (uv.y < 0.12) {
-          float gx = abs(fract(gUv.x * 1.5) - 0.5);
-          float gy = abs(fract(gUv.y * 1.5) - 0.5);
-          float grid = (smoothstep(0.035, 0.0, gx) + smoothstep(0.035, 0.0, gy)) * smoothstep(0.12, -0.55, uv.y);
-          col += vec3(0.95, 0.58, 0.14) * grid * 0.22;
-        }
-
-        // Construction progress grows from 0.0 -> 1.0 repeatedly over stage
-        float buildProg = clamp(fract(st * 0.16) * 1.25, 0.05, 1.0);
-        float maxY = mix(-0.42, 0.42, buildProg);
-
-        // 3D Rotating Holographic Cube + Inner Core assembling from bottom to top!
-        float ay = t * 0.65;
-        float ax = 0.42 + 0.12 * sin(t * 0.5);
-        vec3 v[8];
-        for (int i = 0; i < 8; i++) {
-          float sx = mod(float(i), 2.0) * 2.0 - 1.0;
-          float sy = mod(floor(float(i) / 2.0), 2.0) * 2.0 - 1.0;
-          float sz = floor(float(i) / 4.0) * 2.0 - 1.0;
-          vec3 p = vec3(sx, sy, sz) * 0.42;
-          p.y = min(p.y, maxY);
-          p.xz = rot(ay) * p.xz;
-          p.yz = rot(ax) * p.yz;
-          v[i] = p;
-        }
-
-        // Draw 12 cube edges with glowing construction weld sparks
-        float wire = 0.0;
-        wire += exp(-sdSeg(uv, proj3D(v[0]), proj3D(v[1])) * 115.0);
-        wire += exp(-sdSeg(uv, proj3D(v[2]), proj3D(v[3])) * 115.0);
-        wire += exp(-sdSeg(uv, proj3D(v[4]), proj3D(v[5])) * 115.0);
-        wire += exp(-sdSeg(uv, proj3D(v[6]), proj3D(v[7])) * 115.0);
-        wire += exp(-sdSeg(uv, proj3D(v[0]), proj3D(v[2])) * 115.0);
-        wire += exp(-sdSeg(uv, proj3D(v[1]), proj3D(v[3])) * 115.0);
-        wire += exp(-sdSeg(uv, proj3D(v[4]), proj3D(v[6])) * 115.0);
-        wire += exp(-sdSeg(uv, proj3D(v[5]), proj3D(v[7])) * 115.0);
-        wire += exp(-sdSeg(uv, proj3D(v[0]), proj3D(v[4])) * 115.0);
-        wire += exp(-sdSeg(uv, proj3D(v[1]), proj3D(v[5])) * 115.0);
-        wire += exp(-sdSeg(uv, proj3D(v[2]), proj3D(v[6])) * 115.0);
-        wire += exp(-sdSeg(uv, proj3D(v[3]), proj3D(v[7])) * 115.0);
-
-        // Glowing vertices (joints)
-        float joints = 0.0;
-        for (int i = 0; i < 8; i++) {
-          joints += exp(-length(uv - proj3D(v[i])) * 45.0);
-        }
-
-        // Horizontal laser-printer construction plane sweeping upward
-        vec3 pPlane = vec3(0.0, maxY, 0.0);
-        pPlane.yz = rot(ax) * pPlane.yz;
-        float scanLine = exp(-abs(uv.y - proj3D(pPlane).y) * 95.0) * smoothstep(0.45, 0.0, abs(uv.x));
-
-        // Rising golden energy particles feeding the build from below
-        float sparks = 0.0;
-        for (int i = 0; i < 16; i++) {
-          float fi = float(i);
-          float py = mix(-0.55, proj3D(pPlane).y, fract(t * 0.55 + fi * 0.19));
-          float px = (hash21(vec2(fi, 1.3)) - 0.5) * 0.65;
-          sparks += exp(-length(uv - vec2(px, py)) * 95.0);
-        }
-
-        col += vec3(1.0, 0.62, 0.12) * wire * 0.85;
-        col += vec3(1.0, 0.92, 0.62) * (joints * 0.55 + scanLine * 1.1 + sparks * 0.75);
-        return col;
-      }
-
-      // --- SCENE 3: DEBUGGING & SECURITY VERIFICATION (Laser Scan + Red Bug Found -> Purged Green) ---
-      vec3 sceneDebug(vec2 uv, float t) {
-        vec3 col = vec3(0.008, 0.024, 0.022);
-
-        // Precision circuit matrix grid
-        vec2 cell = floor(uv * 10.0);
-        vec2 f = fract(uv * 10.0) - 0.5;
-        float boxEdge = smoothstep(0.46, 0.49, max(abs(f.x), abs(f.y)));
-        col += vec3(0.05, 0.42, 0.35) * boxEdge * 0.25 * smoothstep(0.85, 0.1, length(uv));
-
-        // Sweeping horizontal & vertical verification laser beams
-        float scanY = sin(t * 1.9) * 0.48;
-        float scanX = cos(t * 1.3) * 0.58;
-        float laserY = exp(-abs(uv.y - scanY) * 90.0);
-        float laserX = exp(-abs(uv.x - scanX) * 110.0);
-        col += vec3(0.12, 0.95, 0.72) * (laserY * 0.85 + laserX * 0.45);
-
-        // 4 test targets: briefly flash RED anomaly -> laser locks & purges them into EMERALD PASS!
-        for (int i = 0; i < 4; i++) {
-          float fi = float(i);
-          vec2 bp = vec2(cos(fi * 1.57 + 0.6) * 0.34, sin(fi * 1.57 + 0.6) * 0.24);
-          float bd = length(uv - bp);
-          float cycle = fract(t * 0.35 + fi * 0.25);
-          // 0.0..0.38 = RED BUG DETECTED, 0.38..1.0 = PURGED EMERALD PASS
-          float isBug = 1.0 - smoothstep(0.32, 0.42, cycle);
-          vec3 targetCol = mix(vec3(0.12, 0.98, 0.65), vec3(1.0, 0.20, 0.28), isBug);
-
-          // Target reticle ring + core dot
-          float ring = exp(-abs(bd - (0.065 + 0.015 * sin(t * 8.0) * isBug)) * 110.0);
-          float core = exp(-bd * 55.0);
-          col += targetCol * (ring * 1.1 + core * 0.95);
-
-          // Targeting laser beam from center when purging bug
-          if (isBug > 0.05) {
-            float beam = exp(-sdSeg(uv, vec2(0.0), bp) * 110.0);
-            col += vec3(1.0, 0.35, 0.40) * beam * isBug * 0.8;
-          }
-        }
-
-        // Central verification shield hexagon ring
-        float hexR = 0.14;
-        float hexD = length(uv);
-        col += vec3(0.18, 0.95, 0.72) * exp(-abs(hexD - hexR) * 85.0) * 0.9;
-        return col;
-      }
-
-      // --- SCENE 4: COMPLETED (Radiant Faceted Crystal + Harmonic Aurora) ---
-      vec3 sceneDone(vec2 uv, float t) {
-        float d = length(uv);
-        float a = atan(uv.y, uv.x);
-        vec3 col = vec3(0.01, 0.03, 0.035);
-
-        // Soft emerald-platinum aurora rays
-        float rays = pow(0.5 + 0.5 * sin(a * 6.0 + t * 0.7), 3.0) * exp(-d * 2.2);
-        col += vec3(0.22, 0.92, 0.72) * rays * 0.55;
-
-        // Faceted diamond crystal silhouette
-        vec2 ruv = rot(t * 0.35) * uv;
-        float diamond = abs(ruv.x) + abs(ruv.y) * 0.82;
-        float r = 0.24 + 0.008 * sin(t * 2.0);
-        col += vec3(0.45, 1.0, 0.88) * exp(-max(0.0, diamond - r) * 14.0) * 0.75;
-        if (diamond < r) {
-          float facet = smoothstep(0.0, 0.24, r - diamond);
-          float glint = pow(0.5 + 0.5 * sin(ruv.x * 24.0 - ruv.y * 18.0 + t * 1.8), 4.0);
-          vec3 crys = mix(vec3(0.14, 0.78, 0.62), vec3(0.92, 1.0, 0.98), facet * 0.75 + glint * 0.45);
-          col = mix(col, crys, smoothstep(r, r - 0.005, diamond));
-        }
-
-        // Gentle celebratory harmonic ring
-        float hRing = exp(-abs(d - (0.34 + 0.02 * sin(t * 1.5))) * 65.0);
-        col += vec3(0.85, 1.0, 0.95) * hRing * 0.65;
-        return col;
-      }
-
-      void main() {
-        vec2 uv = (gl_FragCoord.xy - 0.5 * uRes) / min(uRes.x, uRes.y);
-        uv.x -= uShiftX;
-        uv.y += 0.04;
-
-        vec3 col = vec3(0.0);
-        if (uW0 > 0.005) col += sceneIdle(uv, uTime) * uW0;
-        if (uW1 > 0.005) col += sceneExplore(uv, uTime) * uW1;
-        if (uW2 > 0.005) col += sceneBuild(uv, uTime, uStageTime) * uW2;
-        if (uW3 > 0.005) col += sceneDebug(uv, uTime) * uW3;
-        if (uW4 > 0.005) col += sceneDone(uv, uTime) * uW4;
-
-        col = col / (1.0 + col * 0.28);
-        col = pow(col, vec3(0.92));
-        gl_FragColor = vec4(col, 1.0);
-      }
-    `;
-
-    function comp(type, src) {
-      const s = gl.createShader(type);
-      gl.shaderSource(s, src);
-      gl.compileShader(s);
-      return s;
-    }
-    let prog = null;
-    if (gl) {
-      prog = gl.createProgram();
-      gl.attachShader(prog, comp(gl.VERTEX_SHADER, vs));
-      gl.attachShader(prog, comp(gl.FRAGMENT_SHADER, fs));
-      gl.linkProgram(prog);
-      gl.useProgram(prog);
-      const buf = gl.createBuffer();
-      gl.bindBuffer(gl.ARRAY_BUFFER, buf);
-      gl.bufferData(gl.ARRAY_BUFFER, new Float32Array([-1,-1, 1,-1, -1,1, -1,1, 1,-1, 1,1]), gl.STATIC_DRAW);
-      const loc = gl.getAttribLocation(prog, "aPos");
-      gl.enableVertexAttribArray(loc);
-      gl.vertexAttribPointer(loc, 2, gl.FLOAT, false, 0, 0);
-    }
-
-    function resize() {
-      const dpr = Math.min(window.devicePixelRatio || 1, 2);
-      canvas.width = Math.floor(window.innerWidth * dpr);
-      canvas.height = Math.floor(window.innerHeight * dpr);
-      if (gl) gl.viewport(0, 0, canvas.width, canvas.height);
-    }
-    window.addEventListener("resize", resize);
-    resize();
-
-    const STAGES = {
-      idle:      { idx: 0, tag: "STANDBY",        title: "ヒアリング待機中",         sub: "左のチャットから要望を入力できます",                       accent: "#38bdf8", focus: false },
-      thinking:  { idx: 1, tag: "EXPLORING",      title: "探索・調査・要件整理中",   sub: "既存部品・ルール・設計パターンをレーダー走査しています",   accent: "#a78bfa", focus: true  },
-      running:   { idx: 2, tag: "CONSTRUCTING",   title: "0からシステムを構築中",    sub: "骨格から1層ずつコードを組み立てています",                  accent: "#f59e0b", focus: true  },
-      verifying: { idx: 3, tag: "DEBUGGING // QA",title: "レーザー走査・デバッグ中", sub: "バグやセキュリティ異常（赤）を検知し即座に修復しています", accent: "#10b981", focus: true  },
-      done:      { idx: 4, tag: "COMPLETED",      title: "完了しました",             sub: "全ゲート合格・違反0件（ZIP 1個を出力済み）",              accent: "#34d399", focus: true  },
+    // =========================================================================
+    // 1. 7-STAGE DEFINITIONS (ヒアリング → 要件定義 → 探索 → 計画 → 構築 → レビュー → デバッグ)
+    // =========================================================================
+    const STAGE_ORDER = ["hearing", "requirements", "explore", "plan", "build", "review", "debug"];
+    const STAGE_META = {
+      hearing:      { idx: 0, badge: "1. ヒアリング", title: "1. ヒアリング", sub: "作りたい仕組み・困りごとを白紙で伺っています" },
+      requirements: { idx: 1, badge: "2. 要件定義",   title: "2. 要件定義",   sub: "導入条件・範囲・決定的処理とAIの境界を確定しています" },
+      explore:      { idx: 2, badge: "3. 探索",       title: "3. 探索",       sub: "OSS・スキル・ライブラリ・MCP をカテゴリ別に収集しています" },
+      plan:         { idx: 3, badge: "4. 計画",       title: "4. 計画",       sub: "集めたパーツを取捨選択し、採用構成を設計しています" },
+      build:        { idx: 4, badge: "5. 構築",       title: "5. 構築",       sub: "選んだパーツを中央コアへ合体させ、仕組みを組み立てています" },
+      review:       { idx: 5, badge: "6. レビュー",   title: "6. レビュー",   sub: "独立視点で構造・セキュリティ・仕様の抜け漏れを検査しています" },
+      debug:        { idx: 6, badge: "7. デバッグ",   title: "7. デバッグ",   sub: "レーザー走査で不具合を検知・修復し、安全な状態へ仕上げています" },
     };
 
-    const weights = [1, 0, 0, 0, 0];
-    let targetIdx = 0;
-    let stageStart = performance.now();
-    let shiftX = 0.22;
-    let timers = [];
+    const CATEGORIES = [
+      { key: "oss",   label: "OSS",        color: 0x38bdf8, x: -4.2 },
+      { key: "skill", label: "スキル",     color: 0x60a5fa, x: -1.4 },
+      { key: "lib",   label: "ライブラリ", color: 0x818cf8, x:  1.4 },
+      { key: "mcp",   label: "MCP",        color: 0x22d3ee, x:  4.2 },
+    ];
 
-    function clearTimers() { timers.forEach(clearTimeout); timers = []; }
+    const DEFAULT_PARTS = {
+      oss:   [
+        { name: "FastAPI", keep: true },
+        { name: "React",   keep: true },
+        { name: "SQLite",  keep: true },
+        { name: "Redis",   keep: false },
+      ],
+      skill: [
+        { name: "dev-flow",    keep: true },
+        { name: "grill-docs",  keep: true },
+        { name: "code-review", keep: true },
+        { name: "legacy-cli",  keep: false },
+      ],
+      lib:   [
+        { name: "Three.js", keep: true },
+        { name: "Decimal",  keep: true },
+        { name: "PyMuPDF",  keep: false },
+        { name: "Zod",      keep: true },
+      ],
+      mcp:   [
+        { name: "Google Drive", keep: true },
+        { name: "GitHub",       keep: true },
+        { name: "Local FS",     keep: true },
+        { name: "Slack Bot",    keep: false },
+      ],
+    };
+
+    // =========================================================================
+    // 2. THREE.JS 3D MONOLITH STUDIO SCENE (Design F: 4 Glass Columns -> Central Core)
+    // =========================================================================
+    const container = document.getElementById("stage3d");
+    const scene = new THREE.Scene();
+    scene.fog = new THREE.FogExp2(0x05070c, 0.032);
+
+    const camera = new THREE.PerspectiveCamera(40, window.innerWidth / window.innerHeight, 0.1, 100);
+    // Offset lookAt slightly left so the 3D gallery sits centered in the right 68% viewport
+    const baseCamPos = new THREE.Vector3(-1.3, 4.1, 13.8);
+    const baseLookAt = new THREE.Vector3(-1.6, 0.45, 0);
+    camera.position.copy(baseCamPos);
+    camera.lookAt(baseLookAt);
+
+    const renderer = new THREE.WebGLRenderer({ antialias: true, alpha: true, powerPreference: "high-performance" });
+    renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 2));
+    renderer.setSize(window.innerWidth, window.innerHeight);
+    renderer.toneMapping = THREE.ACESFilmicToneMapping;
+    renderer.toneMappingExposure = 1.18;
+    container.appendChild(renderer.domElement);
+
+    // Lighting: volumetric sapphire-platinum studio rig
+    scene.add(new THREE.AmbientLight(0x94a3b8, 0.55));
+    const keyLight = new THREE.DirectionalLight(0xe0f2fe, 1.35);
+    keyLight.position.set(4, 10, 8);
+    scene.add(keyLight);
+    const rimLight = new THREE.PointLight(0x38bdf8, 3.6, 26);
+    rimLight.position.set(0, -0.8, 3.5);
+    scene.add(rimLight);
+    const topGlow = new THREE.PointLight(0x60a5fa, 2.2, 22);
+    topGlow.position.set(0, 6.2, -1.5);
+    scene.add(topGlow);
+    const debugLight = new THREE.PointLight(0x34d399, 0.0, 18);
+    debugLight.position.set(0, -1.6, 3.2);
+    scene.add(debugLight);
+
+    // Subtle reflective obsidian floor & radial studio grid
+    const floorGeo = new THREE.PlaneGeometry(44, 44);
+    const floorMat = new THREE.MeshStandardMaterial({
+      color: 0x050810,
+      metalness: 0.72,
+      roughness: 0.28,
+    });
+    const floor = new THREE.Mesh(floorGeo, floorMat);
+    floor.rotation.x = -Math.PI / 2;
+    floor.position.y = -3.1;
+    scene.add(floor);
+
+    const gridHelper = new THREE.GridHelper(32, 32, 0x1e3a5f, 0x0d172a);
+    gridHelper.position.y = -3.08;
+    gridHelper.material.transparent = true;
+    gridHelper.material.opacity = 0.36;
+    scene.add(gridHelper);
+
+    // Subtle floating atmospheric dust particles
+    const dustCount = 120;
+    const dustPos = new Float32Array(dustCount * 3);
+    for (let i = 0; i < dustCount; i++) {
+      dustPos[i * 3] = (Math.random() - 0.5) * 20;
+      dustPos[i * 3 + 1] = Math.random() * 9 - 2.8;
+      dustPos[i * 3 + 2] = (Math.random() - 0.5) * 14;
+    }
+    const dustGeo = new THREE.BufferGeometry();
+    dustGeo.setAttribute("position", new THREE.BufferAttribute(dustPos, 3));
+    const dustPts = new THREE.Points(
+      dustGeo,
+      new THREE.PointsMaterial({ color: 0x7dd3fc, size: 0.045, transparent: true, opacity: 0.42 })
+    );
+    scene.add(dustPts);
+
+    // World root shifted slightly right to balance left chat panel
+    const studioRoot = new THREE.Group();
+    studioRoot.position.set(0.35, 0.0, 0.0);
+    scene.add(studioRoot);
+
+    // Helper: crisp canvas texture for 3D labels
+    function makeLabelTexture(text, subText = "", accentHex = "#7dd3fc", isHeader = false) {
+      const c = document.createElement("canvas");
+      c.width = 512;
+      c.height = isHeader ? 128 : 192;
+      const ctx = c.getContext("2d");
+      ctx.clearRect(0, 0, c.width, c.height);
+
+      if (isHeader) {
+        ctx.font = "700 44px 'Inter', 'Yu Gothic UI', sans-serif";
+        ctx.fillStyle = "#e2e8f0";
+        ctx.textAlign = "center";
+        ctx.textBaseline = "middle";
+        ctx.fillText(text, c.width / 2, c.height / 2);
+      } else {
+        // Glass face sheen
+        const g = ctx.createLinearGradient(0, 0, c.width, c.height);
+        g.addColorStop(0, "rgba(56, 189, 248, 0.16)");
+        g.addColorStop(1, "rgba(15, 23, 42, 0.35)");
+        ctx.fillStyle = g;
+        ctx.fillRect(0, 0, c.width, c.height);
+
+        // Subtle inner border
+        ctx.strokeStyle = "rgba(186, 230, 253, 0.38)";
+        ctx.lineWidth = 4;
+        ctx.strokeRect(8, 8, c.width - 16, c.height - 16);
+
+        // Status indicator dot
+        ctx.beginPath();
+        ctx.arc(46, c.height / 2, 11, 0, Math.PI * 2);
+        ctx.fillStyle = accentHex;
+        ctx.fill();
+
+        // Part name
+        ctx.font = "700 44px 'Inter', 'Yu Gothic UI', sans-serif";
+        ctx.fillStyle = "#f8fafc";
+        ctx.textAlign = "left";
+        ctx.textBaseline = "middle";
+        const trimmed = text.length > 14 ? text.slice(0, 13) + "…" : text;
+        ctx.fillText(trimmed, 76, subText ? c.height / 2 - 14 : c.height / 2);
+
+        if (subText) {
+          ctx.font = "600 22px 'Inter', 'Yu Gothic UI', sans-serif";
+          ctx.fillStyle = "rgba(148, 163, 184, 0.9)";
+          ctx.fillText(subText, 76, c.height / 2 + 28);
+        }
+      }
+      const tex = new THREE.CanvasTexture(c);
+      tex.anisotropy = 4;
+      tex.colorSpace = THREE.SRGBColorSpace;
+      return tex;
+    }
+
+    // Build 4 Categorized Glass Columns (Design F)
+    const columnsGroup = new THREE.Group();
+    studioRoot.add(columnsGroup);
+
+    const columnBackplates = [];
+    CATEGORIES.forEach((cat) => {
+      const colGrp = new THREE.Group();
+      const curveZ = -2.2 + Math.abs(cat.x) * 0.14;
+      colGrp.position.set(cat.x, 1.85, curveZ);
+      colGrp.rotation.y = -cat.x * 0.055;
+
+      // Frosted obsidian glass vertical frame
+      const plateGeo = new THREE.PlaneGeometry(2.35, 4.75);
+      const plateMat = new THREE.MeshPhysicalMaterial({
+        color: 0x0b1326,
+        metalness: 0.2,
+        roughness: 0.35,
+        transparent: true,
+        opacity: 0.34,
+        side: THREE.DoubleSide,
+      });
+      const plate = new THREE.Mesh(plateGeo, plateMat);
+      colGrp.add(plate);
+
+      const edges = new THREE.LineSegments(
+        new THREE.EdgesGeometry(plateGeo),
+        new THREE.LineBasicMaterial({ color: cat.color, transparent: true, opacity: 0.28 })
+      );
+      colGrp.add(edges);
+
+      // Category Japanese Header floating above column
+      const headMat = new THREE.MeshBasicMaterial({
+        map: makeLabelTexture(cat.label, "", "#38bdf8", true),
+        transparent: true,
+        depthWrite: false,
+      });
+      const headMesh = new THREE.Mesh(new THREE.PlaneGeometry(2.3, 0.58), headMat);
+      headMesh.position.set(0, 2.75, 0.04);
+      colGrp.add(headMesh);
+
+      columnsGroup.add(colGrp);
+      columnBackplates.push({ cat, group: colGrp, edges });
+    });
+
+    // Central Assembly Pedestal + Holographic Core (Design F foreground cube cluster!)
+    const coreAnchor = new THREE.Vector3(0.0, -1.65, 2.35);
+    const pedestalGroup = new THREE.Group();
+    pedestalGroup.position.copy(coreAnchor);
+    studioRoot.add(pedestalGroup);
+
+    // Base glowing concentric rings on floor beneath core
+    const ringGeo1 = new THREE.RingGeometry(1.75, 1.82, 64);
+    const ringMat1 = new THREE.MeshBasicMaterial({ color: 0x38bdf8, transparent: true, opacity: 0.45, side: THREE.DoubleSide });
+    const baseRing1 = new THREE.Mesh(ringGeo1, ringMat1);
+    baseRing1.rotation.x = -Math.PI / 2;
+    baseRing1.position.y = -1.35;
+    pedestalGroup.add(baseRing1);
+
+    const ringGeo2 = new THREE.RingGeometry(2.45, 2.49, 64);
+    const ringMat2 = new THREE.MeshBasicMaterial({ color: 0x60a5fa, transparent: true, opacity: 0.22, side: THREE.DoubleSide });
+    const baseRing2 = new THREE.Mesh(ringGeo2, ringMat2);
+    baseRing2.rotation.x = -Math.PI / 2;
+    baseRing2.position.y = -1.36;
+    pedestalGroup.add(baseRing2);
+
+    // Inner radiant crystalline core (visible & energized when building/reviewing/debugging)
+    const coreCluster = new THREE.Group();
+    pedestalGroup.add(coreCluster);
+
+    const innerCrystalGeo = new THREE.OctahedronGeometry(0.62, 0);
+    const innerCrystalMat = new THREE.MeshPhysicalMaterial({
+      color: 0x7dd3fc,
+      emissive: 0x0284c7,
+      emissiveIntensity: 0.9,
+      roughness: 0.12,
+      metalness: 0.2,
+      transparent: true,
+      opacity: 0.88,
+    });
+    const innerCrystal = new THREE.Mesh(innerCrystalGeo, innerCrystalMat);
+    coreCluster.add(innerCrystal);
+
+    const outerCageGeo = new THREE.BoxGeometry(2.15, 2.15, 2.15);
+    const outerCage = new THREE.LineSegments(
+      new THREE.EdgesGeometry(outerCageGeo),
+      new THREE.LineBasicMaterial({ color: 0x38bdf8, transparent: true, opacity: 0.35 })
+    );
+    coreCluster.add(outerCage);
+
+    // Review inspection orbiting rings
+    const reviewRingA = new THREE.Mesh(
+      new THREE.TorusGeometry(1.85, 0.018, 12, 72),
+      new THREE.MeshBasicMaterial({ color: 0xbae6fd, transparent: true, opacity: 0.0 })
+    );
+    pedestalGroup.add(reviewRingA);
+    const reviewRingB = new THREE.Mesh(
+      new THREE.TorusGeometry(2.15, 0.014, 12, 72),
+      new THREE.MeshBasicMaterial({ color: 0x38bdf8, transparent: true, opacity: 0.0 })
+    );
+    reviewRingB.rotation.x = Math.PI / 2.4;
+    pedestalGroup.add(reviewRingB);
+
+    // Debug laser scan ring & anomaly markers
+    const debugScanRing = new THREE.Mesh(
+      new THREE.RingGeometry(1.4, 2.1, 48),
+      new THREE.MeshBasicMaterial({ color: 0x34d399, transparent: true, opacity: 0.0, side: THREE.DoubleSide })
+    );
+    debugScanRing.rotation.x = -Math.PI / 2;
+    pedestalGroup.add(debugScanRing);
+
+    const bugNodes = [];
+    const bugOffsets = [
+      new THREE.Vector3(0.95, 0.55, 0.65),
+      new THREE.Vector3(-0.85, -0.35, 0.8),
+      new THREE.Vector3(0.25, 0.8, -0.85),
+    ];
+    bugOffsets.forEach((off) => {
+      const m = new THREE.Mesh(
+        new THREE.OctahedronGeometry(0.16, 0),
+        new THREE.MeshBasicMaterial({ color: 0xf43f5e, transparent: true, opacity: 0.0 })
+      );
+      m.position.copy(off);
+      coreCluster.add(m);
+      bugNodes.push(m);
+    });
+
+    // Dynamic 3D Part Modules & Fiber Connection Lines
+    const modulesGroup = new THREE.Group();
+    studioRoot.add(modulesGroup);
+    const conduitsGroup = new THREE.Group();
+    studioRoot.add(conduitsGroup);
+
+    let partModules = [];
+    let currentPartsData = JSON.parse(JSON.stringify(DEFAULT_PARTS));
+
+    // Pre-computed 3D assembly slots around the central cube core (Design F multi-cube look)
+    const CORE_SLOTS = [
+      new THREE.Vector3(-0.78,  0.52,  0.62),
+      new THREE.Vector3( 0.78,  0.52,  0.62),
+      new THREE.Vector3(-0.78, -0.52,  0.62),
+      new THREE.Vector3( 0.78, -0.52,  0.62),
+      new THREE.Vector3(-0.78,  0.52, -0.62),
+      new THREE.Vector3( 0.78,  0.52, -0.62),
+      new THREE.Vector3(-0.78, -0.52, -0.62),
+      new THREE.Vector3( 0.78, -0.52, -0.62),
+      new THREE.Vector3( 0.0,   0.92,  0.0),
+      new THREE.Vector3( 0.0,  -0.92,  0.0),
+      new THREE.Vector3(-1.12,  0.0,   0.0),
+      new THREE.Vector3( 1.12,  0.0,   0.0),
+    ];
+
+    function rebuildPartModules(partsObj) {
+      // Dispose old meshes
+      while (modulesGroup.children.length) modulesGroup.remove(modulesGroup.children[0]);
+      while (conduitsGroup.children.length) conduitsGroup.remove(conduitsGroup.children[0]);
+      partModules = [];
+
+      let keptIdx = 0;
+      CATEGORIES.forEach((cat, cIdx) => {
+        const list = (partsObj && Array.isArray(partsObj[cat.key]) ? partsObj[cat.key] : []).slice(0, 4);
+        const curveZ = -2.2 + Math.abs(cat.x) * 0.14;
+        const rotY = -cat.x * 0.055;
+
+        list.forEach((item, rIdx) => {
+          const keep = item.keep !== false;
+          const grp = new THREE.Group();
+
+          // 3D beveled glass block
+          const boxGeo = new THREE.BoxGeometry(1.92, 0.72, 0.56);
+          const glassMat = new THREE.MeshPhysicalMaterial({
+            color: keep ? 0x162b4d : 0x0b101d,
+            emissive: keep ? cat.color : 0x090d16,
+            emissiveIntensity: keep ? 0.28 : 0.04,
+            metalness: 0.25,
+            roughness: 0.18,
+            transparent: true,
+            opacity: keep ? 0.84 : 0.42,
+          });
+          const box = new THREE.Mesh(boxGeo, glassMat);
+          grp.add(box);
+
+          const edgeMat = new THREE.LineBasicMaterial({
+            color: keep ? 0x7dd3fc : 0x475569,
+            transparent: true,
+            opacity: keep ? 0.85 : 0.25,
+          });
+          const wire = new THREE.LineSegments(new THREE.EdgesGeometry(boxGeo), edgeMat);
+          grp.add(wire);
+
+          // Front crisp label plane
+          const labelMat = new THREE.MeshBasicMaterial({
+            map: makeLabelTexture(item.name || "Module", keep ? cat.label : "不採用", keep ? "#38bdf8" : "#64748b", false),
+            transparent: true,
+            opacity: keep ? 0.96 : 0.45,
+          });
+          const frontLabel = new THREE.Mesh(new THREE.PlaneGeometry(1.86, 0.68), labelMat);
+          frontLabel.position.z = 0.29;
+          grp.add(frontLabel);
+
+          // Home slot position inside its category column
+          const homePos = new THREE.Vector3(cat.x, 3.35 - rIdx * 1.02, curveZ + 0.34);
+          // Flying-in spawn position (from deep space behind)
+          const spawnPos = new THREE.Vector3(cat.x * 1.6, 5.2 - rIdx * 0.4, -7.5);
+          // Plan staging position (selected lifts forward; rejected sinks back)
+          const planPos = keep
+            ? new THREE.Vector3(cat.x * 0.92, 3.25 - rIdx * 0.98, curveZ + 1.15)
+            : new THREE.Vector3(cat.x, 3.35 - rIdx * 1.02, curveZ - 0.35);
+
+          // Build assembled position inside central core
+          const slotOffset = CORE_SLOTS[keptIdx % CORE_SLOTS.length];
+          const buildPos = coreAnchor.clone().add(slotOffset);
+          if (keep) keptIdx++;
+
+          grp.position.copy(spawnPos);
+          grp.rotation.y = rotY;
+          modulesGroup.add(grp);
+
+          // Luminous curved conduit from column slot to central core (for kept modules)
+          let conduit = null;
+          if (keep) {
+            const mid = homePos.clone().lerp(buildPos, 0.5);
+            mid.y -= 0.45;
+            mid.z += 1.25;
+            const curve = new THREE.QuadraticBezierCurve3(homePos, mid, buildPos);
+            const pts = curve.getPoints(28);
+            const cGeo = new THREE.BufferGeometry().setFromPoints(pts);
+            const cMat = new THREE.LineBasicMaterial({ color: cat.color, transparent: true, opacity: 0.0 });
+            conduit = new THREE.Line(cGeo, cMat);
+            conduitsGroup.add(conduit);
+          }
+
+          partModules.push({
+            catIdx: cIdx,
+            rowIdx: rIdx,
+            order: cIdx * 0.22 + rIdx * 0.14,
+            keep,
+            group: grp,
+            glassMat,
+            edgeMat,
+            labelMat,
+            homePos,
+            spawnPos,
+            planPos,
+            buildPos,
+            slotOffset,
+            homeRotY: rotY,
+            conduit,
+          });
+        });
+      });
+    }
+
+    rebuildPartModules(currentPartsData);
+
+    // Subtle mouse parallax + drag tilt
+    let pointerX = 0, pointerY = 0;
+    window.addEventListener("pointermove", (ev) => {
+      pointerX = (ev.clientX / window.innerWidth - 0.5) * 2;
+      pointerY = (ev.clientY / window.innerHeight - 0.5) * 2;
+    });
+
+    window.addEventListener("resize", () => {
+      camera.aspect = window.innerWidth / window.innerHeight;
+      camera.updateProjectionMatrix();
+      renderer.setSize(window.innerWidth, window.innerHeight);
+    });
+
+    // =========================================================================
+    // 3. STAGE STATE CONTROLLER & ANIMATION LOOP
+    // =========================================================================
+    let currentStage = "hearing";
+    let stageEnteredAt = performance.now();
+    let demoTimers = [];
+
+    function clearDemoTimers() {
+      demoTimers.forEach(clearTimeout);
+      demoTimers = [];
+    }
+
+    function setStage(stageKey, customSub = null) {
+      if (!STAGE_META[stageKey]) stageKey = "hearing";
+      if (currentStage !== stageKey) stageEnteredAt = performance.now();
+      currentStage = stageKey;
+      const meta = STAGE_META[stageKey];
+
+      document.getElementById("chatStageBadge").textContent = meta.badge;
+      document.getElementById("hudTitle").textContent = meta.title;
+      document.getElementById("hudSub").textContent = customSub || meta.sub;
+
+      // Update top 7-stage rail
+      const btns = [...document.querySelectorAll(".step-btn")];
+      const conns = [...document.querySelectorAll(".step-conn")];
+      btns.forEach((b, i) => {
+        b.classList.toggle("active", i === meta.idx);
+        b.classList.toggle("passed", i < meta.idx);
+      });
+      conns.forEach((c, i) => {
+        c.classList.toggle("passed", i < meta.idx);
+      });
+    }
+
+    const tmpVec = new THREE.Vector3();
+    const clock = new THREE.Clock();
+
+    function animate() {
+      requestAnimationFrame(animate);
+      const t = clock.getElapsedTime();
+      const stSec = (performance.now() - stageEnteredAt) / 1000;
+      const idx = STAGE_META[currentStage].idx;
+
+      // Smooth camera parallax
+      const targetCamX = baseCamPos.x + pointerX * 0.75;
+      const targetCamY = baseCamPos.y - pointerY * 0.42;
+      camera.position.x += (targetCamX - camera.position.x) * 0.04;
+      camera.position.y += (targetCamY - camera.position.y) * 0.04;
+      camera.lookAt(baseLookAt);
+
+      // Gentle ambient dust drift
+      dustPts.rotation.y = t * 0.025;
+
+      // Column visibility by stage (dim during hearing/requirements, radiant from explore onward)
+      const colAlpha = idx >= 2 ? 0.34 : idx === 1 ? 0.16 : 0.08;
+      columnBackplates.forEach((c) => {
+        c.edges.material.opacity += (colAlpha - c.edges.material.opacity) * 0.06;
+      });
+
+      // Central core rotation & energy
+      coreCluster.rotation.y = t * (idx >= 4 ? 0.42 : 0.18);
+      innerCrystal.rotation.x = t * 0.55;
+      innerCrystal.rotation.y = -t * 0.7;
+      const wantCoreScale = idx === 0 ? 0.65 : idx === 1 ? 0.85 : idx === 2 ? 0.72 : idx === 3 ? 0.85 : 1.08;
+      innerCrystal.scale.lerp(tmpVec.set(wantCoreScale, wantCoreScale, wantCoreScale), 0.06);
+      outerCage.material.opacity += ((idx >= 1 ? 0.42 : 0.14) - outerCage.material.opacity) * 0.06;
+      baseRing1.rotation.z = t * 0.25;
+      baseRing2.rotation.z = -t * 0.15;
+
+      // Review orbiting rings
+      const wantReviewOp = idx === 5 ? 0.78 : 0.0;
+      reviewRingA.material.opacity += (wantReviewOp - reviewRingA.material.opacity) * 0.08;
+      reviewRingB.material.opacity += (wantReviewOp * 0.7 - reviewRingB.material.opacity) * 0.08;
+      reviewRingA.rotation.x = t * 1.1;
+      reviewRingA.rotation.y = t * 0.7;
+      reviewRingB.rotation.y = -t * 0.9;
+      reviewRingB.rotation.z = t * 0.5;
+
+      // Debug sweeping emerald laser & red->green anomaly purge
+      const isDebug = idx === 6;
+      debugScanRing.material.opacity += ((isDebug ? 0.72 : 0.0) - debugScanRing.material.opacity) * 0.08;
+      debugScanRing.position.y = Math.sin(t * 2.2) * 1.15;
+      debugLight.intensity += ((isDebug ? 3.2 : 0.0) - debugLight.intensity) * 0.08;
+      innerCrystalMat.emissive.setHex(isDebug ? 0x10b981 : 0x0284c7);
+
+      bugNodes.forEach((bn, bi) => {
+        if (!isDebug) {
+          bn.material.opacity += (0.0 - bn.material.opacity) * 0.12;
+          return;
+        }
+        const cycle = (stSec * 0.42 + bi * 0.28) % 1.0;
+        const isRed = cycle < 0.42;
+        bn.material.color.setHex(isRed ? 0xf43f5e : 0x34d399);
+        bn.material.opacity = isRed ? 0.95 : Math.max(0.0, 0.85 - (cycle - 0.42) * 1.6);
+        const s = isRed ? 1.0 + Math.sin(t * 14.0) * 0.25 : 0.65;
+        bn.scale.setScalar(s);
+      });
+
+      // Animate every 3D part module according to the active stage!
+      partModules.forEach((m) => {
+        let targetPos = m.homePos;
+        let targetScale = 1.0;
+        let targetGlassOp = 0.82;
+        let targetLabelOp = 0.95;
+        let targetConduitOp = 0.0;
+        let targetRotY = m.homeRotY;
+
+        if (idx === 0) {
+          // Hearing: parked far & faint
+          targetPos = m.spawnPos;
+          targetScale = 0.55;
+          targetGlassOp = 0.0;
+          targetLabelOp = 0.0;
+        } else if (idx === 1) {
+          // Requirements: faint blueprint silhouettes appearing in columns
+          targetPos = m.homePos;
+          targetScale = 0.88;
+          targetGlassOp = 0.22;
+          targetLabelOp = 0.35;
+        } else if (idx === 2) {
+          // Explore: staggered flight from deep space into categorized columns!
+          const arrived = stSec > m.order;
+          targetPos = arrived ? m.homePos : m.spawnPos;
+          targetScale = arrived ? 1.0 : 0.4;
+          targetGlassOp = arrived ? 0.86 : 0.0;
+          targetLabelOp = arrived ? 0.98 : 0.0;
+          m.glassMat.emissiveIntensity = arrived ? 0.36 + 0.12 * Math.sin(t * 3 + m.rowIdx) : 0.05;
+        } else if (idx === 3) {
+          // Plan: CURATION! Kept modules glow bright & lift forward with conduits; rejected dim & recede
+          targetPos = m.planPos;
+          targetScale = m.keep ? 1.06 : 0.82;
+          targetGlassOp = m.keep ? 0.92 : 0.16;
+          targetLabelOp = m.keep ? 1.0 : 0.22;
+          targetConduitOp = m.keep ? 0.62 : 0.0;
+          m.glassMat.emissiveIntensity = m.keep ? 0.52 : 0.02;
+        } else {
+          // Build (4) / Review (5) / Debug (6): Kept modules glide & interlock around rotating central core!
+          if (m.keep) {
+            const rotatedOffset = m.slotOffset.clone().applyAxisAngle(new THREE.Vector3(0, 1, 0), coreCluster.rotation.y);
+            targetPos = coreAnchor.clone().add(rotatedOffset);
+            targetScale = 0.56;
+            targetGlassOp = 0.92;
+            targetLabelOp = 0.92;
+            targetRotY = coreCluster.rotation.y;
+            targetConduitOp = idx === 4 ? 0.48 : 0.18;
+            m.glassMat.emissiveIntensity = idx === 6 ? 0.55 : idx === 5 ? 0.45 + 0.2 * Math.sin(t * 5 + m.catIdx) : 0.48;
+          } else {
+            // Rejected parts remain dimmed in background columns
+            targetPos = m.planPos;
+            targetScale = 0.72;
+            targetGlassOp = 0.1;
+            targetLabelOp = 0.14;
+            m.glassMat.emissiveIntensity = 0.01;
+          }
+        }
+
+        const speed = idx === 4 ? 0.065 : 0.085;
+        m.group.position.lerp(targetPos, speed);
+        const curS = m.group.scale.x + (targetScale - m.group.scale.x) * 0.08;
+        m.group.scale.setScalar(curS);
+        m.group.rotation.y += (targetRotY - m.group.rotation.y) * 0.08;
+        m.glassMat.opacity += (targetGlassOp - m.glassMat.opacity) * 0.08;
+        m.edgeMat.opacity += ((targetGlassOp * 0.95) - m.edgeMat.opacity) * 0.08;
+        m.labelMat.opacity += (targetLabelOp - m.labelMat.opacity) * 0.08;
+        if (m.conduit) {
+          m.conduit.material.opacity += (targetConduitOp - m.conduit.material.opacity) * 0.08;
+        }
+      });
+
+      renderer.render(scene, camera);
+    }
+    animate();
+
+    // =========================================================================
+    // 4. CHAT, REAL AI [STAGE] + [PARTS] LINKAGE, ATTACHMENTS & GOOGLE DRIVE
+    // =========================================================================
+    const chatHistory = [];
+    let liveBackendAvailable = false;
+
+    const SYS_PROMPT =
+      "あなたは非エンジニア向けに専用エージェントや業務システムを仕立てる制作AI（agente）です。\n" +
+      "専門用語を避け、平易な日本語で結論から短く答えてください。\n" +
+      "【厳守する7工程の進め方】\n" +
+      "- 最初の1言でいきなり構築・完了してはいけません。必ず会話しながら1工程ずつ進めてください。\n" +
+      "- ヒアリング質問は1回2問まで・1問2行以内で簡潔に聞いてください。\n" +
+      "- すべての返答の1行目に、現在の工程を表すタグを必ず1つだけ付けてください（画面側で自動非表示になります）：\n" +
+      "  [STAGE:hearing]      = 1. ヒアリング（要望・困りごとを白紙で聞いている段階）\n" +
+      "  [STAGE:requirements] = 2. 要件定義（導入環境・範囲・条件を整理して確認している段階）\n" +
+      "  [STAGE:explore]      = 3. 探索（使えるOSS・スキル・ライブラリ・MCP候補を実際に調査している段階）\n" +
+      "  [STAGE:plan]         = 4. 計画（候補パーツを取捨選択し、採用・不採用と構成案を合意する段階）\n" +
+      "  [STAGE:build]        = 5. 構築（採用したパーツを組み合わせて実際に作っている段階）\n" +
+      "  [STAGE:review]       = 6. レビュー（独立視点で設計・安全・仕様漏れを検査している段階）\n" +
+      "  [STAGE:debug]        = 7. デバッグ（テスト・不具合修復を行い仕上げる段階）\n" +
+      "- 探索（[STAGE:explore]）のときは、必ず2行目に [SEARCH:英語のGitHub検索キーワード]（例: [SEARCH:python pptx slide generator]）を付けてください。ブラウザが実際にGitHub APIで実在するOSS（スター数・ライセンス含む）を検索して3D棚へ並べます。\n" +
+      "- 探索・計画・構築の返答では、任意で [PARTS:{\"oss\":[{\"name\":\"名称\",\"keep\":true}],\"skill\":[...],\"lib\":[...],\"mcp\":[...]}]（各カテゴリ最大4件）を付けると3D画面のパーツ棚へリアルタイム反映されます。";
+
+    function parseAiDirectives(raw) {
+      let text = String(raw || "").trim();
+      let stage = null;
+      let searchQuery = null;
+      let parts = null;
+
+      for (let i = 0; i < 3; i++) {
+        const sm = text.match(/^\s*\[STAGE:(hearing|requirements|explore|plan|build|review|debug)\]\s*/i);
+        if (sm) { stage = sm[1].toLowerCase(); text = text.slice(sm[0].length).trim(); continue; }
+        const qm = text.match(/^\s*\[SEARCH:([^\]]+)\]\s*/i);
+        if (qm) { searchQuery = qm[1].trim(); text = text.slice(qm[0].length).trim(); continue; }
+        const pm = text.match(/^\s*\[PARTS:(\{[\s\S]*?\})\]\s*/i);
+        if (pm) {
+          try { parts = JSON.parse(pm[1]); } catch (_) {}
+          text = text.slice(pm[0].length).trim();
+          continue;
+        }
+        break;
+      }
+      return { stage, searchQuery, parts, cleanText: text };
+    }
+
+    const SAFE_LICENSES = new Set(["MIT", "Apache-2.0", "BSD-2-Clause", "BSD-3-Clause", "ISC", "MPL-2.0", "Unlicense"]);
+    async function searchRealGitHubOSS(query) {
+      try {
+        const url = `https://api.github.com/search/repositories?q=${encodeURIComponent(query)}&sort=stars&order=desc&per_page=6`;
+        const r = await fetch(url, { headers: { Accept: "application/vnd.github+json" } });
+        if (!r.ok) return null;
+        const d = await r.json();
+        const items = (d.items || []).slice(0, 4);
+        if (!items.length) return null;
+        return items.map((repo) => {
+          const spdx = (repo.license && repo.license.spdx_id) || "不明";
+          const safe = SAFE_LICENSES.has(spdx);
+          return {
+            name: repo.name,
+            fullName: repo.full_name,
+            stars: repo.stargazers_count || 0,
+            license: spdx,
+            url: repo.html_url,
+            keep: safe,
+          };
+        });
+      } catch (_) {
+        return null;
+      }
+    }
 
     function addMsg(role, text, rec = "") {
       const log = document.getElementById("chatLog");
@@ -872,58 +1298,6 @@
       }
       log.appendChild(el);
       log.scrollTop = log.scrollHeight;
-    }
-
-    function setStage(key, custom = null) {
-      const st = STAGES[key] || STAGES.idle;
-      if (targetIdx !== st.idx) stageStart = performance.now();
-      targetIdx = st.idx;
-      document.documentElement.style.setProperty("--accent", st.accent);
-      document.getElementById("stageTag").textContent = (custom && custom.tag) || st.tag;
-      document.getElementById("stageTitle").textContent = (custom && custom.title) || st.title;
-      document.getElementById("stageSub").textContent = (custom && custom.sub) || st.sub;
-      const shouldFocus = custom && custom.keepChatOpen ? false : st.focus;
-      document.body.classList.toggle("stage-focus", shouldFocus);
-      document.getElementById("doneAction").classList.toggle("visible", key === "done");
-      document.querySelectorAll("[data-mode]").forEach((b) => {
-        b.classList.toggle("active", b.dataset.mode === key);
-      });
-    }
-
-    function playFullPipeline() {
-      clearTimers();
-      addMsg("ai", "了解しました。探索 → 0から構築 → デバッグ → 完了まで進めます。");
-      timers.push(setTimeout(() => setStage("thinking"), 500));
-      timers.push(setTimeout(() => setStage("running"),  4500));
-      timers.push(setTimeout(() => setStage("verifying"),9200));
-      timers.push(setTimeout(() => {
-        setStage("done");
-        addMsg("ai", "完了しました。納品ZIP（1ファイル）を出力済みです。");
-      }, 14500));
-    }
-
-    const chatHistory = [];
-    let liveBackendAvailable = false;
-    let currentStageKey = "idle";
-    const SYS_PROMPT =
-      "あなたは非エンジニア向けに専用エージェントや業務システムを仕立てる制作AI（agente）です。\n" +
-      "専門用語を避け、平易な日本語で結論から短く答えてください。\n" +
-      "【厳守する進め方】\n" +
-      "- 最初の1言でいきなり構築・完了してはいけません。必ずステップを順に踏んで会話しながら進めてください。\n" +
-      "- ヒアリング質問は1回2問まで・1問2行以内で簡潔に聞いてください。\n" +
-      "- すべての返答の1行目に、現在の工程を表すタグを必ず1つだけ付けてください（ユーザーには自動非表示になります）：\n" +
-      "  [STAGE:idle]       = ヒアリング中（要望・条件を聞いている段階。最初に必ずここから始める）\n" +
-      "  [STAGE:thinking]   = 探索・要件整理・設計提案中（条件が揃い、設計や構成を提案して合意を取る段階）\n" +
-      "  [STAGE:running]    = 0から構築・実装中（設計合意のあと、実際にコードや仕組みを作っている段階）\n" +
-      "  [STAGE:verifying]  = デバッグ・安全検証中（作った内容のテスト・不具合チェック・修正をしている段階）\n" +
-      "  [STAGE:done]       = 全工程完了（検証まで終わり、完成物を提示する最終段階）";
-
-    function parseStageFromReply(raw) {
-      const m = raw.match(/^\s*\[STAGE:(idle|thinking|running|verifying|done)\]\s*/i);
-      if (m) {
-        return { stage: m[1].toLowerCase(), cleanText: raw.slice(m[0].length).trim() };
-      }
-      return { stage: null, cleanText: raw.trim() };
     }
 
     function getSavedKey() {
@@ -952,16 +1326,16 @@
         btn.textContent = `✓ ${model}`;
         btn.classList.add("ready");
       } else {
-        btn.textContent = "⚙ AIキー設定";
+        btn.textContent = "⚙ AI・Drive設定";
         btn.classList.remove("ready");
       }
     }
 
-    // --- File attachments (local click / drag-and-drop / Google Drive) ---
+    // Attachments (Local + Drag&Drop + Google Drive)
     const pendingFiles = [];
     const attachStrip = document.getElementById("attachStrip");
     const MAX_FILE_BYTES = 15 * 1024 * 1024;
-    const TEXT_EXT_RE = /\.(txt|md|csv|tsv|json|srt|vtt|html|htm|xml|yaml|yml|py|js|ts|jsx|tsx|css|sql|log|sh|bat|ini|env\.example)$/i;
+    const TEXT_EXT_RE = /\.(txt|md|csv|tsv|json|srt|vtt|html|htm|xml|yaml|yml|py|js|ts|jsx|tsx|css|sql|log|sh|bat|ini)$/i;
 
     function isTextFile(name, mime) {
       if (mime && (mime.startsWith("text/") || mime === "application/json" || mime === "application/xml")) return true;
@@ -974,14 +1348,12 @@
       pendingFiles.forEach((f, idx) => {
         const chip = document.createElement("div");
         chip.className = "attach-chip";
-        const icon = f.source === "drive" ? "📁" : "📎";
         const label = document.createElement("span");
-        label.textContent = `${icon} ${f.name}`;
+        label.textContent = `${f.source === "drive" ? "📁" : "📎"} ${f.name}`;
         label.title = f.name;
         const rm = document.createElement("button");
         rm.type = "button";
         rm.textContent = "×";
-        rm.title = "添付を外す";
         rm.addEventListener("click", () => {
           pendingFiles.splice(idx, 1);
           renderAttachStrip();
@@ -1014,22 +1386,10 @@
         try {
           if (isTextFile(file.name, file.type)) {
             const text = await file.text();
-            pendingFiles.push({
-              name: file.name,
-              mimeType: file.type || "text/plain",
-              kind: "text",
-              text: text.slice(0, 120000),
-              source: "local",
-            });
+            pendingFiles.push({ name: file.name, mimeType: file.type || "text/plain", kind: "text", text: text.slice(0, 120000), source: "local" });
           } else {
             const base64 = await readBlobAsBase64(file);
-            pendingFiles.push({
-              name: file.name,
-              mimeType: file.type || "application/octet-stream",
-              kind: "binary",
-              base64,
-              source: "local",
-            });
+            pendingFiles.push({ name: file.name, mimeType: file.type || "application/octet-stream", kind: "binary", base64, source: "local" });
           }
         } catch (err) {
           alert(`${file.name} の読み込みに失敗しました: ${err.message}`);
@@ -1059,7 +1419,7 @@
             if ((f.mimeType || "").startsWith("image/")) {
               contentParts.push({ type: "image_url", image_url: { url: `data:${f.mimeType};base64,${f.base64}` } });
             } else {
-              contentParts.push({ type: "text", text: `\n[非画像バイナリ添付: ${f.name} (${f.mimeType}) ※PDF等の直接読込は Gemini モデルを推奨]` });
+              contentParts.push({ type: "text", text: `\n[非画像バイナリ添付: ${f.name} (${f.mimeType})]` });
             }
           });
           msgs.push({ role: "user", content: contentParts });
@@ -1075,7 +1435,8 @@
         if (!r.ok) throw new Error((d.error && d.error.message) || `API HTTP ${r.status}`);
         return ((d.choices && d.choices[0] && d.choices[0].message && d.choices[0].message.content) || "").trim();
       }
-      // Google Gemini direct browser API (natively supports PDF / images / audio / video via inline_data)
+
+      // Google Gemini direct browser API with live Google Search Grounding (auto-fallback if unsupported by model)
       const contents = chatHistory.slice(-12).map((t) => ({
         role: t.role === "user" ? "user" : "model",
         parts: [{ text: t.text }],
@@ -1089,35 +1450,54 @@
       contents.push({ role: "user", parts: userParts });
       const gemModel = encodeURIComponent(model || "gemini-4-neon");
       const url = `https://generativelanguage.googleapis.com/v1beta/models/${gemModel}:generateContent`;
-      const r = await fetch(url, {
+      const basePayload = { system_instruction: { parts: [{ text: SYS_PROMPT }] }, contents };
+      let r = await fetch(url, {
         method: "POST",
         headers: { "Content-Type": "application/json", "x-goog-api-key": apiKey },
-        body: JSON.stringify({ system_instruction: { parts: [{ text: SYS_PROMPT }] }, contents }),
+        body: JSON.stringify({ ...basePayload, tools: [{ google_search: {} }] }),
       });
+      if (!r.ok && r.status === 400) {
+        r = await fetch(url, {
+          method: "POST",
+          headers: { "Content-Type": "application/json", "x-goog-api-key": apiKey },
+          body: JSON.stringify(basePayload),
+        });
+      }
       const d = await r.json();
       if (!r.ok) throw new Error((d.error && d.error.message) || `Gemini HTTP ${r.status}`);
       const parts = (d.candidates && d.candidates[0] && d.candidates[0].content && d.candidates[0].content.parts) || [];
       return parts.map((p) => p.text || "").join("").trim();
     }
 
+    async function applyRealOssSearch(searchQuery) {
+      if (!searchQuery) return;
+      setStage("explore", `GitHub から実在OSSをライブ検索中: ${searchQuery}`);
+      const repos = await searchRealGitHubOSS(searchQuery);
+      if (!repos || !repos.length) return;
+      currentPartsData = {
+        ...currentPartsData,
+        oss: repos.map((r) => ({ name: r.name, keep: r.keep })),
+      };
+      rebuildPartModules(currentPartsData);
+      const summary = repos
+        .map((r) => `・${r.fullName} (★${r.stars.toLocaleString()} / ${r.license} → ${r.keep ? "採用候補" : "ライセンス注意・除外"})`)
+        .join("\n");
+      addMsg("ai", `🔍 GitHub 実検索結果（${searchQuery}）\n${summary}`, "3Dの「OSS」列へ実在リポジトリを反映しました");
+    }
+
     async function handleUserText(text, attachments = []) {
-      clearTimers();
+      clearDemoTimers();
       const attachNote = attachments.length
         ? `\n[${attachments.map((f) => `${f.source === "drive" ? "📁" : "📎"} ${f.name}`).join(" / ")}]`
         : "";
-      const displayMsg = (text || "（添付ファイルを送信）") + attachNote;
-      addMsg("user", displayMsg);
+      addMsg("user", (text || "（添付ファイルを送信）") + attachNote);
+
       const historyText =
         (text || "添付ファイルを確認してください。") +
         attachments
-          .map((f) =>
-            f.kind === "text"
-              ? `\n[添付: ${f.name}]\n${f.text.slice(0, 4000)}`
-              : `\n[添付: ${f.name} (${f.mimeType})]`
-          )
+          .map((f) => (f.kind === "text" ? `\n[添付: ${f.name}]\n${f.text.slice(0, 4000)}` : `\n[添付: ${f.name} (${f.mimeType})]`))
           .join("");
 
-      // 1. Local monitor_server.py backend (claude/codex CLI or local env API key)
       if (liveBackendAvailable) {
         try {
           const res = await fetch("/api/chat", {
@@ -1126,15 +1506,16 @@
             body: JSON.stringify({ message: historyText, history: chatHistory }),
           });
           const data = await res.json();
+          const { stage, searchQuery, parts, cleanText } = parseAiDirectives(data.reply || data.error || "（応答を取得できませんでした）");
           chatHistory.push({ role: "user", text: historyText });
-          const rawReply = data.reply || data.error || "（応答を取得できませんでした）";
-          const { stage, cleanText } = parseStageFromReply(rawReply);
           chatHistory.push({ role: "ai", text: cleanText });
-          if (stage) {
-            currentStageKey = stage;
-            setStage(stage, { keepChatOpen: true });
+          if (parts) {
+            currentPartsData = parts;
+            rebuildPartModules(parts);
           }
+          if (stage) setStage(stage);
           addMsg("ai", cleanText);
+          if (searchQuery) await applyRealOssSearch(searchQuery);
           return;
         } catch (err) {
           addMsg("ai", `通信エラー: ${err.message}`);
@@ -1142,50 +1523,44 @@
         }
       }
 
-      // 2. Direct browser AI call (GitHub Pages / any external browser on any PC!)
       const { provider, baseUrl, model, key } = getSavedKey();
       if (key) {
-        // While waiting for AI reply, gently animate current stage (never jump ahead to build!)
-        const pendingStage = currentStageKey === "idle" ? "thinking" : currentStageKey;
-        setStage(pendingStage, {
-          tag: pendingStage === "thinking" ? "THINKING" : STAGES[pendingStage].tag,
-          title: "AIが回答を考えています...",
-          sub: "現在の工程に合わせて内容を整理中",
-          keepChatOpen: true,
-        });
+        setStage(currentStage, "AIが現在の工程に沿って回答を考えています...");
         try {
           const rawReply = await callDirectBrowserAI(text, provider, model, key, baseUrl, attachments);
-          const { stage, cleanText } = parseStageFromReply(rawReply);
-          const nextStage = stage || currentStageKey;
-          currentStageKey = nextStage;
+          const { stage, searchQuery, parts, cleanText } = parseAiDirectives(rawReply);
           chatHistory.push({ role: "user", text: historyText });
           chatHistory.push({ role: "ai", text: cleanText });
-          // Switch WebGL scene strictly to the real AI's declared stage, keeping chat open so conversation continues smoothly
-          setStage(nextStage, { keepChatOpen: true });
+          if (parts) {
+            currentPartsData = parts;
+            rebuildPartModules(parts);
+          }
+          setStage(stage || currentStage);
           addMsg("ai", cleanText);
+          if (searchQuery) await applyRealOssSearch(searchQuery);
           return;
         } catch (err) {
-          setStage(currentStageKey, { keepChatOpen: true });
-          addMsg("ai", `AI接続エラー: ${err.message}（右上の「⚙ AIキー設定」を確認してください）`);
+          setStage(currentStage);
+          addMsg("ai", `AI接続エラー: ${err.message}（右上の「⚙ AI・Drive設定」を確認してください）`);
           return;
         }
       }
 
-      // 3. No key yet -> guide user to top-right key button
-      setStage("idle", { keepChatOpen: true });
-      addMsg("ai", "右上の「⚙ AIキー設定」でモデル（Gemini 4 Neon 等）と API キーを保存すると、会話しながら各ステップ（ヒアリング→探索→0から構築→デバッグ→完成）が WebGL と連動して進みます。");
+      addMsg("ai", "右上の「⚙ AI・Drive設定」でモデル（Gemini 4 Neon 等）と API キーを保存すると、会話しながら7工程と3Dパーツ組立がリアルタイム連動します。");
     }
 
-    // Key settings modal wiring
+    // Settings Modal
     const keyModal = document.getElementById("keyModal");
     const aiProviderEl = document.getElementById("aiProvider");
     const aiModelEl = document.getElementById("aiModel");
     const aiBaseUrlEl = document.getElementById("aiBaseUrl");
     const gdriveClientIdEl = document.getElementById("gdriveClientId");
     const customUrlWrap = document.getElementById("customUrlWrap");
+
     function syncCustomUrlVisibility() {
       customUrlWrap.style.display = aiProviderEl.value === "custom" ? "block" : "none";
     }
+
     async function fetchGeminiModels(apiKey, silent = false) {
       if (!apiKey || aiProviderEl.value !== "gemini") return;
       try {
@@ -1220,14 +1595,13 @@
         fetchGeminiModels(document.getElementById("aiApiKey").value.trim(), true);
       }
     });
-    document.getElementById("aiApiKey").addEventListener("change", (ev) => {
-      fetchGeminiModels(ev.target.value.trim(), true);
-    });
+    document.getElementById("aiApiKey").addEventListener("change", (ev) => fetchGeminiModels(ev.target.value.trim(), true));
     document.getElementById("btnFetchModels").addEventListener("click", () => {
       const apiKey = document.getElementById("aiApiKey").value.trim();
       if (!apiKey) { alert("先に API キーを入力してください。"); return; }
       fetchGeminiModels(apiKey, false);
     });
+
     function openKeyModal(focusDrive = false) {
       const { provider, baseUrl, model, key, gdriveClientId } = getSavedKey();
       aiProviderEl.value = provider;
@@ -1240,6 +1614,7 @@
       if (provider === "gemini" && key) fetchGeminiModels(key, true);
       if (focusDrive) setTimeout(() => gdriveClientIdEl.focus(), 60);
     }
+
     document.getElementById("btnKeySettings").addEventListener("click", () => openKeyModal(false));
     document.getElementById("btnCloseKey").addEventListener("click", () => keyModal.classList.remove("open"));
     document.getElementById("btnSaveKey").addEventListener("click", () => {
@@ -1252,7 +1627,7 @@
       } catch (_) {}
       refreshKeyBadge();
       keyModal.classList.remove("open");
-      addMsg("ai", `${aiModelEl.value.trim() || "モデル"} の設定を保存しました。このまま普通にチャットできます。`);
+      addMsg("ai", `${aiModelEl.value.trim() || "モデル"} の設定を保存しました。`);
     });
     document.getElementById("btnClearKey").addEventListener("click", () => {
       try {
@@ -1265,13 +1640,14 @@
       keyModal.classList.remove("open");
       addMsg("ai", "保存していたキー設定を削除しました。");
     });
+
     refreshKeyBadge();
     {
       const saved = getSavedKey();
       if (saved.provider === "gemini" && saved.key) fetchGeminiModels(saved.key, true);
     }
 
-    // --- Google Drive read-only OAuth & file picker ---
+    // Google Drive OAuth Picker
     let driveAccessToken = "";
     const driveModal = document.getElementById("driveModal");
     const driveListEl = document.getElementById("driveList");
@@ -1282,10 +1658,7 @@
     function requestDriveToken(promptMode = "") {
       return new Promise((resolve, reject) => {
         const { gdriveClientId } = getSavedKey();
-        if (!gdriveClientId) {
-          reject(new Error("NO_CLIENT_ID"));
-          return;
-        }
+        if (!gdriveClientId) { reject(new Error("NO_CLIENT_ID")); return; }
         if (!(window.google && google.accounts && google.accounts.oauth2)) {
           reject(new Error("Google認証ライブラリの読み込み中です。少し待って再度お試しください。"));
           return;
@@ -1370,9 +1743,9 @@
       try {
         const headers = { Authorization: `Bearer ${driveAccessToken}` };
         const exportMap = {
-          "application/vnd.google-apps.document": { mime: "text/plain", ext: ".txt" },
-          "application/vnd.google-apps.spreadsheet": { mime: "text/csv", ext: ".csv" },
-          "application/vnd.google-apps.presentation": { mime: "text/plain", ext: ".txt" },
+          "application/vnd.google-apps.document": { mime: "text/plain" },
+          "application/vnd.google-apps.spreadsheet": { mime: "text/csv" },
+          "application/vnd.google-apps.presentation": { mime: "text/plain" },
         };
         if (exportMap[f.mimeType]) {
           const exp = exportMap[f.mimeType];
@@ -1380,39 +1753,19 @@
           const r = await fetch(url, { headers });
           if (!r.ok) throw new Error(`Export HTTP ${r.status}`);
           const text = await r.text();
-          pendingFiles.push({
-            name: f.name,
-            mimeType: exp.mime,
-            kind: "text",
-            text: text.slice(0, 120000),
-            source: "drive",
-          });
+          pendingFiles.push({ name: f.name, mimeType: exp.mime, kind: "text", text: text.slice(0, 120000), source: "drive" });
         } else {
-          if (f.size && Number(f.size) > MAX_FILE_BYTES) {
-            throw new Error("15MB を超えるファイルはブラウザから直接添付できません。");
-          }
+          if (f.size && Number(f.size) > MAX_FILE_BYTES) throw new Error("15MB を超えるファイルは直接添付できません。");
           const url = `https://www.googleapis.com/drive/v3/files/${encodeURIComponent(f.id)}?alt=media`;
           const r = await fetch(url, { headers });
           if (!r.ok) throw new Error(`Download HTTP ${r.status}`);
           if (isTextFile(f.name, f.mimeType)) {
             const text = await r.text();
-            pendingFiles.push({
-              name: f.name,
-              mimeType: f.mimeType || "text/plain",
-              kind: "text",
-              text: text.slice(0, 120000),
-              source: "drive",
-            });
+            pendingFiles.push({ name: f.name, mimeType: f.mimeType || "text/plain", kind: "text", text: text.slice(0, 120000), source: "drive" });
           } else {
             const blob = await r.blob();
             const base64 = await readBlobAsBase64(blob);
-            pendingFiles.push({
-              name: f.name,
-              mimeType: f.mimeType || blob.type || "application/octet-stream",
-              kind: "binary",
-              base64,
-              source: "drive",
-            });
+            pendingFiles.push({ name: f.name, mimeType: f.mimeType || blob.type || "application/octet-stream", kind: "binary", base64, source: "drive" });
           }
         }
         renderAttachStrip();
@@ -1444,18 +1797,11 @@
     });
     document.getElementById("btnDriveSearch").addEventListener("click", () => loadDriveFiles(driveSearchInput.value));
     driveSearchInput.addEventListener("keydown", (ev) => {
-      if (ev.key === "Enter" && !ev.isComposing) {
-        ev.preventDefault();
-        loadDriveFiles(driveSearchInput.value);
-      }
+      if (ev.key === "Enter" && !ev.isComposing) { ev.preventDefault(); loadDriveFiles(driveSearchInput.value); }
     });
     document.getElementById("btnDriveRelogin").addEventListener("click", async () => {
-      try {
-        await requestDriveToken("select_account");
-        loadDriveFiles(driveSearchInput.value);
-      } catch (err) {
-        driveStatusEl.textContent = `再ログインエラー: ${err.message}`;
-      }
+      try { await requestDriveToken("select_account"); loadDriveFiles(driveSearchInput.value); }
+      catch (err) { driveStatusEl.textContent = `再ログインエラー: ${err.message}`; }
     });
     document.getElementById("btnCloseDrive").addEventListener("click", () => driveModal.classList.remove("open"));
 
@@ -1468,13 +1814,8 @@
       fileInput.value = "";
       chatInput.focus();
     });
-    chatStage.addEventListener("dragover", (ev) => {
-      ev.preventDefault();
-      chatStage.classList.add("drag-over");
-    });
-    chatStage.addEventListener("dragleave", (ev) => {
-      if (!chatStage.contains(ev.relatedTarget)) chatStage.classList.remove("drag-over");
-    });
+    chatStage.addEventListener("dragover", (ev) => { ev.preventDefault(); chatStage.classList.add("drag-over"); });
+    chatStage.addEventListener("dragleave", (ev) => { if (!chatStage.contains(ev.relatedTarget)) chatStage.classList.remove("drag-over"); });
     chatStage.addEventListener("drop", async (ev) => {
       ev.preventDefault();
       chatStage.classList.remove("drag-over");
@@ -1484,7 +1825,7 @@
       }
     });
 
-    // Real SSE + local /api/chat backend detection (only when served by local monitor_server.py)
+    // Localhost backend SSE compatibility
     if (window.location.protocol.startsWith("http") && (window.location.hostname === "127.0.0.1" || window.location.hostname === "localhost")) {
       fetch("/api/backend")
         .then((r) => (r.ok ? r.json() : null))
@@ -1496,28 +1837,15 @@
           }
         })
         .catch(() => {});
-      if (window.EventSource) {
-        try {
-          const es = new EventSource("/api/agent-stream");
-          es.onopen = () => { clearTimers(); };
-          es.onmessage = (ev) => {
-            try {
-              const d = JSON.parse(ev.data);
-              if (d.state && STAGES[d.state]) setStage(d.state, d);
-            } catch (_) {}
-          };
-          es.onerror = () => es.close();
-        } catch (_) {}
-      }
     }
 
+    // Chat form (Shift+Enter newline, IME-safe Enter submit)
     const chatInput = document.getElementById("chatInput");
     const chatForm = document.getElementById("chatForm");
     function resizeChatInput() {
       chatInput.style.height = "auto";
-      chatInput.style.height = Math.min(chatInput.scrollHeight, 140) + "px";
+      chatInput.style.height = Math.min(chatInput.scrollHeight, 130) + "px";
     }
-    chatInput.addEventListener("focus", () => { clearTimers(); document.body.classList.remove("stage-focus"); });
     chatInput.addEventListener("input", resizeChatInput);
     chatInput.addEventListener("keydown", (ev) => {
       if (ev.key === "Enter" && !ev.shiftKey && !ev.isComposing && ev.keyCode !== 229) {
@@ -1535,52 +1863,38 @@
       resizeChatInput();
       handleUserText(text, filesToSend);
     });
-    document.querySelectorAll(".quick-chip").forEach((c) => c.addEventListener("click", () => handleUserText(c.dataset.text)));
-    document.querySelectorAll("[data-mode]").forEach((b) => {
-      b.addEventListener("click", () => { clearTimers(); setStage(b.dataset.mode); });
-    });
-    document.getElementById("btnStory").addEventListener("click", playFullPipeline);
-    document.getElementById("btnReopenChat").addEventListener("click", () => {
-      clearTimers();
-      document.body.classList.remove("stage-focus");
-      chatInput.focus();
-    });
-    document.getElementById("btnReplay").addEventListener("click", () => {
-      clearTimers();
-      setStage("idle");
-      chatInput.focus();
+
+    // Top 7-stage manual preview clicks & Full 7-Stage Demo button
+    document.querySelectorAll(".step-btn").forEach((btn) => {
+      btn.addEventListener("click", () => {
+        clearDemoTimers();
+        setStage(btn.dataset.stage);
+      });
     });
 
-    setStage("idle");
-    addMsg("ai", "こんにちは。作りたい仕組みを教えてください。", "➡️ 下のボタンで各工程のWebGL表現（探索・0から構築・デバッグ・完成）をすぐ切り替えられます");
+    document.getElementById("btnDemo").addEventListener("click", () => {
+      clearDemoTimers();
+      const schedule = [
+        ["hearing",      0],
+        ["requirements", 2200],
+        ["explore",      4400],
+        ["plan",         7600],
+        ["build",        10800],
+        ["review",       14400],
+        ["debug",        17400],
+      ];
+      schedule.forEach(([st, ms]) => {
+        demoTimers.push(setTimeout(() => setStage(st), ms));
+      });
+    });
 
-    const t0 = performance.now();
-    const lerp = (a, b, k) => a + (b - a) * k;
-    function tick(now) {
-      const elapsed = (now - t0) / 1000;
-      const stElapsed = (now - stageStart) / 1000;
-      const wantShift = document.body.classList.contains("stage-focus") ? 0.0 : 0.22;
-      shiftX = lerp(shiftX, wantShift, 0.06);
-      for (let i = 0; i < 5; i++) {
-        weights[i] = lerp(weights[i], i === targetIdx ? 1.0 : 0.0, 0.065);
-      }
-
-      if (gl && prog) {
-        gl.uniform2f(gl.getUniformLocation(prog, "uRes"), canvas.width, canvas.height);
-        gl.uniform1f(gl.getUniformLocation(prog, "uTime"), elapsed);
-        gl.uniform1f(gl.getUniformLocation(prog, "uStageTime"), stElapsed);
-        gl.uniform1f(gl.getUniformLocation(prog, "uW0"), weights[0]);
-        gl.uniform1f(gl.getUniformLocation(prog, "uW1"), weights[1]);
-        gl.uniform1f(gl.getUniformLocation(prog, "uW2"), weights[2]);
-        gl.uniform1f(gl.getUniformLocation(prog, "uW3"), weights[3]);
-        gl.uniform1f(gl.getUniformLocation(prog, "uW4"), weights[4]);
-        gl.uniform1f(gl.getUniformLocation(prog, "uShiftX"), shiftX);
-        gl.drawArrays(gl.TRIANGLES, 0, 6);
-      }
-      requestAnimationFrame(tick);
-    }
-    requestAnimationFrame(tick);
-  })();
+    // Boot at Stage 3 (探索) briefly? No — start at 1. ヒアリング with gentle standby, and let user click or chat!
+    setStage("hearing");
+    addMsg(
+      "ai",
+      "こんにちは。作りたい仕組みや困りごとを教えてください。\nチャットで会話しながら「ヒアリング → 要件定義 → 探索 → 計画 → 構築 → レビュー → デバッグ」の7工程を順に進めます。",
+      "上の7工程ボタンや右下の「▶ 全7工程デモ」で、3Dパーツ収集→取捨選択→合体の動きをいつでも確認できます。"
+    );
   </script>
 </body>
 </html>
