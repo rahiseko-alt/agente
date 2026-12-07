@@ -8,7 +8,8 @@
   {
     "imports": {
       "three": "https://cdn.jsdelivr.net/npm/three@0.170.0/build/three.module.js",
-      "three/addons/": "https://cdn.jsdelivr.net/npm/three@0.170.0/examples/jsm/"
+      "three/addons/": "https://cdn.jsdelivr.net/npm/three@0.170.0/examples/jsm/",
+      "postprocessing": "https://cdn.jsdelivr.net/npm/postprocessing@6.36.4/build/index.js"
     }
   }
   </script>
@@ -610,11 +611,17 @@
   <script type="module">
     import * as THREE from "three";
     import { RoundedBoxGeometry } from "three/addons/geometries/RoundedBoxGeometry.js";
-    import { Reflector } from "three/addons/objects/Reflector.js";
-    import { EffectComposer } from "three/addons/postprocessing/EffectComposer.js";
-    import { RenderPass } from "three/addons/postprocessing/RenderPass.js";
-    import { UnrealBloomPass } from "three/addons/postprocessing/UnrealBloomPass.js";
-    import { OutputPass } from "three/addons/postprocessing/OutputPass.js";
+    import { RGBELoader } from "three/addons/loaders/RGBELoader.js";
+    import {
+      EffectComposer,
+      RenderPass,
+      EffectPass,
+      BloomEffect,
+      ToneMappingEffect,
+      ToneMappingMode,
+      VignetteEffect,
+      ChromaticAberrationEffect,
+    } from "postprocessing";
 
     // =========================================================================
     // 1. 7-STAGE DEFINITIONS (ヒアリング → 要件定義 → 探索 → 計画 → 構築 → レビュー → デバッグ)
@@ -679,13 +686,12 @@
       powerPreference: "high-performance",
       stencil: false,
     });
-    renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 1.75));
+    renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 1.5));
     renderer.setSize(window.innerWidth, window.innerHeight);
-    renderer.toneMapping = THREE.ACESFilmicToneMapping;
-    renderer.toneMappingExposure = 1.18;
+    renderer.toneMapping = THREE.NoToneMapping; // Handled by pmndrs AgX ToneMappingEffect after mipmapBlur Bloom!
     container.appendChild(renderer.domElement);
 
-    // Custom True-HDR Studio Softbox Environment (unclamped values > 1.0 -> real automotive/watchmaking glints!)
+    // Instant HDR Softbox fallback, then seamlessly upgrade to real photographic CC0 Studio HDRI (Poly Haven 1K)
     function buildStudioSoftboxEnv() {
       const envScene = new THREE.Scene();
       envScene.background = new THREE.Color(0x02040a);
@@ -702,34 +708,54 @@
         m.lookAt(...look);
         envScene.add(m);
       };
-      addPanel(20, 3.2, 0xf0f9ff, 7.5, [0, 14, 3],    [0, 0, 0]);  // Razor-bright overhead white softbox strip
-      addPanel(9,  14,  0x38bdf8, 4.8, [-14, 5, 7],   [0, 0, 0]);  // Left electric-sapphire rim
-      addPanel(9,  14,  0xfcd34d, 4.2, [14, 6, -4],   [0, 0, 0]);  // Right warm champagne-gold rim
-      addPanel(16, 4.5, 0x818cf8, 2.8, [0, 4, -15],   [0, 0, 0]);  // Back cosmic-violet edge
-      addPanel(22, 22,  0x060b16, 0.6, [0, -10, 0],   [0, 0, 0]);  // Dark obsidian floor bounce
+      addPanel(20, 3.2, 0xf0f9ff, 7.5, [0, 14, 3],    [0, 0, 0]);
+      addPanel(9,  14,  0x38bdf8, 4.8, [-14, 5, 7],   [0, 0, 0]);
+      addPanel(9,  14,  0xfcd34d, 4.2, [14, 6, -4],   [0, 0, 0]);
       const gen = new THREE.PMREMGenerator(renderer);
       const tex = gen.fromScene(envScene, 0.025).texture;
       gen.dispose();
       return tex;
     }
     scene.environment = buildStudioSoftboxEnv();
-    scene.environmentIntensity = 1.65;
+    scene.environmentIntensity = 1.45;
 
-    // True 16-bit HalfFloat HDR EffectComposer (prevents 8-bit 1.0 clamping so real HDR bloom & hot speculars shine!)
-    const hdrTarget = new THREE.WebGLRenderTarget(window.innerWidth, window.innerHeight, {
-      type: THREE.HalfFloatType,
-      samples: 4,
-    });
-    const composer = new EffectComposer(renderer, hdrTarget);
-    composer.addPass(new RenderPass(scene, camera));
-    const bloomPass = new UnrealBloomPass(
-      new THREE.Vector2(window.innerWidth, window.innerHeight),
-      0.55,
-      0.68,
-      0.95
+    new RGBELoader().load(
+      "https://dl.polyhaven.org/file/ph-assets/HDRIs/hdr/1k/studio_small_09_1k.hdr",
+      (hdrTex) => {
+        hdrTex.mapping = THREE.EquirectangularReflectionMapping;
+        const pmrem = new THREE.PMREMGenerator(renderer);
+        const envMap = pmrem.fromEquirectangular(hdrTex).texture;
+        pmrem.dispose();
+        hdrTex.dispose();
+        if (scene.environment) scene.environment.dispose();
+        scene.environment = envMap;
+        scene.environmentIntensity = 1.25;
+      },
+      undefined,
+      () => {} // Offline/blocked fallback already active
     );
-    composer.addPass(bloomPass);
-    composer.addPass(new OutputPass());
+
+    // World-Top-Creator Lightweight Single-Pass Post-Processing (pmndrs/postprocessing + mipmapBlur Bloom + AgX)
+    const composer = new EffectComposer(renderer, {
+      frameBufferType: THREE.HalfFloatType,
+      multisampling: Math.min(4, renderer.capabilities.maxSamples || 0),
+    });
+    composer.addPass(new RenderPass(scene, camera));
+    const bloomEffect = new BloomEffect({
+      mipmapBlur: true,
+      luminanceThreshold: 1.05,
+      luminanceSmoothing: 0.22,
+      intensity: 0.85,
+      radius: 0.72,
+    });
+    const chromaEffect = new ChromaticAberrationEffect({
+      offset: new THREE.Vector2(0.00045, 0.00045),
+      radialModulation: true,
+      modulationOffset: 0.45,
+    });
+    const vignetteEffect = new VignetteEffect({ offset: 0.28, darkness: 0.52 });
+    const toneMappingEffect = new ToneMappingEffect({ mode: ToneMappingMode.AGX });
+    composer.addPass(new EffectPass(camera, bloomEffect, chromaEffect, vignetteEffect, toneMappingEffect));
 
     // Multi-point Filmic Studio Lights
     scene.add(new THREE.AmbientLight(0x94a3b8, 0.18));
@@ -909,28 +935,40 @@
           float doneWave1 = exp(-abs(dist - mod(uTime * 2.4, 14.0)) * 3.8) * exp(-dist * 0.12) * uDone;
           float doneWave2 = exp(-abs(dist - mod(uTime * 2.4 + 7.0, 14.0)) * 3.8) * exp(-dist * 0.12) * uDone;
 
+          // Maxime Heckel-inspired Lightweight Analytical Chromatic Caustics under the Diamond Crystal!
+          float cR = pow(0.5 + 0.5 * sin(ang * 6.0 + dist * 3.2 - uTime * 1.4) * cos(ang * 4.0 - dist * 2.6 + uTime * 1.1), 3.0);
+          float cG = pow(0.5 + 0.5 * sin(ang * 6.0 + dist * 3.35 - uTime * 1.45) * cos(ang * 4.0 - dist * 2.7 + uTime * 1.15), 3.0);
+          float cB = pow(0.5 + 0.5 * sin(ang * 6.0 + dist * 3.5 - uTime * 1.5) * cos(ang * 4.0 - dist * 2.8 + uTime * 1.2), 3.0);
+          vec3 caustics = vec3(cR, cG, cB) * exp(-dist * 0.48) * (0.28 + 0.85 * uEnergy);
+
           vec3 col = vec3(0.0);
           col += uCoreColor * line * gridFade * (0.06 + 0.14 * uEnergy);
-          col += uCoreColor * (pool * 0.42 + plazaRing1 * 0.55 + plazaRing2 * 0.35);
+          col += uCoreColor * (pool * 0.36 + plazaRing1 * 0.55 + plazaRing2 * 0.32);
+          col += caustics * mix(uCoreColor, uAccentColor, 0.45) * 0.95;
           col += mix(uCoreColor, vec3(0.85, 0.96, 1.0), 0.4) * (radarWave * 1.1 + sweepSector * 0.48);
           col += mix(uCoreColor, uAccentColor, 0.55) * (doneWave1 + doneWave2) * 1.15;
 
-          float alpha = clamp(gridFade * 0.35 + pool * 0.65 + radarWave * 0.85 + (doneWave1 + doneWave2) * 0.85, 0.0, 0.92);
+          float alpha = clamp(gridFade * 0.35 + pool * 0.65 + length(caustics) * 0.6 + radarWave * 0.85 + (doneWave1 + doneWave2) * 0.85, 0.0, 0.95);
           gl_FragColor = vec4(col, alpha);
         }
       `,
       blending: THREE.AdditiveBlending,
     });
-    // Real-time Physical Mirror Reflection on the Dark Obsidian Plaza Floor!
-    const mirrorFloor = new Reflector(new THREE.PlaneGeometry(76, 76), {
-      clipBias: 0.003,
-      textureWidth: Math.min(window.innerWidth, 1024),
-      textureHeight: Math.min(window.innerHeight, 1024),
-      color: 0x162033,
-    });
-    mirrorFloor.rotation.x = -Math.PI / 2;
-    mirrorFloor.position.y = -3.18;
-    scene.add(mirrorFloor);
+    // Ultra-Light Glossy Obsidian PBR Floor (reflects real Studio HDRI at 0 extra render pass -> 60fps silky!)
+    const obsidianBase = new THREE.Mesh(
+      new THREE.PlaneGeometry(90, 90),
+      new THREE.MeshPhysicalMaterial({
+        color: 0x04070e,
+        metalness: 0.35,
+        roughness: 0.14,
+        clearcoat: 1.0,
+        clearcoatRoughness: 0.08,
+        envMapIntensity: 0.85,
+      })
+    );
+    obsidianBase.rotation.x = -Math.PI / 2;
+    obsidianBase.position.y = -3.18;
+    scene.add(obsidianBase);
 
     const floorMesh = new THREE.Mesh(new THREE.PlaneGeometry(90, 90), floorMat);
     floorMesh.rotation.x = -Math.PI / 2;
@@ -1018,14 +1056,14 @@
     scene.add(studioRoot);
 
     // =========================================================================
-    // HERO SOLO CRYSTAL CORE (True Physical Refractive Diamond + Fresnel Rim!)
+    // HERO SOLO CRYSTAL CORE (48-Facet Brilliant-Cut Diamond + Real RGB Dispersion!)
     // =========================================================================
     const coreAnchor = new THREE.Vector3(0.0, -0.55, 1.8);
     const coreGroup = new THREE.Group();
     coreGroup.position.copy(coreAnchor);
     studioRoot.add(coreGroup);
 
-    // Inner blazing HDR energy filament (unclamped > 1.0 -> real volumetric bloom!)
+    // Inner blazing HDR energy filament (unclamped > 1.0 -> creamy pmndrs mipmapBlur bloom!)
     const seedMat = new THREE.MeshStandardMaterial({
       color: 0xffffff,
       emissive: 0x93c5fd,
@@ -1034,25 +1072,36 @@
       metalness: 0.0,
       toneMapped: false,
     });
-    const seedMesh = new THREE.Mesh(new THREE.OctahedronGeometry(0.36, 0), seedMat);
+    const seedMesh = new THREE.Mesh(new THREE.OctahedronGeometry(0.34, 0), seedMat);
     coreGroup.add(seedMesh);
 
-    // Outer True Physical Refractive Diamond Crystal (ZERO wireframe, real IOR 2.15 refraction + iridescence!)
-    const crystalGeo = new THREE.OctahedronGeometry(1.02, 0);
-    crystalGeo.scale(0.84, 1.32, 0.84);
+    // Sculpted 48-Facet Brilliant-Cut Quartz/Diamond Geometry (12-sided crown, girdle, pavilion)
+    const diamondProfile = [
+      new THREE.Vector2(0.0,  -1.45), // bottom pavilion tip
+      new THREE.Vector2(0.56, -0.62), // lower pavilion bevel
+      new THREE.Vector2(0.92, -0.06), // lower girdle
+      new THREE.Vector2(0.92,  0.12), // upper girdle
+      new THREE.Vector2(0.64,  0.76), // crown shoulder
+      new THREE.Vector2(0.28,  1.22), // upper crown bevel
+      new THREE.Vector2(0.0,   1.38), // apex tip
+    ];
+    const crystalGeo = new THREE.LatheGeometry(diamondProfile, 12);
+    crystalGeo.computeVertexNormals();
     const crystalMat = new THREE.MeshPhysicalMaterial({
-      color: 0xdbeafe,
-      transmission: 0.94,
-      ior: 2.15,
-      thickness: 2.4,
+      color: 0xf0f9ff,
+      transmission: 0.96,
+      ior: 2.42, // true diamond refractive index!
+      dispersion: 5.5, // real Three.js RGB chromatic prism splitting!
+      thickness: 2.6,
       attenuationColor: new THREE.Color(0x38bdf8),
-      attenuationDistance: 1.8,
+      attenuationDistance: 2.0,
       iridescence: 1.0,
-      iridescenceIOR: 1.45,
-      roughness: 0.03,
-      metalness: 0.02,
+      iridescenceIOR: 1.48,
+      roughness: 0.02,
+      metalness: 0.0,
       clearcoat: 1.0,
-      clearcoatRoughness: 0.02,
+      clearcoatRoughness: 0.015,
+      flatShading: true,
       envMapIntensity: 2.4,
     });
     const crystalMesh = new THREE.Mesh(crystalGeo, crystalMat);
@@ -1323,6 +1372,7 @@
           color: keep ? 0xe0f2fe : 0x1e293b,
           transmission: keep ? 0.90 : 0.45,
           ior: 1.54,
+          dispersion: keep ? 3.2 : 0.4,
           thickness: 1.35,
           attenuationColor: new THREE.Color(keep ? cat.color : 0x0f172a),
           attenuationDistance: keep ? 2.2 : 0.9,
@@ -1457,7 +1507,6 @@
       camera.updateProjectionMatrix();
       renderer.setSize(w, h);
       composer.setSize(w, h);
-      bloomPass.setSize(w, h);
     });
 
     // =========================================================================
@@ -1583,7 +1632,7 @@
       shockRing.scale.setScalar(0.6 + shockT * 12.0);
       shockMat.color.copy(colAccent);
       shockMat.opacity = idx > 0 && stSec < 0.95 ? Math.pow(1.0 - shockT, 1.7) * 0.72 : 0.0;
-      bloomPass.strength = damp(bloomPass.strength, idx > 0 && stSec < 0.35 ? wantBloom + 0.24 : wantBloom, 5.0, dt);
+      bloomEffect.intensity = damp(bloomEffect.intensity, idx > 0 && stSec < 0.35 ? wantBloom + 0.35 : wantBloom, 5.0, dt);
 
       // Crystal Plaza Floor
       floorUniforms.uTime.value = t;
