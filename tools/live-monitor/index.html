@@ -938,15 +938,8 @@
     function syncCustomUrlVisibility() {
       customUrlWrap.style.display = aiProviderEl.value === "custom" ? "block" : "none";
     }
-    aiProviderEl.addEventListener("change", () => {
-      syncCustomUrlVisibility();
-      if (aiProviderEl.value === "openai" && !aiModelEl.value.startsWith("gpt-")) aiModelEl.value = "gpt-4.1-mini";
-      if (aiProviderEl.value === "gemini" && !aiModelEl.value.startsWith("gemini-")) aiModelEl.value = "gemini-4-neon";
-    });
-    document.getElementById("btnFetchModels").addEventListener("click", async () => {
-      const apiKey = document.getElementById("aiApiKey").value.trim();
-      if (!apiKey) { alert("先に API キーを入力してください。"); return; }
-      if (aiProviderEl.value !== "gemini") { alert("自動取得は Google Gemini API 選択時に利用できます。"); return; }
+    async function fetchGeminiModels(apiKey, silent = false) {
+      if (!apiKey || aiProviderEl.value !== "gemini") return;
       try {
         const r = await fetch("https://generativelanguage.googleapis.com/v1beta/models?pageSize=100", {
           headers: { "x-goog-api-key": apiKey },
@@ -954,8 +947,8 @@
         const d = await r.json();
         if (!r.ok) throw new Error((d.error && d.error.message) || `HTTP ${r.status}`);
         const list = (d.models || []).filter((m) => (m.supportedGenerationMethods || []).includes("generateContent"));
-        if (!list.length) throw new Error("利用可能なモデルが見つかりませんでした。");
-        const prev = aiModelEl.value;
+        if (!list.length) return;
+        const prev = aiModelEl.value || getSavedKey().model;
         aiModelEl.innerHTML = "";
         list.forEach((m) => {
           const id = String(m.name || "").replace(/^models\//, "");
@@ -965,10 +958,27 @@
           aiModelEl.appendChild(opt);
         });
         if ([...aiModelEl.options].some((o) => o.value === prev)) aiModelEl.value = prev;
-        addMsg("ai", `Google API から最新モデル ${list.length} 件をプルダウンへ読み込みました。`);
+        if (!silent) addMsg("ai", `Google API から最新モデル ${list.length} 件をプルダウンへ読み込みました。`);
       } catch (err) {
-        alert(`モデル一覧の取得に失敗しました: ${err.message}`);
+        if (!silent) alert(`モデル一覧の取得に失敗しました: ${err.message}`);
       }
+    }
+
+    aiProviderEl.addEventListener("change", () => {
+      syncCustomUrlVisibility();
+      if (aiProviderEl.value === "openai" && !aiModelEl.value.startsWith("gpt-")) aiModelEl.value = "gpt-4.1-mini";
+      if (aiProviderEl.value === "gemini") {
+        if (!aiModelEl.value.startsWith("gemini-")) aiModelEl.value = "gemini-4-neon";
+        fetchGeminiModels(document.getElementById("aiApiKey").value.trim(), true);
+      }
+    });
+    document.getElementById("aiApiKey").addEventListener("change", (ev) => {
+      fetchGeminiModels(ev.target.value.trim(), true);
+    });
+    document.getElementById("btnFetchModels").addEventListener("click", () => {
+      const apiKey = document.getElementById("aiApiKey").value.trim();
+      if (!apiKey) { alert("先に API キーを入力してください。"); return; }
+      fetchGeminiModels(apiKey, false);
     });
     document.getElementById("btnKeySettings").addEventListener("click", () => {
       const { provider, baseUrl, model, key } = getSavedKey();
@@ -978,6 +988,7 @@
       document.getElementById("aiApiKey").value = key;
       syncCustomUrlVisibility();
       keyModal.classList.add("open");
+      if (provider === "gemini" && key) fetchGeminiModels(key, true);
     });
     document.getElementById("btnCloseKey").addEventListener("click", () => keyModal.classList.remove("open"));
     document.getElementById("btnSaveKey").addEventListener("click", () => {
@@ -1001,6 +1012,10 @@
       addMsg("ai", "保存していたAPIキーを削除しました。");
     });
     refreshKeyBadge();
+    {
+      const saved = getSavedKey();
+      if (saved.provider === "gemini" && saved.key) fetchGeminiModels(saved.key, true);
+    }
 
     // Real SSE + local /api/chat backend detection (only when served by local monitor_server.py)
     if (window.location.protocol.startsWith("http") && (window.location.hostname === "127.0.0.1" || window.location.hostname === "localhost")) {
