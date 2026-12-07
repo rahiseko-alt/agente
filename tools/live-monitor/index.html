@@ -8,8 +8,7 @@
   {
     "imports": {
       "three": "https://cdn.jsdelivr.net/npm/three@0.170.0/build/three.module.js",
-      "three/addons/": "https://cdn.jsdelivr.net/npm/three@0.170.0/examples/jsm/",
-      "postprocessing": "https://cdn.jsdelivr.net/npm/postprocessing@6.36.4/build/index.js"
+      "three/addons/": "https://cdn.jsdelivr.net/npm/three@0.170.0/examples/jsm/"
     }
   }
   </script>
@@ -483,28 +482,10 @@
       .step-conn { width: 8px; }
       .chat-stage { width: min(340px, 44vw); }
     }
-    #embedStage {
-      position: fixed;
-      inset: 0;
-      width: 100%;
-      height: 100%;
-      z-index: 1;
-      display: none;
-      background: #04060b;
-    }
-    #embedStage.active { display: block; }
-    #embedStage iframe, #embedStage spline-viewer, #embedStage canvas, #embedStage > div {
-      width: 100%;
-      height: 100%;
-      border: 0;
-      display: block;
-    }
-    .modal-box { max-height: 90vh; overflow-y: auto; }
   </style>
 </head>
 <body>
   <div id="stage3d"></div>
-  <div id="embedStage"></div>
 
   <header class="topbar">
     <div class="brand-spacer">
@@ -531,7 +512,7 @@
     </nav>
 
     <div class="top-actions">
-      <button type="button" class="key-btn" id="btnKeySettings">⚙ 設定</button>
+      <button type="button" class="key-btn" id="btnKeySettings">⚙ AI・Drive設定</button>
     </div>
   </header>
 
@@ -560,9 +541,9 @@
   </div>
 
   <!-- Settings Modal -->
-  <div class="modal-backdrop" id="keyModal" role="dialog" aria-modal="true" aria-label="設定">
+  <div class="modal-backdrop" id="keyModal" role="dialog" aria-modal="true" aria-label="AI・Drive設定">
     <div class="modal-box">
-      <h3>AI・Googleドライブ・映像エンジン設定</h3>
+      <h3>ブラウザ内 AI・Googleドライブ接続設定</h3>
       <p>入力したキーはこのブラウザ内（localStorage）だけに保存され、GitHub や外部中継サーバには一切送信されません。</p>
       <label for="aiProvider">AIプロバイダ</label>
       <select id="aiProvider">
@@ -600,24 +581,6 @@
       <label for="gdriveClientId">Googleドライブ連携用 OAuthクライアントID（任意・読み取り専用）</label>
       <input type="text" id="gdriveClientId" placeholder="xxxx.apps.googleusercontent.com" autocomplete="off">
       <div class="key-hint">※ 承認済みJavaScript生成元：<code>https://rahiseko-alt.github.io</code></div>
-
-      <label for="visualEngine" style="margin-top:14px;padding-top:10px;border-top:1px solid rgba(148,163,184,0.16);">映像エンジン（8工程と自動連動）</label>
-      <select id="visualEngine">
-        <option value="builtin">内蔵3D（AIロボ装備・pmndrs AgX）</option>
-        <option value="unicorn">Unicorn Studio（プロジェクトID / JSON URL）</option>
-        <option value="spline">Spline（.splinecode / my.spline.design URL）</option>
-        <option value="rive">Rive（.riv URL・State Machine 連動）</option>
-      </select>
-      <div id="visualSrcWrap" style="display:none;">
-        <label for="visualSrc" id="visualSrcLabel">シーンID または URL</label>
-        <input type="text" id="visualSrc" placeholder="例: Unicorn Project ID / https://prod.spline.design/.../scene.splinecode / https://.../anim.riv" autocomplete="off">
-        <div id="riveSmWrap" style="display:none;">
-          <label for="riveStateMachine">Rive State Machine 名（任意・空欄なら既定）</label>
-          <input type="text" id="riveStateMachine" placeholder="例: State Machine 1" autocomplete="off">
-        </div>
-        <div class="key-hint" id="visualHint">※ 外部エンジン使用時は内蔵3Dを自動停止するため超軽量に動作します。</div>
-      </div>
-
       <div class="modal-actions">
         <button type="button" class="del-btn" id="btnClearKey">キー削除</button>
         <button type="button" id="btnCloseKey">閉じる</button>
@@ -646,18 +609,12 @@
 
   <script type="module">
     import * as THREE from "three";
+    import { RoomEnvironment } from "three/addons/environments/RoomEnvironment.js";
     import { RoundedBoxGeometry } from "three/addons/geometries/RoundedBoxGeometry.js";
-    import { RGBELoader } from "three/addons/loaders/RGBELoader.js";
-    import {
-      EffectComposer,
-      RenderPass,
-      EffectPass,
-      BloomEffect,
-      ToneMappingEffect,
-      ToneMappingMode,
-      VignetteEffect,
-      ChromaticAberrationEffect,
-    } from "postprocessing";
+    import { EffectComposer } from "three/addons/postprocessing/EffectComposer.js";
+    import { RenderPass } from "three/addons/postprocessing/RenderPass.js";
+    import { UnrealBloomPass } from "three/addons/postprocessing/UnrealBloomPass.js";
+    import { OutputPass } from "three/addons/postprocessing/OutputPass.js";
 
     // =========================================================================
     // 1. 7-STAGE DEFINITIONS (ヒアリング → 要件定義 → 探索 → 計画 → 構築 → レビュー → デバッグ)
@@ -708,177 +665,62 @@
     };
 
     // =========================================================================
-    // 2. AAA COSMIC CINEMA THREE.JS ENGINE (HDR BLOOM + SOFTBOX PMREM + 60FPS)
+    // 2. CINEMA-GRADE THREE.JS HDR BLOOM + PMREM STUDIO ENGINE (60FPS SILKY)
     // =========================================================================
     const container = document.getElementById("stage3d");
     const scene = new THREE.Scene();
-    scene.fog = new THREE.FogExp2(0x03050a, 0.016);
+    scene.fog = new THREE.FogExp2(0x04060b, 0.026);
 
-    const camera = new THREE.PerspectiveCamera(40, window.innerWidth / window.innerHeight, 0.1, 180);
-    const lookTarget = new THREE.Vector3(-1.45, 0.15, 0.2);
+    const camera = new THREE.PerspectiveCamera(38, window.innerWidth / window.innerHeight, 0.1, 120);
+    const lookTarget = new THREE.Vector3(-1.55, 0.35, 0.25);
 
     const renderer = new THREE.WebGLRenderer({
       antialias: true,
       powerPreference: "high-performance",
       stencil: false,
     });
-    renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 1.5));
+    renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 1.75));
     renderer.setSize(window.innerWidth, window.innerHeight);
-    renderer.toneMapping = THREE.NoToneMapping; // Handled by pmndrs AgX ToneMappingEffect after mipmapBlur Bloom!
+    renderer.toneMapping = THREE.ACESFilmicToneMapping;
+    renderer.toneMappingExposure = 1.15;
     container.appendChild(renderer.domElement);
 
-    // Instant HDR Softbox fallback, then seamlessly upgrade to real photographic CC0 Studio HDRI (Poly Haven 1K)
-    function buildStudioSoftboxEnv() {
-      const envScene = new THREE.Scene();
-      envScene.background = new THREE.Color(0x02040a);
-      const addPanel = (w, h, colorHex, intensity, pos, look) => {
-        const m = new THREE.Mesh(
-          new THREE.PlaneGeometry(w, h),
-          new THREE.MeshBasicMaterial({
-            color: new THREE.Color(colorHex).multiplyScalar(intensity),
-            side: THREE.DoubleSide,
-            toneMapped: false,
-          })
-        );
-        m.position.set(...pos);
-        m.lookAt(...look);
-        envScene.add(m);
-      };
-      addPanel(20, 3.2, 0xf0f9ff, 7.5, [0, 14, 3],    [0, 0, 0]);
-      addPanel(9,  14,  0x38bdf8, 4.8, [-14, 5, 7],   [0, 0, 0]);
-      addPanel(9,  14,  0xfcd34d, 4.2, [14, 6, -4],   [0, 0, 0]);
-      const gen = new THREE.PMREMGenerator(renderer);
-      const tex = gen.fromScene(envScene, 0.025).texture;
-      gen.dispose();
-      return tex;
-    }
-    scene.environment = buildStudioSoftboxEnv();
-    scene.environmentIntensity = 1.45;
+    // Studio HDRI Reflection Environment (makes beveled glass & titanium gleam!)
+    const pmrem = new THREE.PMREMGenerator(renderer);
+    const envTex = pmrem.fromScene(new RoomEnvironment(), 0.04).texture;
+    scene.environment = envTex;
+    scene.environmentIntensity = 0.65;
 
-    new RGBELoader().load(
-      "https://dl.polyhaven.org/file/ph-assets/HDRIs/hdr/1k/studio_small_09_1k.hdr",
-      (hdrTex) => {
-        hdrTex.mapping = THREE.EquirectangularReflectionMapping;
-        const pmrem = new THREE.PMREMGenerator(renderer);
-        const envMap = pmrem.fromEquirectangular(hdrTex).texture;
-        pmrem.dispose();
-        hdrTex.dispose();
-        if (scene.environment) scene.environment.dispose();
-        scene.environment = envMap;
-        scene.environmentIntensity = 1.25;
-      },
-      undefined,
-      () => {} // Offline/blocked fallback already active
-    );
-
-    // World-Top-Creator Lightweight Single-Pass Post-Processing (pmndrs/postprocessing + mipmapBlur Bloom + AgX)
-    const composer = new EffectComposer(renderer, {
-      frameBufferType: THREE.HalfFloatType,
-      multisampling: Math.min(4, renderer.capabilities.maxSamples || 0),
-    });
+    // Selective HDR UnrealBloom Post-Processing
+    const composer = new EffectComposer(renderer);
     composer.addPass(new RenderPass(scene, camera));
-    const bloomEffect = new BloomEffect({
-      mipmapBlur: true,
-      luminanceThreshold: 1.05,
-      luminanceSmoothing: 0.22,
-      intensity: 0.85,
-      radius: 0.72,
-    });
-    const chromaEffect = new ChromaticAberrationEffect({
-      offset: new THREE.Vector2(0.00045, 0.00045),
-      radialModulation: true,
-      modulationOffset: 0.45,
-    });
-    const vignetteEffect = new VignetteEffect({ offset: 0.28, darkness: 0.52 });
-    const toneMappingEffect = new ToneMappingEffect({ mode: ToneMappingMode.AGX });
-    composer.addPass(new EffectPass(camera, bloomEffect, chromaEffect, vignetteEffect, toneMappingEffect));
+    const bloomPass = new UnrealBloomPass(
+      new THREE.Vector2(window.innerWidth, window.innerHeight),
+      0.68, // luminous volumetric glow without washing out labels
+      0.52,
+      0.55
+    );
+    composer.addPass(bloomPass);
+    composer.addPass(new OutputPass());
 
-    // Multi-point Filmic Studio Lights
-    scene.add(new THREE.AmbientLight(0x94a3b8, 0.18));
-    const keyLight = new THREE.DirectionalLight(0xe0f2fe, 1.7);
-    keyLight.position.set(7, 13, 10);
+    // Sculpted 3-Point + Volumetric Core Lighting
+    scene.add(new THREE.AmbientLight(0x94a3b8, 0.28));
+    const keyLight = new THREE.DirectionalLight(0xe0f2fe, 1.8);
+    keyLight.position.set(6, 12, 9);
     scene.add(keyLight);
-    const rimGold = new THREE.DirectionalLight(0xfcd34d, 0.55);
-    rimGold.position.set(10, 4, -8);
-    scene.add(rimGold);
-    const rimBlue = new THREE.DirectionalLight(0x38bdf8, 0.85);
-    rimBlue.position.set(-10, 6, -6);
-    scene.add(rimBlue);
+    const fillLight = new THREE.DirectionalLight(0x3b82f6, 0.85);
+    fillLight.position.set(-8, 5, -6);
+    scene.add(fillLight);
 
-    const coreLight = new THREE.PointLight(0x93c5fd, 1.6, 28, 1.5);
-    coreLight.position.set(0.35, -0.5, 1.8);
+    const coreLight = new THREE.PointLight(0x38bdf8, 6.5, 22, 1.6);
+    coreLight.position.set(0.35, -1.4, 2.5);
     scene.add(coreLight);
 
-    // 1. Simple Dark Maintenance Dock / Hangar Bay (宇宙・星雲を完全撤去し、軽量な暗黒整備ドックへ)
-    scene.background = new THREE.Color(0x05070b);
-    scene.fog = new THREE.FogExp2(0x05070b, 0.022);
-
-    const dockGroup = new THREE.Group();
-    dockGroup.position.set(0.35, 0, 1.8);
-    scene.add(dockGroup);
-
-    const dockSteelMat = new THREE.MeshStandardMaterial({
-      color: 0x0f141d,
-      metalness: 0.78,
-      roughness: 0.42,
-    });
-    const dockTrimMat = new THREE.MeshStandardMaterial({
-      color: 0x1a2230,
-      metalness: 0.85,
-      roughness: 0.28,
-    });
-    const dockRingMat = new THREE.MeshStandardMaterial({
-      color: 0xe0f2fe,
-      emissive: 0x38bdf8,
-      emissiveIntensity: 1.4,
-      roughness: 0.15,
-      metalness: 0.2,
-      toneMapped: false,
-    });
-    const dockLightMat = new THREE.MeshStandardMaterial({
-      color: 0xf8fafc,
-      emissive: 0xdbeafe,
-      emissiveIntensity: 1.5,
-      roughness: 0.2,
-      metalness: 0.1,
-      toneMapped: false,
-    });
-
-    // Circular Robot Maintenance Turntable Pad
-    const dockPad = new THREE.Mesh(new THREE.CylinderGeometry(2.15, 2.38, 0.24, 48), dockSteelMat);
-    dockPad.position.set(0, -3.02, 0);
-    dockGroup.add(dockPad);
-
-    const dockPadRing = new THREE.Mesh(new THREE.TorusGeometry(2.18, 0.022, 12, 72), dockRingMat);
-    dockPadRing.rotation.x = Math.PI / 2;
-    dockPadRing.position.set(0, -2.89, 0);
-    dockGroup.add(dockPadRing);
-
-    // Minimal Hangar Gantry Pillars + Overhead Work Light Bar (behind robot)
-    [-3.35, 3.35].forEach((px) => {
-      const pillar = new THREE.Mesh(new THREE.BoxGeometry(0.28, 8.2, 0.36), dockSteelMat);
-      pillar.position.set(px, 0.95, -3.4);
-      dockGroup.add(pillar);
-      const brace = new THREE.Mesh(new THREE.BoxGeometry(0.46, 0.22, 0.54), dockTrimMat);
-      brace.position.set(px, -3.04, -3.4);
-      dockGroup.add(brace);
-    });
-    const topBeam = new THREE.Mesh(new THREE.BoxGeometry(7.2, 0.28, 0.42), dockTrimMat);
-    topBeam.position.set(0, 4.95, -3.4);
-    dockGroup.add(topBeam);
-
-    const overheadLamp = new THREE.Mesh(new THREE.BoxGeometry(4.6, 0.07, 0.16), dockLightMat);
-    overheadLamp.position.set(0, 4.78, -3.4);
-    dockGroup.add(overheadLamp);
-
-    // 3. Crystal Plaza Obsidian Mirror Floor (GLSL radial reflections, radar sweep, & harmonic rings)
+    // Custom GLSL Reflective Obsidian Floor with Volumetric Glow Pool & Energy Ripples
     const floorUniforms = {
       uTime: { value: 0 },
-      uCoreColor: { value: new THREE.Color(0x60a5fa) },
-      uAccentColor: { value: new THREE.Color(0xfcd34d) },
-      uEnergy: { value: 0.08 },
-      uRadar: { value: 0.0 },
-      uDone: { value: 0.0 },
+      uCoreColor: { value: new THREE.Color(0x38bdf8) },
+      uEnergy: { value: 0.45 },
     };
     const floorMat = new THREE.ShaderMaterial({
       uniforms: floorUniforms,
@@ -895,93 +737,102 @@
       fragmentShader: `
         uniform float uTime;
         uniform vec3 uCoreColor;
-        uniform vec3 uAccentColor;
         uniform float uEnergy;
-        uniform float uRadar;
-        uniform float uDone;
         varying vec3 vWorld;
         void main() {
-          vec2 p = vWorld.xz - vec2(0.35, 1.8);
+          vec2 p = vWorld.xz - vec2(0.35, 2.4);
           float dist = length(p);
-          float ang = atan(p.y, p.x);
 
-          // Ultra-fine perspective plaza grid fading smoothly into deep space
-          vec2 g = abs(fract(vWorld.xz * 0.65 - 0.5) - 0.5) / fwidth(vWorld.xz * 0.65);
+          // Crisp fading perspective micro-grid
+          vec2 g = abs(fract(vWorld.xz * 0.75 - 0.5) - 0.5) / fwidth(vWorld.xz * 0.75);
           float line = 1.0 - min(min(g.x, g.y), 1.0);
-          float gridFade = exp(-dist * 0.11);
+          float gridFade = exp(-dist * 0.14);
 
-          // Crystal Plaza subtle concentric architectural rings
-          float plazaRing1 = exp(-abs(dist - 2.35) * 16.0) * (0.2 + 0.65 * uEnergy);
-          float plazaRing2 = exp(-abs(dist - 5.6) * 10.0) * (0.12 + 0.45 * uEnergy);
+          // Volumetric radial reflection pool under the central crystal core
+          float pool = exp(-dist * 0.42) * (0.45 + 0.55 * uEnergy);
+          float ripple = exp(-abs(dist - mod(uTime * 1.35, 7.5)) * 4.5) * exp(-dist * 0.25) * uEnergy;
+          float haloRing = exp(-abs(dist - 2.15) * 14.0) * (0.35 + 0.45 * uEnergy);
 
-          // Volumetric reflection pool under the central Crystal Core
-          float pool = exp(-dist * 0.38) * (0.22 + 0.78 * uEnergy);
+          vec3 col = vec3(0.012, 0.018, 0.032);
+          col += uCoreColor * line * gridFade * 0.22;
+          col += uCoreColor * (pool * 0.42 + ripple * 0.35 + haloRing * 0.65);
 
-          // Cosmic Search Radar Sweep (Stage 3: Explore)
-          float sweepDist = mod(uTime * 5.2, 22.0);
-          float radarWave = exp(-abs(dist - sweepDist) * 2.2) * exp(-dist * 0.07) * uRadar;
-          float sweepSector = pow(0.5 + 0.5 * cos(ang - uTime * 1.6), 12.0) * exp(-dist * 0.08) * uRadar;
-
-          // Celebratory Golden-Emerald Harmonic Ripples (Stage 8: Done)
-          float doneWave1 = exp(-abs(dist - mod(uTime * 2.4, 14.0)) * 3.8) * exp(-dist * 0.12) * uDone;
-          float doneWave2 = exp(-abs(dist - mod(uTime * 2.4 + 7.0, 14.0)) * 3.8) * exp(-dist * 0.12) * uDone;
-
-          // Maxime Heckel-inspired Lightweight Analytical Chromatic Caustics under the Diamond Crystal!
-          float cR = pow(0.5 + 0.5 * sin(ang * 6.0 + dist * 3.2 - uTime * 1.4) * cos(ang * 4.0 - dist * 2.6 + uTime * 1.1), 3.0);
-          float cG = pow(0.5 + 0.5 * sin(ang * 6.0 + dist * 3.35 - uTime * 1.45) * cos(ang * 4.0 - dist * 2.7 + uTime * 1.15), 3.0);
-          float cB = pow(0.5 + 0.5 * sin(ang * 6.0 + dist * 3.5 - uTime * 1.5) * cos(ang * 4.0 - dist * 2.8 + uTime * 1.2), 3.0);
-          vec3 caustics = vec3(cR, cG, cB) * exp(-dist * 0.48) * (0.28 + 0.85 * uEnergy);
-
-          vec3 col = vec3(0.0);
-          col += uCoreColor * line * gridFade * (0.06 + 0.14 * uEnergy);
-          col += uCoreColor * (pool * 0.36 + plazaRing1 * 0.55 + plazaRing2 * 0.32);
-          col += caustics * mix(uCoreColor, uAccentColor, 0.45) * 0.95;
-          col += mix(uCoreColor, vec3(0.85, 0.96, 1.0), 0.4) * (radarWave * 1.1 + sweepSector * 0.48);
-          col += mix(uCoreColor, uAccentColor, 0.55) * (doneWave1 + doneWave2) * 1.15;
-
-          float alpha = clamp(gridFade * 0.35 + pool * 0.65 + length(caustics) * 0.6 + radarWave * 0.85 + (doneWave1 + doneWave2) * 0.85, 0.0, 0.95);
+          float alpha = clamp(gridFade * 0.85 + pool * 0.9, 0.0, 0.96);
           gl_FragColor = vec4(col, alpha);
         }
       `,
-      blending: THREE.AdditiveBlending,
     });
-    // Ultra-Light Glossy Obsidian PBR Floor (reflects real Studio HDRI at 0 extra render pass -> 60fps silky!)
-    const obsidianBase = new THREE.Mesh(
-      new THREE.PlaneGeometry(90, 90),
-      new THREE.MeshPhysicalMaterial({
-        color: 0x04070e,
-        metalness: 0.35,
-        roughness: 0.14,
-        clearcoat: 1.0,
-        clearcoatRoughness: 0.08,
-        envMapIntensity: 0.85,
-      })
-    );
-    obsidianBase.rotation.x = -Math.PI / 2;
-    obsidianBase.position.y = -3.18;
-    scene.add(obsidianBase);
-
-    const floorMesh = new THREE.Mesh(new THREE.PlaneGeometry(90, 90), floorMat);
+    const floorMesh = new THREE.Mesh(new THREE.PlaneGeometry(52, 52), floorMat);
     floorMesh.rotation.x = -Math.PI / 2;
-    floorMesh.position.y = -3.14;
+    floorMesh.position.y = -3.12;
     scene.add(floorMesh);
 
-    // 4. GPU-Driven 800-Particle Kinetic Energy Vortex & Celebratory Rising Embers
-    const sparkCount = 800;
+    // Volumetric Deep-Space Aurora & God-Ray GLSL Dome (living atmospheric lighting!)
+    const auroraUniforms = {
+      uTime: { value: 0 },
+      uColA: { value: new THREE.Color(0x0c4a6e) },
+      uColB: { value: new THREE.Color(0x38bdf8) },
+      uIntensity: { value: 0.72 },
+    };
+    const auroraMat = new THREE.ShaderMaterial({
+      uniforms: auroraUniforms,
+      side: THREE.BackSide,
+      depthWrite: false,
+      vertexShader: `
+        varying vec3 vDir;
+        void main() {
+          vDir = normalize(position);
+          gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0);
+        }
+      `,
+      fragmentShader: `
+        uniform float uTime;
+        uniform vec3 uColA;
+        uniform vec3 uColB;
+        uniform float uIntensity;
+        varying vec3 vDir;
+        float hash(vec2 p){ return fract(sin(dot(p, vec2(127.1, 311.7))) * 43758.5453); }
+        float noise(vec2 p){
+          vec2 i = floor(p), f = fract(p);
+          f = f * f * (3.0 - 2.0 * f);
+          return mix(mix(hash(i), hash(i+vec2(1,0)), f.x), mix(hash(i+vec2(0,1)), hash(i+vec2(1,1)), f.x), f.y);
+        }
+        float fbm(vec2 p){
+          float v = 0.0, a = 0.5;
+          for(int i=0;i<4;i++){ v += a * noise(p); p = p * 2.05 + vec2(0.13, -0.17); a *= 0.5; }
+          return v;
+        }
+        void main() {
+          vec3 d = normalize(vDir);
+          float angle = atan(d.x, -d.z);
+          float elev = d.y;
+          vec2 uv = vec2(angle * 1.4, elev * 2.8);
+          float n1 = fbm(uv + vec2(uTime * 0.08, -uTime * 0.05));
+          float n2 = fbm(uv * 1.8 - vec2(uTime * 0.12, uTime * 0.06) + n1 * 1.2);
+          float ribbon = smoothstep(0.32, 0.82, n2) * exp(-abs(elev - 0.12) * 3.2);
+          float rays = pow(0.5 + 0.5 * sin(angle * 7.0 + uTime * 0.35 + n1 * 2.5), 4.0) * exp(-abs(elev) * 2.6);
+          vec3 col = vec3(0.015, 0.022, 0.042);
+          col += mix(uColA, uColB, n1) * (ribbon * 0.72 + rays * 0.42) * uIntensity;
+          gl_FragColor = vec4(col, 1.0);
+        }
+      `,
+    });
+    scene.add(new THREE.Mesh(new THREE.SphereGeometry(48, 32, 24), auroraMat));
+
+    // GPU-Driven 650-Particle Kinetic Vortex & Ambient Energy Streamers (zero CPU overhead -> 60fps!)
+    const sparkCount = 650;
     const sparkSeed = new Float32Array(sparkCount * 3);
     for (let i = 0; i < sparkCount; i++) {
-      sparkSeed[i * 3]     = Math.random();
-      sparkSeed[i * 3 + 1] = Math.random();
-      sparkSeed[i * 3 + 2] = 0.35 + Math.random() * 1.85;
+      sparkSeed[i * 3]     = Math.random();                  // angle phase
+      sparkSeed[i * 3 + 1] = Math.random();                  // height/life phase
+      sparkSeed[i * 3 + 2] = 0.4 + Math.random() * 1.6;      // radius factor
     }
     const sparkGeo = new THREE.BufferGeometry();
     sparkGeo.setAttribute("position", new THREE.BufferAttribute(sparkSeed, 3));
     const sparkUniforms = {
       uTime: { value: 0 },
-      uVortex: { value: 0.03 },
-      uDone: { value: 0.0 },
-      uColorA: { value: new THREE.Color(0x7dd3fc) },
-      uColorB: { value: new THREE.Color(0xfcd34d) },
+      uVortex: { value: 0.25 },
+      uColor: { value: new THREE.Color(0x7dd3fc) },
     };
     const sparkMat = new THREE.ShaderMaterial({
       uniforms: sparkUniforms,
@@ -991,44 +842,36 @@
       vertexShader: `
         uniform float uTime;
         uniform float uVortex;
-        uniform float uDone;
         varying float vAlpha;
-        varying float vMix;
         void main() {
           float a0 = position.x * 6.283185;
-          float speed = 0.06 + uVortex * 0.24 + uDone * 0.14;
-          float life = fract(position.y + uTime * speed);
-          float rBase = mix(position.z * 6.5, 0.75 + position.z * 1.5, uVortex * life);
-          float r = mix(rBase, 0.65 + position.z * 2.2, uDone);
-          float ang = a0 + uTime * (0.14 + uVortex * 1.25 + uDone * 0.35) + life * uVortex * 3.6;
+          float life = fract(position.y + uTime * (0.08 + uVortex * 0.22));
+          float r = mix(position.z * 5.2, 0.8 + position.z * 1.4, uVortex * life);
+          float ang = a0 + uTime * (0.18 + uVortex * 1.15) + life * uVortex * 3.8;
           vec3 p = vec3(
             0.35 + cos(ang) * r,
-            mix(-3.1, 6.2, life) - uVortex * 1.4 * life + uDone * 2.2 * life,
-            1.8 + sin(ang) * r * 0.78
+            mix(-3.0, 4.6, life) - uVortex * 1.3 * life,
+            mix(0.4, 2.4, uVortex) + sin(ang) * r * 0.72
           );
           vec4 mv = modelViewMatrix * vec4(p, 1.0);
           gl_Position = projectionMatrix * mv;
-          gl_PointSize = (12.0 + 22.0 * max(uVortex, uDone)) * (1.0 / max(1.0, -mv.z));
-          vAlpha = sin(life * 3.14159) * clamp(0.08 + uVortex * 0.85 + uDone * 0.9, 0.0, 1.0);
-          vMix = fract(position.x * 7.13);
+          gl_PointSize = (16.0 + 18.0 * uVortex) * (1.0 / max(1.0, -mv.z));
+          vAlpha = sin(life * 3.14159) * (0.35 + 0.65 * uVortex);
         }
       `,
       fragmentShader: `
-        uniform vec3 uColorA;
-        uniform vec3 uColorB;
+        uniform vec3 uColor;
         varying float vAlpha;
-        varying float vMix;
         void main() {
           float d = length(gl_PointCoord - 0.5);
-          float glow = exp(-d * d * 20.0);
-          vec3 col = mix(uColorA, uColorB, vMix);
-          gl_FragColor = vec4(col * 1.8, glow * vAlpha);
+          float glow = exp(-d * d * 18.0);
+          gl_FragColor = vec4(uColor * 1.4, glow * vAlpha);
         }
       `,
     });
     scene.add(new THREE.Points(sparkGeo, sparkMat));
 
-    // Stage-Transition Shockwave Ring
+    // Stage-Transition Floor Shockwave Ring
     const shockMat = new THREE.MeshBasicMaterial({
       color: 0x7dd3fc,
       transparent: true,
@@ -1037,152 +880,136 @@
       blending: THREE.AdditiveBlending,
       depthWrite: false,
     });
-    const shockRing = new THREE.Mesh(new THREE.RingGeometry(0.92, 1.0, 72), shockMat);
+    const shockRing = new THREE.Mesh(new THREE.RingGeometry(0.92, 1.0, 64), shockMat);
     shockRing.rotation.x = -Math.PI / 2;
-    shockRing.position.set(0.35, -3.11, 1.8);
+    shockRing.position.set(0.35, -3.09, 2.4);
     scene.add(shockRing);
 
     const studioRoot = new THREE.Group();
     studioRoot.position.set(0.35, 0.0, 0.0);
     scene.add(studioRoot);
 
+    // High-DPI Crisp Square Cube-Face Texture (512x512, ultra-minimal glass face)
+    function makeCubeLabelTexture(text, glyph = "◈", accentHex = "#38bdf8", keep = true) {
+      const c = document.createElement("canvas");
+      c.width = 512;
+      c.height = 512;
+      const ctx = c.getContext("2d");
+      ctx.clearRect(0, 0, 512, 512);
+
+      // Subtle diagonal frosted glass sheen
+      const g = ctx.createLinearGradient(0, 0, 512, 512);
+      g.addColorStop(0, keep ? "rgba(56, 189, 248, 0.22)" : "rgba(30, 41, 59, 0.18)");
+      g.addColorStop(0.55, "rgba(10, 18, 36, 0.34)");
+      g.addColorStop(1, keep ? "rgba(56, 189, 248, 0.08)" : "rgba(15, 23, 42, 0.22)");
+      ctx.fillStyle = g;
+      ctx.fillRect(0, 0, 512, 512);
+
+      // Delicate top specular edge line
+      const rim = ctx.createLinearGradient(48, 0, 464, 0);
+      rim.addColorStop(0, "rgba(255,255,255,0)");
+      rim.addColorStop(0.5, keep ? "rgba(186,230,253,0.72)" : "rgba(148,163,184,0.2)");
+      rim.addColorStop(1, "rgba(255,255,255,0)");
+      ctx.fillStyle = rim;
+      ctx.fillRect(48, 18, 416, 4);
+
+      // Centered minimal glyph
+      ctx.font = "700 84px 'Inter', sans-serif";
+      ctx.fillStyle = keep ? accentHex : "#64748b";
+      ctx.textAlign = "center";
+      ctx.textBaseline = "middle";
+      ctx.fillText(glyph, 256, 186);
+
+      // Crisp part name centered on the cube face
+      const clean = String(text || "Cube").trim();
+      const trimmed = clean.length > 12 ? clean.slice(0, 11) + "…" : clean;
+      const fontSize = trimmed.length > 9 ? 46 : trimmed.length > 6 ? 54 : 62;
+      ctx.font = `700 ${fontSize}px 'Inter', 'Yu Gothic UI', sans-serif`;
+      ctx.fillStyle = keep ? "#f8fafc" : "#94a3b8";
+      ctx.fillText(trimmed, 256, 326);
+
+      const tex = new THREE.CanvasTexture(c);
+      tex.anisotropy = Math.min(8, renderer.capabilities.getMaxAnisotropy());
+      tex.colorSpace = THREE.SRGBColorSpace;
+      return tex;
+    }
+
     // =========================================================================
-    // HERO BARE-BONES HUMBLE AI ROBOT (貧相なAIロボ → 武器・装甲パーツを装備していく！)
+    // HERO CENTRAL MULTI-CUBE CRYSTALLINE CORE (Exact Design F Centerpiece!)
     // =========================================================================
-    const coreAnchor = new THREE.Vector3(0.0, -1.05, 1.8);
+    const coreAnchor = new THREE.Vector3(0.0, -1.55, 2.4);
     const coreGroup = new THREE.Group();
     coreGroup.position.copy(coreAnchor);
     studioRoot.add(coreGroup);
 
-    const chassisMat = new THREE.MeshStandardMaterial({
-      color: 0x1e2636,
-      metalness: 0.72,
-      roughness: 0.36,
-    });
-    const jointMat = new THREE.MeshStandardMaterial({
-      color: 0x0f141e,
-      metalness: 0.85,
-      roughness: 0.28,
-    });
-    const visorMat = new THREE.MeshStandardMaterial({
-      color: 0xffffff,
-      emissive: 0x60a5fa,
-      emissiveIntensity: 0.9,
-      roughness: 0.08,
-      metalness: 0.1,
-      toneMapped: false,
-    });
-    const seedMat = new THREE.MeshStandardMaterial({
-      color: 0xffffff,
-      emissive: 0x60a5fa,
-      emissiveIntensity: 0.75,
-      roughness: 0.06,
-      metalness: 0.0,
-      toneMapped: false,
-    });
-
-    const robotGroup = new THREE.Group();
-    coreGroup.add(robotGroup);
-
-    // Humble bare-bones head + single glowing AI visor eye
-    const robotHead = new THREE.Group();
-    robotHead.position.set(0, 1.38, 0);
-    const headShell = new THREE.Mesh(new RoundedBoxGeometry(0.56, 0.44, 0.48, 4, 0.12), chassisMat);
-    robotHead.add(headShell);
-    const visorBar = new THREE.Mesh(new RoundedBoxGeometry(0.42, 0.11, 0.06, 2, 0.03), visorMat);
-    visorBar.position.set(0, 0.02, 0.23);
-    robotHead.add(visorBar);
-    const neck = new THREE.Mesh(new THREE.CylinderGeometry(0.11, 0.13, 0.22, 16), jointMat);
-    neck.position.set(0, -0.28, 0);
-    robotHead.add(neck);
-    robotGroup.add(robotHead);
-
-    // Bare slender torso + dimmed chest reactor socket
-    const torso = new THREE.Mesh(new RoundedBoxGeometry(0.68, 0.92, 0.42, 4, 0.1), chassisMat);
-    torso.position.set(0, 0.62, 0);
-    robotGroup.add(torso);
-    const chestRing = new THREE.Mesh(new THREE.TorusGeometry(0.18, 0.025, 12, 32), jointMat);
-    chestRing.position.set(0, 0.68, 0.215);
-    robotGroup.add(chestRing);
-    const seedMesh = new THREE.Mesh(new THREE.CylinderGeometry(0.14, 0.14, 0.05, 24), seedMat);
-    seedMesh.rotation.x = Math.PI / 2;
-    seedMesh.position.set(0, 0.68, 0.21);
-    robotGroup.add(seedMesh);
-
-    // Slender waist & pelvis
-    const waist = new THREE.Mesh(new THREE.CylinderGeometry(0.18, 0.22, 0.24, 16), jointMat);
-    waist.position.set(0, 0.08, 0);
-    robotGroup.add(waist);
-    const pelvis = new THREE.Mesh(new RoundedBoxGeometry(0.54, 0.26, 0.34, 3, 0.07), chassisMat);
-    pelvis.position.set(0, -0.14, 0);
-    robotGroup.add(pelvis);
-
-    // Bare spindly arms (left & right) waiting for shoulder armor & forearm weapons!
-    function makeLimb(xSide, yTop, upperLen, lowerLen, rUpper, rLower) {
-      const g = new THREE.Group();
-      g.position.set(xSide, yTop, 0);
-      const j1 = new THREE.Mesh(new THREE.SphereGeometry(rUpper * 1.25, 14, 14), jointMat);
-      g.add(j1);
-      const upper = new THREE.Mesh(new THREE.CylinderGeometry(rUpper, rUpper * 0.9, upperLen, 14), chassisMat);
-      upper.position.y = -upperLen * 0.5;
-      g.add(upper);
-      const j2 = new THREE.Mesh(new THREE.SphereGeometry(rLower * 1.2, 14, 14), jointMat);
-      j2.position.y = -upperLen;
-      g.add(j2);
-      const lower = new THREE.Mesh(new THREE.CylinderGeometry(rLower, rLower * 0.85, lowerLen, 14), chassisMat);
-      lower.position.y = -upperLen - lowerLen * 0.5;
-      g.add(lower);
-      return g;
-    }
-    const leftArm = makeLimb(-0.48, 0.96, 0.52, 0.48, 0.075, 0.065);
-    leftArm.rotation.z = -0.12;
-    robotGroup.add(leftArm);
-    const rightArm = makeLimb(0.48, 0.96, 0.52, 0.48, 0.075, 0.065);
-    rightArm.rotation.z = 0.12;
-    robotGroup.add(rightArm);
-
-    // Bare slender legs & simple feet standing on the obsidian plaza
-    const leftLeg = makeLimb(-0.20, -0.26, 0.72, 0.72, 0.095, 0.08);
-    robotGroup.add(leftLeg);
-    const rightLeg = makeLimb(0.20, -0.26, 0.72, 0.72, 0.095, 0.08);
-    robotGroup.add(rightLeg);
-    [-0.20, 0.20].forEach((fx) => {
-      const foot = new THREE.Mesh(new RoundedBoxGeometry(0.22, 0.12, 0.42, 3, 0.04), jointMat);
-      foot.position.set(fx, -1.78, 0.08);
-      robotGroup.add(foot);
-    });
-
-    // Keep lightweight references for stage animation
-    const crystalMat = { attenuationColor: new THREE.Color(0x38bdf8) };
-    const fresnelUniforms = { uColor: { value: new THREE.Color(0x7dd3fc) }, uPower: { value: 0.2 } };
-
-    // Precision Optical Gimbal Rings (Requirements blueprint & Review inspection)
-    const gimbalMatA = new THREE.MeshStandardMaterial({
+    // Radiant inner diamond heart (triggers selective HDR bloom!)
+    const heartMat = new THREE.MeshStandardMaterial({
       color: 0xe0f2fe,
       emissive: 0x38bdf8,
-      emissiveIntensity: 1.3,
-      metalness: 0.9,
-      roughness: 0.15,
+      emissiveIntensity: 2.6,
+      roughness: 0.08,
+      metalness: 0.1,
+    });
+    const heartMesh = new THREE.Mesh(new THREE.OctahedronGeometry(0.46, 0), heartMat);
+    coreGroup.add(heartMesh);
+
+    // Architectural 14-subcube crystalline lattice surrounding the heart
+    const subCubeGeo = new RoundedBoxGeometry(0.42, 0.42, 0.42, 3, 0.05);
+    const subCubeEdgeGeo = new THREE.EdgesGeometry(new THREE.BoxGeometry(0.43, 0.43, 0.43));
+    const coreSubCubes = [];
+    const subCoords = [
+      [-1,-1,-1],[1,-1,-1],[-1,1,-1],[1,1,-1],
+      [-1,-1, 1],[1,-1, 1],[-1,1, 1],[1,1, 1],
+      [ 1.35,0,0],[-1.35,0,0],[0,1.35,0],[0,-1.35,0],[0,0,1.35],[0,0,-1.35],
+    ];
+    subCoords.forEach(([sx, sy, sz], i) => {
+      const g = new THREE.Group();
+      const mat = new THREE.MeshPhysicalMaterial({
+        color: 0x0f274a,
+        emissive: 0x0284c7,
+        emissiveIntensity: 0.65,
+        metalness: 0.25,
+        roughness: 0.1,
+        clearcoat: 1.0,
+        transparent: true,
+        opacity: 0.78,
+      });
+      g.add(new THREE.Mesh(subCubeGeo, mat));
+      const eMat = new THREE.LineBasicMaterial({ color: 0x7dd3fc, transparent: true, opacity: 0.75 });
+      g.add(new THREE.LineSegments(subCubeEdgeGeo, eMat));
+      const rest = new THREE.Vector3(sx * 0.56, sy * 0.56, sz * 0.56);
+      g.position.copy(rest);
+      coreGroup.add(g);
+      coreSubCubes.push({ group: g, rest, mat, eMat, phase: i * 0.55 });
+    });
+
+    // Precision outer titanium gimbal rings (for Review & Requirements blueprint)
+    const gimbalMatA = new THREE.MeshStandardMaterial({
+      color: 0xbae6fd,
+      emissive: 0x38bdf8,
+      emissiveIntensity: 1.2,
+      metalness: 0.85,
+      roughness: 0.18,
       transparent: true,
       opacity: 0.0,
     });
-    const gimbalA = new THREE.Mesh(new THREE.TorusGeometry(2.15, 0.015, 16, 108), gimbalMatA);
+    const gimbalA = new THREE.Mesh(new THREE.TorusGeometry(1.78, 0.016, 16, 96), gimbalMatA);
     coreGroup.add(gimbalA);
 
     const gimbalMatB = new THREE.MeshStandardMaterial({
-      color: 0xfcd34d,
-      emissive: 0xfbbf24,
-      emissiveIntensity: 1.1,
-      metalness: 0.9,
-      roughness: 0.15,
+      color: 0xe0f2fe,
+      emissive: 0x60a5fa,
+      emissiveIntensity: 1.0,
+      metalness: 0.85,
+      roughness: 0.18,
       transparent: true,
       opacity: 0.0,
     });
-    const gimbalB = new THREE.Mesh(new THREE.TorusGeometry(2.48, 0.012, 16, 108), gimbalMatB);
-    gimbalB.rotation.x = Math.PI / 2.25;
+    const gimbalB = new THREE.Mesh(new THREE.TorusGeometry(2.08, 0.012, 16, 96), gimbalMatB);
+    gimbalB.rotation.x = Math.PI / 2.2;
     coreGroup.add(gimbalB);
 
-    // Stage 7 (Debug): Volumetric Emerald Laser Scan Disc & Crimson Anomaly Nodes
+    // Volumetric Emerald Debug Laser Scanner Disc & Anomaly Nodes
     const debugDiscMat = new THREE.MeshBasicMaterial({
       color: 0x34d399,
       transparent: true,
@@ -1191,136 +1018,26 @@
       blending: THREE.AdditiveBlending,
       depthWrite: false,
     });
-    const debugDisc = new THREE.Mesh(new THREE.RingGeometry(1.1, 2.5, 72), debugDiscMat);
+    const debugDisc = new THREE.Mesh(new THREE.RingGeometry(1.15, 2.05, 64), debugDiscMat);
     debugDisc.rotation.x = -Math.PI / 2;
     coreGroup.add(debugDisc);
 
     const bugNodes = [];
-    [[1.05, 0.62, 0.78], [-0.98, -0.36, 0.86], [0.25, 0.88, -0.92]].forEach(([bx, by, bz]) => {
+    [[0.92, 0.52, 0.68], [-0.88, -0.32, 0.78], [0.22, 0.78, -0.82]].forEach(([bx, by, bz]) => {
       const m = new THREE.Mesh(
-        new THREE.OctahedronGeometry(0.16, 0),
-        new THREE.MeshStandardMaterial({ color: 0xf43f5e, emissive: 0xf43f5e, emissiveIntensity: 3.4, transparent: true, opacity: 0.0 })
+        new THREE.OctahedronGeometry(0.15, 0),
+        new THREE.MeshStandardMaterial({ color: 0xf43f5e, emissive: 0xf43f5e, emissiveIntensity: 3.0, transparent: true, opacity: 0.0 })
       );
       m.position.set(bx, by, bz);
       coreGroup.add(m);
       bugNodes.push(m);
     });
 
-    // Stage 8 (Done): Celestial Volumetric Light Pillar (完成の光の柱!) & Halo Crown
-    const pillarUniforms = {
-      uTime: { value: 0 },
-      uOpacity: { value: 0.0 },
-    };
-    const pillarMat = new THREE.ShaderMaterial({
-      uniforms: pillarUniforms,
-      transparent: true,
-      depthWrite: false,
-      side: THREE.DoubleSide,
-      blending: THREE.AdditiveBlending,
-      vertexShader: `
-        varying vec2 vUv;
-        void main() {
-          vUv = uv;
-          gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0);
-        }
-      `,
-      fragmentShader: `
-        uniform float uTime;
-        uniform float uOpacity;
-        varying vec2 vUv;
-        void main() {
-          float yFade = smoothstep(0.0, 0.14, vUv.y) * pow(1.0 - vUv.y, 1.65);
-          float streak = 0.65 + 0.35 * sin(vUv.x * 25.13 + uTime * 2.2) * sin(vUv.y * 12.0 - uTime * 3.5);
-          vec3 col = mix(vec3(0.20, 0.92, 0.68), vec3(1.0, 0.88, 0.52), smoothstep(0.1, 0.75, vUv.y));
-          col = mix(col, vec3(0.98, 1.0, 1.0), 0.32);
-          gl_FragColor = vec4(col * 1.45, yFade * streak * uOpacity * 0.55);
-        }
-      `,
-    });
-    const lightPillar = new THREE.Mesh(new THREE.CylinderGeometry(1.15, 1.95, 16, 48, 1, true), pillarMat);
-    lightPillar.position.set(0.0, 5.2, 0.0);
-    coreGroup.add(lightPillar);
-
-    const crownMat = new THREE.MeshStandardMaterial({
-      color: 0xfef3c7,
-      emissive: 0xfcd34d,
-      emissiveIntensity: 2.6,
-      metalness: 0.9,
-      roughness: 0.1,
-      transparent: true,
-      opacity: 0.0,
-    });
-    const crownRing = new THREE.Mesh(new THREE.TorusGeometry(2.65, 0.024, 16, 120), crownMat);
-    crownRing.rotation.x = Math.PI / 2;
-    crownRing.position.y = -2.45;
-    coreGroup.add(crownRing);
-
-    // =========================================================================
-    // LUXURY CRYSTAL ARTIFACT CUBES (正立方体・レーザー刻印ガラス＋内部回転プリズム)
-    // =========================================================================
-    function makeCubeLabelTexture(text, glyph = "◈", accentHex = "#38bdf8", keep = true) {
-      const c = document.createElement("canvas");
-      c.width = 512;
-      c.height = 512;
-      const ctx = c.getContext("2d");
-      ctx.clearRect(0, 0, 512, 512);
-
-      // Subtle architectural laser-etched corner brackets [  ]
-      ctx.strokeStyle = keep ? "rgba(224, 242, 254, 0.72)" : "rgba(148, 163, 184, 0.25)";
-      ctx.lineWidth = 4;
-      const b = 34, L = 34;
-      [[b,b,1,1],[512-b,b,-1,1],[b,512-b,1,-1],[512-b,512-b,-1,-1]].forEach(([x,y,sx,sy]) => {
-        ctx.beginPath();
-        ctx.moveTo(x + sx * L, y); ctx.lineTo(x, y); ctx.lineTo(x, y + sy * L);
-        ctx.stroke();
-      });
-
-      // Soft top specular glass glint
-      const glint = ctx.createLinearGradient(60, 20, 452, 20);
-      glint.addColorStop(0, "rgba(255,255,255,0)");
-      glint.addColorStop(0.5, keep ? "rgba(224,242,254,0.8)" : "rgba(148,163,184,0.2)");
-      glint.addColorStop(1, "rgba(255,255,255,0)");
-      ctx.fillStyle = glint;
-      ctx.fillRect(60, 20, 392, 3);
-
-      // Glowing emblem glyph
-      ctx.font = "700 86px 'Inter', sans-serif";
-      ctx.fillStyle = keep ? accentHex : "#64748b";
-      ctx.textAlign = "center";
-      ctx.textBaseline = "middle";
-      ctx.shadowColor = keep ? accentHex : "transparent";
-      ctx.shadowBlur = keep ? 22 : 0;
-      ctx.fillText(glyph, 256, 182);
-
-      // Crisp laser-etched typography
-      ctx.shadowBlur = keep ? 10 : 0;
-      ctx.shadowColor = "rgba(186, 230, 253, 0.45)";
-      const clean = String(text || "Cube").trim();
-      const trimmed = clean.length > 12 ? clean.slice(0, 11) + "…" : clean;
-      const fontSize = trimmed.length > 9 ? 46 : trimmed.length > 6 ? 54 : 62;
-      ctx.font = `700 ${fontSize}px 'Inter', 'Yu Gothic UI', sans-serif`;
-      ctx.fillStyle = keep ? "#f8fafc" : "#94a3b8";
-      ctx.fillText(trimmed, 256, 326);
-
-      // Minimal luminous underline accent
-      ctx.shadowBlur = 0;
-      const bar = ctx.createLinearGradient(140, 0, 372, 0);
-      bar.addColorStop(0, "rgba(255,255,255,0)");
-      bar.addColorStop(0.5, keep ? accentHex : "rgba(100,116,139,0.3)");
-      bar.addColorStop(1, "rgba(255,255,255,0)");
-      ctx.fillStyle = bar;
-      ctx.fillRect(140, 398, 232, 4);
-
-      const tex = new THREE.CanvasTexture(c);
-      tex.anisotropy = Math.min(8, renderer.capabilities.getMaxAnisotropy());
-      tex.colorSpace = THREE.SRGBColorSpace;
-      return tex;
-    }
-
-    const modBoxGeo = new RoundedBoxGeometry(1.02, 1.02, 1.02, 5, 0.12);
-    const modWireGeo = new THREE.EdgesGeometry(new THREE.BoxGeometry(1.03, 1.03, 1.03));
-    const modInnerPrismGeo = new THREE.OctahedronGeometry(0.28, 0);
-    const modLabelGeo = new THREE.PlaneGeometry(0.92, 0.92);
+    // Shared Equilateral Chamfered Cube Geometries (pure 3D cubes, zero threads!)
+    const modBoxGeo = new RoundedBoxGeometry(0.94, 0.94, 0.94, 4, 0.1);
+    const modWireGeo = new THREE.EdgesGeometry(new THREE.BoxGeometry(0.95, 0.95, 0.95));
+    const modCoreGeo = new THREE.BoxGeometry(0.34, 0.34, 0.34);
+    const modLabelGeo = new THREE.PlaneGeometry(0.86, 0.86);
 
     const modulesGroup = new THREE.Group();
     studioRoot.add(modulesGroup);
@@ -1329,24 +1046,24 @@
     let currentPartsData = { oss: [], skill: [], lib: [], mcp: [] };
     let hasRealDiscoveredParts = false;
 
-    // Anatomical Mech Equipment Hardpoints on the Humble AI Robot (肩・胸・腕武器・背中翼・頭部・脚・ファンネル!)
+    // Tight 3D cube-matrix docking offsets around the central cube
     const CORE_SLOTS = [
-      new THREE.Vector3( 0.72,  0.96,  0.04), // Right Shoulder Pauldron
-      new THREE.Vector3(-0.72,  0.96,  0.04), // Left Shoulder Pauldron
-      new THREE.Vector3( 0.00,  0.66,  0.42), // Chest Reactor Armor
-      new THREE.Vector3( 0.86,  0.22,  0.28), // Right Forearm Energy Cannon
-      new THREE.Vector3(-0.86,  0.22,  0.28), // Left Forearm Shield Gauntlet
-      new THREE.Vector3( 0.82,  1.15, -0.52), // Right Back Thruster Wing
-      new THREE.Vector3(-0.82,  1.15, -0.52), // Left Back Thruster Wing
-      new THREE.Vector3( 0.00,  1.72,  0.06), // Head Tactical Crest
-      new THREE.Vector3( 0.34, -0.82,  0.18), // Right Leg Greave
-      new THREE.Vector3(-0.34, -0.82,  0.18), // Left Leg Greave
-      new THREE.Vector3( 1.38,  1.45, -0.45), // Right Upper Wing Fin
-      new THREE.Vector3(-1.38,  1.45, -0.45), // Left Upper Wing Fin
-      new THREE.Vector3( 1.48,  0.45, -0.15), // Right Orbital Funnel Bit
-      new THREE.Vector3(-1.48,  0.45, -0.15), // Left Orbital Funnel Bit
-      new THREE.Vector3( 0.65, -0.15, -0.48), // Right Hip Booster
-      new THREE.Vector3(-0.65, -0.15, -0.48), // Left Hip Booster
+      new THREE.Vector3(-0.78,  0.78,  0.78),
+      new THREE.Vector3( 0.78,  0.78,  0.78),
+      new THREE.Vector3(-0.78, -0.78,  0.78),
+      new THREE.Vector3( 0.78, -0.78,  0.78),
+      new THREE.Vector3(-0.78,  0.78, -0.78),
+      new THREE.Vector3( 0.78,  0.78, -0.78),
+      new THREE.Vector3(-0.78, -0.78, -0.78),
+      new THREE.Vector3( 0.78, -0.78, -0.78),
+      new THREE.Vector3( 0.0,   1.02,  0.0),
+      new THREE.Vector3( 0.0,  -1.02,  0.0),
+      new THREE.Vector3(-1.02,  0.0,   0.0),
+      new THREE.Vector3( 1.02,  0.0,   0.0),
+      new THREE.Vector3( 0.0,   0.0,   1.02),
+      new THREE.Vector3( 0.0,   0.0,  -1.02),
+      new THREE.Vector3(-1.02,  0.78,  0.0),
+      new THREE.Vector3( 1.02,  0.78,  0.0),
     ];
 
     function rebuildPartModules(partsObj) {
@@ -1356,145 +1073,114 @@
           m.labelMat.dispose();
         }
         if (m.glassMat) m.glassMat.dispose();
-        if (m.innerMat) m.innerMat.dispose();
+        if (m.barMat) m.barMat.dispose();
         if (m.edgeMat) m.edgeMat.dispose();
       });
       while (modulesGroup.children.length) modulesGroup.remove(modulesGroup.children[0]);
       partModules = [];
 
-      // Collect flattened list so cubes arrange in a grand sweeping cosmic arc around the Crystal Plaza!
-      const flat = [];
+      let keptIdx = 0;
       CATEGORIES.forEach((cat, cIdx) => {
         const list = (partsObj && Array.isArray(partsObj[cat.key]) ? partsObj[cat.key] : []).slice(0, 4);
+        const colX = (cIdx - 1.5) * 2.15;
+        const curveZ = -2.6 + Math.abs(colX) * 0.14;
+        const rotY = -colX * 0.06;
+
         list.forEach((rawItem, rIdx) => {
           const item = typeof rawItem === "string"
             ? { name: rawItem, keep: true }
             : (rawItem && typeof rawItem === "object" ? rawItem : null);
           if (!item) return;
-          flat.push({ cat, cIdx, rIdx, name: String(item.name || "Cube").trim() || "Cube", keep: item.keep !== false });
-        });
-      });
+          const itemName = String(item.name || "Cube").trim() || "Cube";
+          const keep = item.keep !== false;
+          const grp = new THREE.Group();
 
-      let keptIdx = 0;
-      const total = Math.max(1, flat.length);
-      flat.forEach((entry, i) => {
-        const { cat, cIdx, rIdx, name, keep } = entry;
-        const grp = new THREE.Group();
+          // Chamfered equilateral dark-sapphire crystal cube
+          const glassMat = new THREE.MeshPhysicalMaterial({
+            color: keep ? 0x0d2244 : 0x090d16,
+            emissive: keep ? cat.color : 0x070a12,
+            emissiveIntensity: keep ? 0.34 : 0.03,
+            metalness: 0.22,
+            roughness: 0.1,
+            clearcoat: 1.0,
+            clearcoatRoughness: 0.08,
+            transparent: true,
+            opacity: keep ? 0.84 : 0.36,
+          });
+          grp.add(new THREE.Mesh(modBoxGeo, glassMat));
 
-        // True Physical Refractive Optical Glass Cube (ZERO wireframe, real IOR 1.54 refraction + iridescence!)
-        const glassMat = new THREE.MeshPhysicalMaterial({
-          color: keep ? 0xe0f2fe : 0x1e293b,
-          transmission: keep ? 0.90 : 0.45,
-          ior: 1.54,
-          dispersion: keep ? 3.2 : 0.4,
-          thickness: 1.35,
-          attenuationColor: new THREE.Color(keep ? cat.color : 0x0f172a),
-          attenuationDistance: keep ? 2.2 : 0.9,
-          iridescence: keep ? 0.85 : 0.15,
-          iridescenceIOR: 1.35,
-          metalness: 0.04,
-          roughness: keep ? 0.04 : 0.18,
-          clearcoat: 1.0,
-          clearcoatRoughness: 0.03,
-          envMapIntensity: 2.3,
-          transparent: true,
-          opacity: keep ? 1.0 : 0.36,
-        });
-        grp.add(new THREE.Mesh(modBoxGeo, glassMat));
+          // Glowing inner micro-cube core (triggers selective HDR bloom when adopted)
+          const barMat = new THREE.MeshStandardMaterial({
+            color: keep ? 0xe0f2fe : 0x334155,
+            emissive: keep ? cat.color : 0x000000,
+            emissiveIntensity: keep ? 2.0 : 0.0,
+            transparent: true,
+            opacity: keep ? 0.82 : 0.12,
+          });
+          grp.add(new THREE.Mesh(modCoreGeo, barMat));
 
-        // Floating HDR luminous inner diamond prism (unclamped > 1.0 -> blooms through refractive glass!)
-        const innerMat = new THREE.MeshStandardMaterial({
-          color: 0xffffff,
-          emissive: keep ? cat.color : 0x0f172a,
-          emissiveIntensity: keep ? 2.8 : 0.05,
-          roughness: 0.06,
-          metalness: 0.1,
-          toneMapped: false,
-          transparent: true,
-          opacity: keep ? 0.96 : 0.14,
-        });
-        const innerPrism = new THREE.Mesh(modInnerPrismGeo, innerMat);
-        grp.add(innerPrism);
+          const edgeMat = new THREE.LineBasicMaterial({
+            color: keep ? 0xbae6fd : 0x475569,
+            transparent: true,
+            opacity: keep ? 0.72 : 0.22,
+          });
+          grp.add(new THREE.LineSegments(modWireGeo, edgeMat));
 
-        const edgeMat = null;
+          const labelMat = new THREE.MeshBasicMaterial({
+            map: makeCubeLabelTexture(itemName, cat.glyph, cat.hex, keep),
+            transparent: true,
+            opacity: keep ? 0.96 : 0.5,
+          });
+          const frontLabel = new THREE.Mesh(modLabelGeo, labelMat);
+          frontLabel.position.z = 0.48;
+          grp.add(frontLabel);
 
-        const labelMat = new THREE.MeshBasicMaterial({
-          map: makeCubeLabelTexture(name, cat.glyph, cat.hex, keep),
-          transparent: true,
-          opacity: keep ? 0.98 : 0.52,
-          depthWrite: false,
-        });
-        const frontLabel = new THREE.Mesh(modLabelGeo, labelMat);
-        frontLabel.position.z = 0.525;
-        grp.add(frontLabel);
+          const homePos = new THREE.Vector3(colX, 3.65 - rIdx * 1.28, curveZ);
+          const spawnPos = new THREE.Vector3(colX * 1.5, 5.4 - rIdx * 0.4, -9.5);
+          const planPos = keep
+            ? new THREE.Vector3(colX * 0.92, 3.55 - rIdx * 1.24, curveZ + 1.45)
+            : new THREE.Vector3(colX, 3.65 - rIdx * 1.28, curveZ - 0.35);
 
-        // 1. Deep-Space Discovery Origin: scattered wide across the vast 3D cosmos!
-        const cosmosAngle = ((i / total) - 0.5) * Math.PI * 1.45 + (cIdx - 1.5) * 0.22;
-        const cosmosDist = 14.5 + (i % 3) * 3.8;
-        const cosmosY = 2.6 + Math.sin(i * 1.9) * 3.8;
-        const cosmosPos = new THREE.Vector3(
-          Math.sin(cosmosAngle) * cosmosDist,
-          cosmosY,
-          -Math.cos(cosmosAngle) * cosmosDist - 4.0
-        );
+          const slotOffset = CORE_SLOTS[keptIdx % CORE_SLOTS.length];
+          const buildPos = coreAnchor.clone().add(slotOffset);
+          if (keep) keptIdx++;
 
-        // 2. Crystal Plaza Gallery Position: grand semicircular floating amphitheater around the central crystal!
-        const row = i % 2;
-        const colNorm = (Math.floor(i / 2) / Math.max(1, Math.ceil(total / 2) - 1)) - 0.5;
-        const arcAngle = colNorm * 1.65;
-        const plazaR = 5.4 + row * 1.35;
-        const plazaY = 1.65 + (1 - row) * 1.55 + Math.cos(arcAngle) * 0.35;
-        const homePos = new THREE.Vector3(
-          Math.sin(arcAngle) * plazaR,
-          plazaY,
-          coreAnchor.z - Math.cos(arcAngle) * plazaR * 0.88
-        );
-        const homeRotY = -arcAngle * 0.55;
+          grp.position.copy(spawnPos);
+          grp.rotation.y = rotY;
+          modulesGroup.add(grp);
 
-        // 3. Plan Position: adopted cubes step forward into golden highlight; unused remain in outer plaza
-        const planPos = keep
-          ? homePos.clone().lerp(new THREE.Vector3(0, plazaY - 0.25, coreAnchor.z + 0.6), 0.32)
-          : homePos.clone().add(new THREE.Vector3(0, 0, -0.8));
-
-        const slotOffset = CORE_SLOTS[keptIdx % CORE_SLOTS.length];
-        if (keep) keptIdx++;
-
-        grp.position.copy(cosmosPos);
-        grp.rotation.y = homeRotY;
-        modulesGroup.add(grp);
-
-        partModules.push({
-          idx: i,
-          phase: i * 0.85,
-          discoverAt: 0.25 + i * 0.16,
-          flyAt: 0.95 + i * 0.16,
-          keep,
-          catColor: cat.color,
-          group: grp,
-          innerPrism,
-          glassMat,
-          innerMat,
-          edgeMat,
-          labelMat,
-          cosmosPos,
-          homePos,
-          planPos,
-          slotOffset,
-          homeRotY,
+          partModules.push({
+            catIdx: cIdx,
+            rowIdx: rIdx,
+            phase: cIdx * 1.1 + rIdx * 0.7,
+            order: cIdx * 0.2 + rIdx * 0.13,
+            keep,
+            group: grp,
+            glassMat,
+            barMat,
+            edgeMat,
+            labelMat,
+            homePos,
+            spawnPos,
+            planPos,
+            buildPos,
+            slotOffset,
+            homeRotY: rotY,
+          });
         });
       });
     }
 
+    rebuildPartModules(currentPartsData);
+
     // Silky Drag-to-Orbit + Wheel Zoom + Subtle Pointer Parallax
-    let camYaw = 0, camPitch = 0.2, camDist = 11.5;
-    let targetYaw = 0, targetPitch = 0.2, targetDist = 11.5;
+    let camYaw = 0, camPitch = 0.26, camDist = 14.2;
+    let targetYaw = 0, targetPitch = 0.26, targetDist = 14.2;
     let pointerX = 0, pointerY = 0;
     let dragging = false, lastX = 0, lastY = 0;
-    let userOrbited = false;
 
     renderer.domElement.addEventListener("pointerdown", (ev) => {
       dragging = true;
-      userOrbited = true;
       lastX = ev.clientX;
       lastY = ev.clientY;
     });
@@ -1507,12 +1193,12 @@
         const dy = ev.clientY - lastY;
         lastX = ev.clientX;
         lastY = ev.clientY;
-        targetYaw = THREE.MathUtils.clamp(targetYaw - dx * 0.0045, -1.1, 1.1);
-        targetPitch = THREE.MathUtils.clamp(targetPitch + dy * 0.0035, 0.02, 0.68);
+        targetYaw = THREE.MathUtils.clamp(targetYaw - dx * 0.0045, -0.78, 0.78);
+        targetPitch = THREE.MathUtils.clamp(targetPitch + dy * 0.0035, 0.04, 0.62);
       }
     });
     renderer.domElement.addEventListener("wheel", (ev) => {
-      targetDist = THREE.MathUtils.clamp(targetDist + ev.deltaY * 0.01, 8.2, 24.0);
+      targetDist = THREE.MathUtils.clamp(targetDist + ev.deltaY * 0.008, 9.8, 19.5);
     }, { passive: true });
 
     window.addEventListener("resize", () => {
@@ -1521,153 +1207,15 @@
       camera.updateProjectionMatrix();
       renderer.setSize(w, h);
       composer.setSize(w, h);
+      bloomPass.setSize(w, h);
     });
 
     // =========================================================================
-    // 3. EXTERNAL VISUAL ENGINE (UNICORN / SPLINE / RIVE) & 8-STAGE ANIMATION
+    // 3. STAGE STATE CONTROLLER & FRAME-RATE-INDEPENDENT 60FPS ANIMATION LOOP
     // =========================================================================
     let currentStage = "hearing";
     let stageEnteredAt = performance.now();
     let demoTimers = [];
-    let externalVisualActive = false;
-    let activeRiveInstance = null;
-    let activeUnicornScenes = [];
-    const embedStageEl = document.getElementById("embedStage");
-    const loadedExternalScripts = new Map();
-
-    function loadExternalScript(src, isModule = false) {
-      if (loadedExternalScripts.has(src)) return loadedExternalScripts.get(src);
-      const p = new Promise((resolve, reject) => {
-        const s = document.createElement("script");
-        s.src = src;
-        if (isModule) s.type = "module";
-        s.async = true;
-        s.onload = () => resolve();
-        s.onerror = () => {
-          loadedExternalScripts.delete(src);
-          reject(new Error(`外部ランタイムの読み込みに失敗しました: ${src}`));
-        };
-        document.head.appendChild(s);
-      });
-      loadedExternalScripts.set(src, p);
-      return p;
-    }
-
-    function syncExternalStage(stageKey, idx) {
-      embedStageEl.dataset.stage = stageKey;
-      embedStageEl.dataset.stageIdx = String(idx);
-      if (!externalVisualActive) return;
-
-      // Unicorn Studio scenes
-      const scenes = activeUnicornScenes.length
-        ? activeUnicornScenes
-        : (window.UnicornStudio && Array.isArray(window.UnicornStudio.scenes) ? window.UnicornStudio.scenes : []);
-      scenes.forEach((sc) => {
-        try { if (typeof sc.setVariable === "function") sc.setVariable("stage", idx); } catch (_) {}
-        try { if (typeof sc.setPreset === "function") sc.setPreset(stageKey); } catch (_) {}
-      });
-
-      // Rive State Machine inputs
-      if (activeRiveInstance && typeof activeRiveInstance.stateMachineInputs === "function") {
-        try {
-          const names = activeRiveInstance.stateMachineNames || [];
-          names.forEach((smName) => {
-            const inputs = activeRiveInstance.stateMachineInputs(smName) || [];
-            inputs.forEach((inp) => {
-              const nm = String(inp.name || "").toLowerCase();
-              if (nm === "stage" || nm === "step" || nm === "index") {
-                inp.value = idx;
-              } else if (Object.prototype.hasOwnProperty.call(STAGE_META, nm)) {
-                inp.value = nm === stageKey;
-              }
-            });
-          });
-        } catch (_) {}
-      }
-    }
-
-    function teardownExternalVisual() {
-      if (activeRiveInstance) {
-        try { activeRiveInstance.cleanup(); } catch (_) {}
-        activeRiveInstance = null;
-      }
-      if (activeUnicornScenes.length && window.UnicornStudio && typeof window.UnicornStudio.destroy === "function") {
-        try { window.UnicornStudio.destroy(); } catch (_) {}
-      }
-      activeUnicornScenes = [];
-      embedStageEl.innerHTML = "";
-    }
-
-    async function mountExternalVisualEngine() {
-      const { visualEngine, visualSrc, riveStateMachine } = getSavedKey();
-      teardownExternalVisual();
-
-      if (!visualEngine || visualEngine === "builtin" || !visualSrc) {
-        externalVisualActive = false;
-        embedStageEl.classList.remove("active");
-        container.style.display = "";
-        return;
-      }
-
-      const isSafeUrl = (u) => /^https?:\/\//i.test(u) || u.startsWith("./") || u.startsWith("/");
-      try {
-        externalVisualActive = true;
-        container.style.display = "none";
-        embedStageEl.classList.add("active");
-
-        if (visualEngine === "unicorn") {
-          await loadExternalScript("https://cdn.jsdelivr.net/gh/hiunicornstudio/unicornstudio.js@v1.4.29/dist/unicornStudio.umd.js");
-          const host = document.createElement("div");
-          host.style.width = "100%";
-          host.style.height = "100%";
-          if (isSafeUrl(visualSrc)) host.setAttribute("data-us-project-src", visualSrc);
-          else host.setAttribute("data-us-project", visualSrc);
-          embedStageEl.appendChild(host);
-          if (window.UnicornStudio && typeof window.UnicornStudio.init === "function") {
-            const res = await window.UnicornStudio.init();
-            if (Array.isArray(res)) activeUnicornScenes = res;
-          }
-        } else if (visualEngine === "spline") {
-          if (!isSafeUrl(visualSrc)) throw new Error("Spline URL は https:// で始まるURLを指定してください。");
-          if (/\.splinecode(\?|$)/i.test(visualSrc)) {
-            await loadExternalScript("https://unpkg.com/@splinetool/viewer@1.10.2/build/spline-viewer.js", true);
-            const viewer = document.createElement("spline-viewer");
-            viewer.setAttribute("url", visualSrc);
-            viewer.setAttribute("background", "#04060b");
-            embedStageEl.appendChild(viewer);
-          } else {
-            const iframe = document.createElement("iframe");
-            iframe.src = visualSrc;
-            iframe.allow = "fullscreen; autoplay";
-            iframe.referrerPolicy = "no-referrer";
-            embedStageEl.appendChild(iframe);
-          }
-        } else if (visualEngine === "rive") {
-          if (!isSafeUrl(visualSrc)) throw new Error("Rive URL は https:// で始まる .riv URL を指定してください。");
-          await loadExternalScript("https://unpkg.com/@rive-app/canvas@2.41.0");
-          const canvas = document.createElement("canvas");
-          embedStageEl.appendChild(canvas);
-          const riveOpts = {
-            src: visualSrc,
-            canvas,
-            autoplay: true,
-            onLoad: () => {
-              try { activeRiveInstance && activeRiveInstance.resizeDrawingSurfaceToCanvas(); } catch (_) {}
-              syncExternalStage(currentStage, STAGE_META[currentStage].idx);
-            },
-          };
-          if (riveStateMachine) riveOpts.stateMachines = riveStateMachine;
-          activeRiveInstance = new window.rive.Rive(riveOpts);
-        }
-        syncExternalStage(currentStage, STAGE_META[currentStage].idx);
-      } catch (err) {
-        teardownExternalVisual();
-        externalVisualActive = false;
-        embedStageEl.classList.remove("active");
-        container.style.display = "";
-        addMsg("ai", `映像エンジンの読み込みに失敗したため内蔵3Dへ戻しました: ${err.message}`);
-      }
-    }
 
     function clearDemoTimers() {
       demoTimers.forEach(clearTimeout);
@@ -1675,15 +1223,17 @@
     }
 
     const STAGE_CAM = [
-      { yaw: -0.04, pitch: 0.14, dist: 9.6 },  // 1. ヒアリング（貧相なAIロボ単体・静かな近い距離）
-      { yaw:  0.08, pitch: 0.16, dist: 10.4 }, // 2. 要件定義（輪郭と設計リングが目覚める）
-      { yaw:  0.00, pitch: 0.22, dist: 16.4 }, // 3. 探索（宇宙空間へワイドに引き、パーツが飛来！）
-      { yaw: -0.22, pitch: 0.22, dist: 14.0 }, // 4. 計画（採用装備パーツが金色に浮く）
-      { yaw:  0.14, pitch: 0.15, dist: 10.2 }, // 5. 構築（AIロボの肩・腕・胸・翼へ合体装備！）
-      { yaw:  0.00, pitch: 0.20, dist: 10.8 }, // 6. レビュー（軌道スイープ検査）
-      { yaw: -0.10, pitch: 0.14, dist: 10.4 }, // 7. デバッグ（エメラルド走査）
-      { yaw:  0.04, pitch: 0.16, dist: 11.4 }, // 8. 完成（フル装備AIロボ浮上＋光の柱）
+      { yaw: -0.04, pitch: 0.22, dist: 12.6 }, // 1. ヒアリング（中央の1ブロックだけ・静かな弱い光）
+      { yaw:  0.06, pitch: 0.24, dist: 12.8 }, // 2. 要件定義（輪郭が目覚める）
+      { yaw:  0.00, pitch: 0.20, dist: 14.4 }, // 3. 探索（正立方体が奥から空間へ入る）
+      { yaw: -0.20, pitch: 0.23, dist: 13.0 }, // 4. 計画（使うキューブだけ前へ浮く）
+      { yaw:  0.14, pitch: 0.19, dist: 11.2 }, // 5. 構築（採用キューブが中央へ合体）
+      { yaw:  0.00, pitch: 0.25, dist: 11.6 }, // 6. レビュー（軌道検査スイープ）
+      { yaw: -0.10, pitch: 0.17, dist: 11.2 }, // 7. デバッグ（エメラルドレーザー走査）
+      { yaw:  0.04, pitch: 0.21, dist: 10.6 }, // 8. 完成（完成体モノリスへ寄り、光が最高潮）
     ];
+    let userOrbited = false;
+    renderer.domElement.addEventListener("pointerdown", () => { userOrbited = true; });
 
     function setStage(stageKey, customSub = null) {
       if (!STAGE_META[stageKey]) stageKey = "hearing";
@@ -1710,17 +1260,15 @@
         b.classList.toggle("passed", i < meta.idx);
       });
       conns.forEach((c, i) => c.classList.toggle("passed", i < meta.idx));
-      syncExternalStage(stageKey, meta.idx);
     }
 
     const tmpVec = new THREE.Vector3();
     const yAxis = new THREE.Vector3(0, 1, 0);
-    const midnightBlue = new THREE.Color(0x1e3a8a);
     const sapphireColor = new THREE.Color(0x38bdf8);
-    const cosmicViolet = new THREE.Color(0x7c3aed);
-    const champagneGold = new THREE.Color(0xfcd34d);
+    const violetColor = new THREE.Color(0x818cf8);
+    const goldColor = new THREE.Color(0xf59e0b);
     const emeraldColor = new THREE.Color(0x34d399);
-    const platinumColor = new THREE.Color(0xf0fdf9);
+    const platinumColor = new THREE.Color(0xe2f8f3);
     const clock = new THREE.Clock();
 
     function damp(cur, target, lambda, dt) {
@@ -1730,109 +1278,94 @@
     function animate() {
       requestAnimationFrame(animate);
       const dt = Math.min(clock.getDelta(), 0.05);
-      if (externalVisualActive) return;
-
       const t = clock.elapsedTime;
       const stSec = (performance.now() - stageEnteredAt) / 1000;
       const idx = STAGE_META[currentStage].idx;
-      const isExplore = idx === 2;
       const isDebug = idx === 6;
       const isDone = idx === 7;
 
-      // Cinema Camera Orbit (gentle cosmic drift in Explore, orbital sweep in Review & Done)
-      const autoSweep = !userOrbited
-        ? (isExplore ? Math.sin(t * 0.25) * 0.18 : idx === 5 ? Math.sin(t * 0.42) * 0.34 : isDone ? Math.sin(t * 0.26) * 0.26 : 0)
-        : 0;
+      // Dynamic cinema camera orbit (auto-sweeps gently in Review & Done; respects user drag)
+      const autoSweep = !userOrbited && (idx === 5 || isDone) ? Math.sin(t * (isDone ? 0.3 : 0.45)) * (isDone ? 0.22 : 0.32) : 0;
       const desiredYaw = targetYaw + autoSweep - pointerX * 0.14;
-      const desiredPitch = targetPitch + pointerY * 0.06 + Math.sin(t * 0.4) * 0.014;
-      camYaw = damp(camYaw, desiredYaw, 3.8, dt);
-      camPitch = damp(camPitch, desiredPitch, 3.8, dt);
-      camDist = damp(camDist, targetDist, 3.4, dt);
+      const desiredPitch = targetPitch + pointerY * 0.06 + Math.sin(t * 0.45) * 0.014;
+      camYaw = damp(camYaw, desiredYaw, 4.2, dt);
+      camPitch = damp(camPitch, desiredPitch, 4.2, dt);
+      camDist = damp(camDist, targetDist, 4.0, dt);
 
       camera.position.set(
         lookTarget.x + Math.sin(camYaw) * Math.cos(camPitch) * camDist,
-        lookTarget.y + Math.sin(camPitch) * camDist + 0.45,
+        lookTarget.y + Math.sin(camPitch) * camDist + 0.35,
         lookTarget.z + Math.cos(camYaw) * Math.cos(camPitch) * camDist
       );
       camera.lookAt(lookTarget);
 
-      // Rich Multi-Stop Filmic Palette per Stage
-      const colPrimary = [midnightBlue, sapphireColor, cosmicViolet, sapphireColor, sapphireColor, platinumColor, emeraldColor, emeraldColor][idx];
-      const colAccent  = [sapphireColor, sapphireColor, sapphireColor, champagneGold, champagneGold, sapphireColor, emeraldColor, champagneGold][idx];
+      // Dynamic 8-stage light intensity arc: quiet & dim in Hearing -> radiant crescendo in Build/Done!
+      const stageCol = isDone ? emeraldColor : isDebug ? emeraldColor : idx === 2 ? violetColor : sapphireColor;
+      const stageColB = isDone ? platinumColor : isDebug ? emeraldColor : idx === 4 ? goldColor : idx === 2 ? sapphireColor : violetColor;
 
-      // Dark Maintenance Dock Lighting (quiet in Hearing -> energized in Build/Done)
-      const wantVortex = [0.02, 0.08, 0.36, 0.48, 0.92, 0.45, 0.52, 0.38][idx];
-      const wantFloor  = [0.08, 0.18, 0.55, 0.68, 0.92, 0.85, 0.92, 1.25][idx];
-      const wantLight  = [1.4,  2.8,  5.5,  6.5,  9.5,  8.5,  9.2,  13.5][idx];
-      const wantBloom  = [0.28, 0.38, 0.56, 0.62, 0.78, 0.72, 0.78, 0.96][idx];
+      const wantAurora = [0.14, 0.28, 0.62, 0.78, 1.05, 0.96, 1.05, 1.32][idx];
+      const wantVortex = [0.04, 0.12, 0.45, 0.58, 0.90, 0.50, 0.58, 0.42][idx];
+      const wantFloor  = [0.10, 0.22, 0.52, 0.68, 0.95, 0.88, 0.95, 1.18][idx];
+      const wantLight  = [1.4,  2.6,  4.8,  6.2,  9.2,  8.5,  9.0,  11.5][idx];
+      const wantBloom  = [0.36, 0.46, 0.64, 0.72, 0.86, 0.80, 0.84, 0.98][idx];
 
-      dockRingMat.emissive.lerp(isDone ? champagneGold : colAccent, 1 - Math.exp(-3.5 * dt));
-      dockRingMat.emissiveIntensity = damp(dockRingMat.emissiveIntensity, [0.55, 1.0, 1.5, 1.8, 2.4, 2.1, 2.5, 3.2][idx], 4.0, dt);
-      dockLightMat.emissiveIntensity = damp(dockLightMat.emissiveIntensity, [0.8, 1.1, 1.5, 1.6, 2.0, 1.8, 1.9, 2.4][idx], 4.0, dt);
+      auroraUniforms.uTime.value = t;
+      auroraUniforms.uColA.value.lerp(stageCol, 1 - Math.exp(-3.5 * dt));
+      auroraUniforms.uColB.value.lerp(stageColB, 1 - Math.exp(-3.5 * dt));
+      auroraUniforms.uIntensity.value = damp(auroraUniforms.uIntensity.value, wantAurora, 4.0, dt);
 
       sparkUniforms.uTime.value = t;
-      sparkUniforms.uColorA.value.lerp(colPrimary, 1 - Math.exp(-3.5 * dt));
-      sparkUniforms.uColorB.value.lerp(colAccent, 1 - Math.exp(-3.5 * dt));
+      sparkUniforms.uColor.value.lerp(isDone ? platinumColor : isDebug ? emeraldColor : idx === 4 ? goldColor : sapphireColor, 1 - Math.exp(-4.0 * dt));
       sparkUniforms.uVortex.value = damp(sparkUniforms.uVortex.value, wantVortex, 3.8, dt);
-      sparkUniforms.uDone.value = damp(sparkUniforms.uDone.value, isDone ? 1.0 : 0.0, 3.2, dt);
 
-      // Stage-Transition Shockwave Ring
-      const shockT = Math.min(stSec * 1.1, 1.0);
-      shockRing.scale.setScalar(0.6 + shockT * 12.0);
-      shockMat.color.copy(colAccent);
-      shockMat.opacity = idx > 0 && stSec < 0.95 ? Math.pow(1.0 - shockT, 1.7) * 0.72 : 0.0;
-      bloomEffect.intensity = damp(bloomEffect.intensity, idx > 0 && stSec < 0.35 ? wantBloom + 0.35 : wantBloom, 5.0, dt);
+      // Stage-Transition Shockwave Ring & Bloom Pulse (subtle in Hearing)
+      const shockT = Math.min(stSec * 1.15, 1.0);
+      shockRing.scale.setScalar(0.6 + shockT * 9.5);
+      shockMat.color.copy(stageCol);
+      shockMat.opacity = idx > 0 && stSec < 0.9 ? Math.pow(1.0 - shockT, 1.8) * 0.68 : 0.0;
+      bloomPass.strength = damp(bloomPass.strength, idx > 0 && stSec < 0.35 ? wantBloom + 0.22 : wantBloom, 5.5, dt);
 
-      // Plaza Floor
+      // Update reflective obsidian floor shader & core light
       floorUniforms.uTime.value = t;
-      floorUniforms.uCoreColor.value.lerp(colPrimary, 1 - Math.exp(-3.8 * dt));
-      floorUniforms.uAccentColor.value.lerp(colAccent, 1 - Math.exp(-3.8 * dt));
-      floorUniforms.uEnergy.value = damp(floorUniforms.uEnergy.value, wantFloor, 4.0, dt);
-      floorUniforms.uRadar.value = damp(floorUniforms.uRadar.value, isExplore ? 1.0 : 0.0, 4.5, dt);
-      floorUniforms.uDone.value = damp(floorUniforms.uDone.value, isDone ? 1.0 : 0.0, 3.5, dt);
+      floorUniforms.uCoreColor.value.lerp(stageCol, 1 - Math.exp(-4 * dt));
+      floorUniforms.uEnergy.value = damp(floorUniforms.uEnergy.value, wantFloor, 4.5, dt);
+      coreLight.color.copy(floorUniforms.uCoreColor.value);
+      coreLight.intensity = damp(coreLight.intensity, wantLight, 4.5, dt);
 
-      coreLight.color.lerp(isDone ? champagneGold : colPrimary, 1 - Math.exp(-4.0 * dt));
-      coreLight.intensity = damp(coreLight.intensity, wantLight, 4.0, dt);
+      // Central Hero Cube Core: quiet single dimly-lit crystal in Hearing -> fused radiant monolith in Done!
+      coreGroup.rotation.y += dt * (isDone ? 0.28 : idx >= 4 ? 0.42 : 0.14);
+      heartMesh.rotation.x = t * (idx === 0 ? 0.25 : 0.6);
+      heartMesh.rotation.y = -t * (idx === 0 ? 0.35 : 0.8);
+      heartMat.emissive.lerp(isDone || isDebug ? emeraldColor : sapphireColor, 1 - Math.exp(-5 * dt));
+      const wantHeartGlow = [0.45, 0.95, 1.5, 1.8, 2.5, 2.2, 2.4, 3.2][idx];
+      heartMat.emissiveIntensity = damp(heartMat.emissiveIntensity, wantHeartGlow + 0.3 * Math.sin(t * 2.4), 5.0, dt);
 
-      // ARTICULATED HUMBLE AI ROBOT -> HEROIC ARMORED MECH!
-      if (idx >= 4) {
-        coreGroup.rotation.y += dt * (isDone ? 0.32 : 0.22);
-      } else {
-        coreGroup.rotation.y = damp(coreGroup.rotation.y, Math.sin(t * 0.42) * 0.22, 3.5, dt);
-      }
-      const wantRobotY = isDone ? coreAnchor.y + 0.36 + Math.sin(t * 1.8) * 0.09 : coreAnchor.y + Math.sin(t * 1.4) * 0.025;
-      coreGroup.position.y = damp(coreGroup.position.y, wantRobotY, 4.0, dt);
+      // In Hearing (0), sub-cubes tuck cleanly inside as 1 quiet central block; expand & lock into matrix from Build->Done
+      const latticeSpread = [0.32, 0.72, 1.05, 1.08, 0.95, 0.95, 0.95, 0.78][idx];
+      const latticeScale  = [0.48, 0.64, 0.76, 0.82, 1.00, 1.00, 1.00, 1.08][idx];
+      const latticeEmiss  = [0.10, 0.22, 0.34, 0.44, 0.78, 0.72, 0.80, 1.05][idx];
+      coreSubCubes.forEach((sc) => {
+        const pulse = 1.0 + (idx === 0 ? 0.015 : 0.04) * Math.sin(t * 2.0 + sc.phase);
+        tmpVec.copy(sc.rest).multiplyScalar(latticeSpread * pulse);
+        sc.group.position.lerp(tmpVec, 1 - Math.exp(-5.0 * dt));
+        const s = damp(sc.group.scale.x, latticeScale, 5.0, dt);
+        sc.group.scale.setScalar(s);
+        sc.mat.emissive.lerp(isDone || isDebug ? emeraldColor : sapphireColor, 1 - Math.exp(-5 * dt));
+        sc.mat.emissiveIntensity = damp(sc.mat.emissiveIntensity, latticeEmiss, 5.0, dt);
+      });
 
-      robotHead.rotation.y = Math.sin(t * 0.85) * (isDone ? 0.12 : 0.24);
-      robotHead.rotation.x = Math.sin(t * 0.55) * 0.06 + (isDone ? -0.07 : 0.03);
-      const armSpread = idx >= 4 ? (isDone ? 0.30 : 0.24) : 0.09;
-      leftArm.rotation.z = damp(leftArm.rotation.z, -armSpread - Math.sin(t * 1.6) * 0.025, 4.0, dt);
-      rightArm.rotation.z = damp(rightArm.rotation.z, armSpread + Math.sin(t * 1.6) * 0.025, 4.0, dt);
+      // Review & Requirements Titanium Gimbal Rings
+      const wantGimbal = idx === 5 ? 0.9 : idx === 1 ? 0.25 : 0.0;
+      gimbalMatA.opacity = damp(gimbalMatA.opacity, wantGimbal, 5.5, dt);
+      gimbalMatB.opacity = damp(gimbalMatB.opacity, wantGimbal * 0.78, 5.5, dt);
+      gimbalA.rotation.x = t * 0.95;
+      gimbalA.rotation.y = t * 0.62;
+      gimbalB.rotation.y = -t * 0.85;
+      gimbalB.rotation.z = t * 0.48;
 
-      const reactorCol = isDone ? champagneGold : isDebug ? emeraldColor : sapphireColor;
-      visorMat.emissive.lerp(reactorCol, 1 - Math.exp(-4.5 * dt));
-      visorMat.emissiveIntensity = damp(visorMat.emissiveIntensity, [0.7, 1.3, 1.8, 2.2, 2.8, 2.6, 3.0, 3.8][idx], 4.5, dt);
-
-      seedMat.emissive.lerp(reactorCol, 1 - Math.exp(-4.5 * dt));
-      const wantSeedGlow = [0.55, 1.2, 2.0, 2.5, 3.6, 3.2, 3.6, 5.2][idx];
-      seedMat.emissiveIntensity = damp(seedMat.emissiveIntensity, wantSeedGlow + 0.35 * Math.sin(t * 2.5), 4.5, dt);
-
-      crystalMat.attenuationColor.lerp(isDone ? emeraldColor : colPrimary, 1 - Math.exp(-4.0 * dt));
-      fresnelUniforms.uColor.value.lerp(isDone ? champagneGold : colAccent, 1 - Math.exp(-4.0 * dt));
-      fresnelUniforms.uPower.value = damp(fresnelUniforms.uPower.value, [0.18, 0.42, 0.68, 0.78, 1.05, 0.92, 1.05, 1.45][idx], 4.5, dt);
-
-      // Gimbal Rings (Requirements & Review)
-      const wantGimbal = idx === 5 ? 0.92 : idx === 1 ? 0.28 : 0.0;
-      gimbalMatA.opacity = damp(gimbalMatA.opacity, wantGimbal, 5.0, dt);
-      gimbalMatB.opacity = damp(gimbalMatB.opacity, wantGimbal * 0.8, 5.0, dt);
-      gimbalA.rotation.x = t * 0.92;
-      gimbalA.rotation.y = t * 0.60;
-      gimbalB.rotation.y = -t * 0.82;
-      gimbalB.rotation.z = t * 0.46;
-
-      // Debug Laser Disc & Anomaly Purge
-      debugDiscMat.opacity = damp(debugDiscMat.opacity, isDebug ? 0.68 : 0.0, 5.5, dt);
-      debugDisc.position.y = Math.sin(t * 2.4) * 1.35;
+      // Debug Volumetric Laser Disc & Crimson -> Emerald Anomaly Purge
+      debugDiscMat.opacity = damp(debugDiscMat.opacity, isDebug ? 0.62 : 0.0, 6.0, dt);
+      debugDisc.position.y = Math.sin(t * 2.4) * 1.18;
       bugNodes.forEach((bn, bi) => {
         if (!isDebug) {
           bn.material.opacity = damp(bn.material.opacity, 0.0, 8.0, dt);
@@ -1842,90 +1375,77 @@
         const isRed = cycle < 0.42;
         bn.material.color.setHex(isRed ? 0xf43f5e : 0x34d399);
         bn.material.emissive.setHex(isRed ? 0xf43f5e : 0x34d399);
-        bn.material.opacity = isRed ? 0.98 : Math.max(0.0, 0.85 - (cycle - 0.42) * 1.6);
-        bn.scale.setScalar(isRed ? 1.0 + Math.sin(t * 15.0) * 0.24 : 0.65);
+        bn.material.opacity = isRed ? 0.96 : Math.max(0.0, 0.85 - (cycle - 0.42) * 1.6);
+        bn.scale.setScalar(isRed ? 1.0 + Math.sin(t * 15.0) * 0.22 : 0.65);
       });
 
-      // Stage 8 (Done): Celestial Light Pillar & Golden Crown Ring!
-      pillarUniforms.uTime.value = t;
-      pillarUniforms.uOpacity.value = damp(pillarUniforms.uOpacity.value, isDone ? 1.0 : 0.0, 3.0, dt);
-      crownMat.opacity = damp(crownMat.opacity, isDone ? 0.92 : 0.0, 3.5, dt);
-      crownRing.scale.setScalar(1.0 + Math.sin(t * 1.8) * 0.03);
-
-      // Animate Weapon/Armor Parts: Deep-Space Discovery -> Flight -> Curation -> Equipping onto the AI Robot!
+      // Animate all Pure Equilateral 3D Cubes (Zero Threads!)
       partModules.forEach((m) => {
-        m.innerPrism.rotation.x = t * 1.1 + m.phase;
-        m.innerPrism.rotation.y = t * 1.4 + m.phase;
-
         let targetPos = m.homePos;
         let targetScale = 1.0;
-        let targetGlassOp = 0.80;
+        let targetGlassOp = 0.86;
         let targetLabelOp = 0.96;
         let targetRotY = m.homeRotY;
-        let bobY = Math.sin(t * 1.4 + m.phase) * 0.06;
+        let bobY = Math.sin(t * 1.5 + m.phase) * 0.045;
 
         if (idx <= 1) {
-          // Hearing & Requirements: ZERO blocks visible! Humble bare-bones AI robot only!
-          targetPos = m.cosmosPos;
-          targetScale = 0.2;
+          // Hearing & Requirements: no floating parts yet (only the quiet central block!)
+          targetPos = m.spawnPos;
+          targetScale = 0.4;
           targetGlassOp = 0.0;
           targetLabelOp = 0.0;
           bobY = 0;
-        } else if (isExplore) {
-          // Explore: Ignite far out in the cosmos (discovery flare!) -> sweep into the Plaza!
-          const discovered = stSec > m.discoverAt;
-          const flyingIn = stSec > m.flyAt;
-          targetPos = flyingIn ? m.homePos : m.cosmosPos;
-          targetScale = flyingIn ? 1.0 : discovered ? 0.85 : 0.15;
-          targetGlassOp = discovered ? 0.82 : 0.0;
-          targetLabelOp = flyingIn ? 0.96 : discovered ? 0.7 : 0.0;
-          m.innerMat.emissive.setHex(m.catColor);
-          m.innerMat.emissiveIntensity = !flyingIn && discovered ? 4.2 : 2.2;
+        } else if (idx === 2) {
+          // Explore: equilateral cubes fly in cleanly from deep back into space
+          const arrived = stSec > m.order;
+          targetPos = arrived ? m.homePos : m.spawnPos;
+          targetScale = arrived ? 1.0 : 0.35;
+          targetGlassOp = arrived ? 0.86 : 0.0;
+          targetLabelOp = arrived ? 0.96 : 0.0;
+          m.barMat.emissiveIntensity = arrived ? 2.0 : 0.1;
         } else if (idx === 3) {
-          // Plan: Adopted equipment shines warm champagne-gold & steps forward; unused stay back
+          // Plan: adopted cubes glow & float forward; unused stay dimmed behind
           targetPos = m.planPos;
           targetScale = m.keep ? 1.06 : 0.88;
-          targetGlassOp = m.keep ? 0.88 : 0.28;
-          targetLabelOp = m.keep ? 1.0 : 0.44;
-          m.innerMat.emissive.lerp(m.keep ? champagneGold : midnightBlue, 1 - Math.exp(-5 * dt));
-          m.innerMat.emissiveIntensity = m.keep ? 3.0 : 0.05;
+          targetGlassOp = m.keep ? 0.92 : 0.28;
+          targetLabelOp = m.keep ? 1.0 : 0.42;
+          m.barMat.emissiveIntensity = m.keep ? 2.6 : 0.04;
         } else {
           // Build (4) / Review (5) / Debug (6) / Done (7):
-          // Adopted weapon/armor parts snap onto the AI Robot's hardpoints (shoulders, chest, arms, wings, head, legs)!
+          // Adopted cubes dock directly onto the central cube; unused cubes stay quietly in the back!
           if (m.keep) {
-            const tighten = isDone ? 0.95 : 1.0;
+            const tighten = isDone ? 0.82 : 1.0;
             const rotOff = m.slotOffset.clone().multiplyScalar(tighten).applyAxisAngle(yAxis, coreGroup.rotation.y);
-            targetPos = coreGroup.position.clone().add(rotOff);
-            targetScale = isDone ? 0.50 : 0.48;
-            targetGlassOp = 0.90;
-            targetLabelOp = isDone ? 0.78 : 0.92;
+            targetPos = coreAnchor.clone().add(rotOff);
+            targetScale = isDone ? 0.76 : 0.72;
+            targetGlassOp = 0.94;
+            targetLabelOp = isDone ? 0.82 : 0.94;
             targetRotY = coreGroup.rotation.y;
-            bobY = 0;
-            m.innerMat.emissive.lerp(isDone ? champagneGold : isDebug ? emeraldColor : sapphireColor, 1 - Math.exp(-4.5 * dt));
-            m.innerMat.emissiveIntensity = isDone ? 3.6 : 2.4;
+            bobY = isDone ? Math.sin(t * 1.4) * 0.02 : Math.sin(t * 2.2 + m.phase) * 0.02;
+            m.barMat.emissiveIntensity = isDone ? 3.0 : idx === 6 ? 2.5 : 2.2;
           } else {
             targetPos = m.homePos;
-            targetScale = 0.84;
-            targetGlassOp = isDone ? 0.16 : 0.28;
-            targetLabelOp = isDone ? 0.30 : 0.50;
+            targetScale = 0.9;
+            targetGlassOp = isDone ? 0.22 : 0.34;
+            targetLabelOp = isDone ? 0.36 : 0.56;
             targetRotY = m.homeRotY;
-            bobY = Math.sin(t * 1.0 + m.phase) * 0.02;
-            m.innerMat.emissiveIntensity = 0.03;
+            bobY = Math.sin(t * 1.1 + m.phase) * 0.015;
+            m.barMat.emissiveIntensity = 0.04;
           }
         }
 
-        const posLambda = isExplore ? 3.2 : idx === 4 || isDone ? 4.4 : 5.5;
+        const posLambda = idx === 4 || isDone ? 4.4 : 6.2;
         tmpVec.copy(targetPos);
         tmpVec.y += bobY;
         m.group.position.lerp(tmpVec, 1 - Math.exp(-posLambda * dt));
 
-        const s = damp(m.group.scale.x, targetScale, 5.5, dt);
+        const s = damp(m.group.scale.x, targetScale, 6.0, dt);
         m.group.scale.setScalar(s);
-        m.group.rotation.y = damp(m.group.rotation.y, targetRotY, 5.5, dt);
-        m.glassMat.opacity = damp(m.glassMat.opacity, targetGlassOp, 5.5, dt);
-        m.innerMat.opacity = damp(m.innerMat.opacity, targetGlassOp, 5.5, dt);
-        if (m.edgeMat) m.edgeMat.opacity = damp(m.edgeMat.opacity, targetGlassOp * 0.85, 5.5, dt);
-        m.labelMat.opacity = damp(m.labelMat.opacity, targetLabelOp, 5.5, dt);
+        m.group.rotation.y = damp(m.group.rotation.y, targetRotY, 6.0, dt);
+        m.glassMat.opacity = damp(m.glassMat.opacity, targetGlassOp, 6.0, dt);
+        m.barMat.opacity = damp(m.barMat.opacity, targetGlassOp, 6.0, dt);
+        m.edgeMat.opacity = damp(m.edgeMat.opacity, targetGlassOp * 0.85, 6.0, dt);
+        m.labelMat.opacity = damp(m.labelMat.opacity, targetLabelOp, 6.0, dt);
       });
 
       composer.render();
@@ -2076,12 +1596,9 @@
           model: (localStorage.getItem("agente_ai_model") || defaultModel).trim(),
           key: (localStorage.getItem("agente_ai_key") || "").trim(),
           gdriveClientId: (localStorage.getItem("agente_gdrive_client_id") || "").trim(),
-          visualEngine: localStorage.getItem("agente_visual_engine") || "builtin",
-          visualSrc: (localStorage.getItem("agente_visual_src") || "").trim(),
-          riveStateMachine: (localStorage.getItem("agente_rive_sm") || "").trim(),
         };
       } catch (_) {
-        return { provider: "gemini", baseUrl: "", model: "gemini-4-neon", key: "", gdriveClientId: "", visualEngine: "builtin", visualSrc: "", riveStateMachine: "" };
+        return { provider: "gemini", baseUrl: "", model: "gemini-4-neon", key: "", gdriveClientId: "" };
       }
     }
 
@@ -2335,33 +1852,10 @@
     const aiBaseUrlEl = document.getElementById("aiBaseUrl");
     const gdriveClientIdEl = document.getElementById("gdriveClientId");
     const customUrlWrap = document.getElementById("customUrlWrap");
-    const visualEngineEl = document.getElementById("visualEngine");
-    const visualSrcEl = document.getElementById("visualSrc");
-    const visualSrcWrap = document.getElementById("visualSrcWrap");
-    const visualSrcLabel = document.getElementById("visualSrcLabel");
-    const riveSmWrap = document.getElementById("riveSmWrap");
-    const riveStateMachineEl = document.getElementById("riveStateMachine");
 
     function syncCustomUrlVisibility() {
       customUrlWrap.style.display = aiProviderEl.value === "custom" ? "block" : "none";
     }
-
-    function syncVisualEngineVisibility() {
-      const eng = visualEngineEl.value;
-      visualSrcWrap.style.display = eng === "builtin" ? "none" : "block";
-      riveSmWrap.style.display = eng === "rive" ? "block" : "none";
-      if (eng === "unicorn") {
-        visualSrcLabel.textContent = "Unicorn Studio プロジェクトID または JSON URL";
-        visualSrcEl.placeholder = "例: AbCdEf123456 または https://.../scene.json";
-      } else if (eng === "spline") {
-        visualSrcLabel.textContent = "Spline URL（.splinecode または my.spline.design）";
-        visualSrcEl.placeholder = "例: https://prod.spline.design/.../scene.splinecode";
-      } else if (eng === "rive") {
-        visualSrcLabel.textContent = "Rive アニメーションURL（.riv）";
-        visualSrcEl.placeholder = "例: https://.../robot.riv";
-      }
-    }
-    visualEngineEl.addEventListener("change", syncVisualEngineVisibility);
 
     async function fetchGeminiModels(apiKey, silent = false) {
       if (!apiKey || aiProviderEl.value !== "gemini") return;
@@ -2405,17 +1899,13 @@
     });
 
     function openKeyModal(focusDrive = false) {
-      const { provider, baseUrl, model, key, gdriveClientId, visualEngine, visualSrc, riveStateMachine } = getSavedKey();
+      const { provider, baseUrl, model, key, gdriveClientId } = getSavedKey();
       aiProviderEl.value = provider;
       aiBaseUrlEl.value = baseUrl;
       if ([...aiModelEl.options].some((o) => o.value === model)) aiModelEl.value = model;
       document.getElementById("aiApiKey").value = key;
       gdriveClientIdEl.value = gdriveClientId;
-      visualEngineEl.value = visualEngine;
-      visualSrcEl.value = visualSrc;
-      riveStateMachineEl.value = riveStateMachine;
       syncCustomUrlVisibility();
-      syncVisualEngineVisibility();
       keyModal.classList.add("open");
       if (provider === "gemini" && key) fetchGeminiModels(key, true);
       if (focusDrive) setTimeout(() => gdriveClientIdEl.focus(), 60);
@@ -2430,15 +1920,10 @@
         localStorage.setItem("agente_ai_model", aiModelEl.value.trim());
         localStorage.setItem("agente_ai_key", document.getElementById("aiApiKey").value.trim());
         localStorage.setItem("agente_gdrive_client_id", gdriveClientIdEl.value.trim());
-        localStorage.setItem("agente_visual_engine", visualEngineEl.value);
-        localStorage.setItem("agente_visual_src", visualSrcEl.value.trim());
-        localStorage.setItem("agente_rive_sm", riveStateMachineEl.value.trim());
       } catch (_) {}
       refreshKeyBadge();
-      mountExternalVisualEngine();
       keyModal.classList.remove("open");
-      const engLabel = visualEngineEl.options[visualEngineEl.selectedIndex]?.textContent || "内蔵3D";
-      addMsg("ai", `${aiModelEl.value.trim() || "モデル"} / 映像エンジン（${engLabel}）の設定を保存しました。`);
+      addMsg("ai", `${aiModelEl.value.trim() || "モデル"} の設定を保存しました。`);
     });
     document.getElementById("btnClearKey").addEventListener("click", () => {
       try {
@@ -2453,7 +1938,6 @@
     });
 
     refreshKeyBadge();
-    mountExternalVisualEngine();
     {
       const saved = getSavedKey();
       if (saved.provider === "gemini" && saved.key) fetchGeminiModels(saved.key, true);
@@ -2746,7 +2230,7 @@
     addMsg(
       "ai",
       "こんにちは。作りたい仕組みや困りごとを教えてください。\nチャットで会話しながら「ヒアリング → 要件定義 → 探索 → 計画 → 構築 → レビュー → デバッグ → 完成」の8工程を順に進めます。",
-      "上の8工程ボタンや右下の「▶ 全8工程デモ」で、素体のAIロボがパーツを装備して完成体へ組み上がる流れを確認できます（⚙設定から Unicorn Studio / Spline / Rive へ切替可）。"
+      "上の8工程ボタンや右下の「▶ 全8工程デモ」で、静かな1ブロックから完成体へ組み上がる流れを確認できます。"
     );
   </script>
 </body>
