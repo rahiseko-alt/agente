@@ -4,7 +4,11 @@ on:
   push:
     branches: ["main"]
     paths:
-      - "tools/live-monitor/index.html"
+      - "tools/live-monitor/**"
+      - "AGENTS.md"
+      - "CONTEXT.md"
+      - "skills/**"
+      - "docs/lessons/**"
       - ".github/workflows/pages.yml"
   workflow_dispatch:
 
@@ -30,8 +34,10 @@ jobs:
         uses: actions/configure-pages@v5
       - name: Prepare static site
         run: |
+          python3 tools/live-monitor/build_brain.py
           mkdir -p _site
           cp tools/live-monitor/index.html _site/index.html
+          cp tools/live-monitor/agente-brain.json _site/agente-brain.json
       - name: Upload artifact
         uses: actions/upload-pages-artifact@v3
         with:

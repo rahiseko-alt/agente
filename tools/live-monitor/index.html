@@ -4,6 +4,14 @@
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <title>AGENTE STUDIO // 7-STAGE 3D WORKBENCH</title>
+  <script type="importmap">
+  {
+    "imports": {
+      "three": "https://cdn.jsdelivr.net/npm/three@0.170.0/build/three.module.js",
+      "three/addons/": "https://cdn.jsdelivr.net/npm/three@0.170.0/examples/jsm/"
+    }
+  }
+  </script>
   <script src="https://accounts.google.com/gsi/client" async defer></script>
   <style>
     :root {
@@ -596,12 +604,17 @@
   </div>
 
   <script type="module">
-    import * as THREE from "https://esm.sh/three@0.170.0";
+    import * as THREE from "three";
+    import { RoomEnvironment } from "three/addons/environments/RoomEnvironment.js";
+    import { RoundedBoxGeometry } from "three/addons/geometries/RoundedBoxGeometry.js";
+    import { EffectComposer } from "three/addons/postprocessing/EffectComposer.js";
+    import { RenderPass } from "three/addons/postprocessing/RenderPass.js";
+    import { UnrealBloomPass } from "three/addons/postprocessing/UnrealBloomPass.js";
+    import { OutputPass } from "three/addons/postprocessing/OutputPass.js";
 
     // =========================================================================
     // 1. 7-STAGE DEFINITIONS (ヒアリング → 要件定義 → 探索 → 計画 → 構築 → レビュー → デバッグ)
     // =========================================================================
-    const STAGE_ORDER = ["hearing", "requirements", "explore", "plan", "build", "review", "debug"];
     const STAGE_META = {
       hearing:      { idx: 0, badge: "1. ヒアリング", title: "1. ヒアリング", sub: "作りたい仕組み・困りごとを白紙で伺っています" },
       requirements: { idx: 1, badge: "2. 要件定義",   title: "2. 要件定義",   sub: "導入条件・範囲・決定的処理とAIの境界を確定しています" },
@@ -613,10 +626,10 @@
     };
 
     const CATEGORIES = [
-      { key: "oss",   label: "OSS",        color: 0x38bdf8, x: -4.2 },
-      { key: "skill", label: "スキル",     color: 0x60a5fa, x: -1.4 },
-      { key: "lib",   label: "ライブラリ", color: 0x818cf8, x:  1.4 },
-      { key: "mcp",   label: "MCP",        color: 0x22d3ee, x:  4.2 },
+      { key: "oss",   label: "OSS",        glyph: "◈", hex: "#38bdf8", color: 0x38bdf8, x: -4.35 },
+      { key: "skill", label: "スキル",     glyph: "✦", hex: "#60a5fa", color: 0x60a5fa, x: -1.45 },
+      { key: "lib",   label: "ライブラリ", glyph: "⬢", hex: "#818cf8", color: 0x818cf8, x:  1.45 },
+      { key: "mcp",   label: "MCP",        glyph: "◎", hex: "#22d3ee", color: 0x22d3ee, x:  4.35 },
     ];
 
     const DEFAULT_PARTS = {
@@ -647,286 +660,466 @@
     };
 
     // =========================================================================
-    // 2. THREE.JS 3D MONOLITH STUDIO SCENE (Design F: 4 Glass Columns -> Central Core)
+    // 2. CINEMA-GRADE THREE.JS HDR BLOOM + PMREM STUDIO ENGINE (60FPS SILKY)
     // =========================================================================
     const container = document.getElementById("stage3d");
     const scene = new THREE.Scene();
-    scene.fog = new THREE.FogExp2(0x05070c, 0.032);
+    scene.fog = new THREE.FogExp2(0x04060b, 0.026);
 
-    const camera = new THREE.PerspectiveCamera(40, window.innerWidth / window.innerHeight, 0.1, 100);
-    // Offset lookAt slightly left so the 3D gallery sits centered in the right 68% viewport
-    const baseCamPos = new THREE.Vector3(-1.3, 4.1, 13.8);
-    const baseLookAt = new THREE.Vector3(-1.6, 0.45, 0);
-    camera.position.copy(baseCamPos);
-    camera.lookAt(baseLookAt);
+    const camera = new THREE.PerspectiveCamera(38, window.innerWidth / window.innerHeight, 0.1, 120);
+    const lookTarget = new THREE.Vector3(-1.55, 0.35, 0.25);
 
-    const renderer = new THREE.WebGLRenderer({ antialias: true, alpha: true, powerPreference: "high-performance" });
-    renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 2));
+    const renderer = new THREE.WebGLRenderer({
+      antialias: true,
+      powerPreference: "high-performance",
+      stencil: false,
+    });
+    renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 1.75));
     renderer.setSize(window.innerWidth, window.innerHeight);
     renderer.toneMapping = THREE.ACESFilmicToneMapping;
-    renderer.toneMappingExposure = 1.18;
+    renderer.toneMappingExposure = 1.15;
     container.appendChild(renderer.domElement);
 
-    // Lighting: volumetric sapphire-platinum studio rig
-    scene.add(new THREE.AmbientLight(0x94a3b8, 0.55));
-    const keyLight = new THREE.DirectionalLight(0xe0f2fe, 1.35);
-    keyLight.position.set(4, 10, 8);
-    scene.add(keyLight);
-    const rimLight = new THREE.PointLight(0x38bdf8, 3.6, 26);
-    rimLight.position.set(0, -0.8, 3.5);
-    scene.add(rimLight);
-    const topGlow = new THREE.PointLight(0x60a5fa, 2.2, 22);
-    topGlow.position.set(0, 6.2, -1.5);
-    scene.add(topGlow);
-    const debugLight = new THREE.PointLight(0x34d399, 0.0, 18);
-    debugLight.position.set(0, -1.6, 3.2);
-    scene.add(debugLight);
+    // Studio HDRI Reflection Environment (makes beveled glass & titanium gleam!)
+    const pmrem = new THREE.PMREMGenerator(renderer);
+    const envTex = pmrem.fromScene(new RoomEnvironment(), 0.04).texture;
+    scene.environment = envTex;
+    scene.environmentIntensity = 0.65;
 
-    // Subtle reflective obsidian floor & radial studio grid
-    const floorGeo = new THREE.PlaneGeometry(44, 44);
-    const floorMat = new THREE.MeshStandardMaterial({
-      color: 0x050810,
-      metalness: 0.72,
-      roughness: 0.28,
-    });
-    const floor = new THREE.Mesh(floorGeo, floorMat);
-    floor.rotation.x = -Math.PI / 2;
-    floor.position.y = -3.1;
-    scene.add(floor);
-
-    const gridHelper = new THREE.GridHelper(32, 32, 0x1e3a5f, 0x0d172a);
-    gridHelper.position.y = -3.08;
-    gridHelper.material.transparent = true;
-    gridHelper.material.opacity = 0.36;
-    scene.add(gridHelper);
-
-    // Subtle floating atmospheric dust particles
-    const dustCount = 120;
-    const dustPos = new Float32Array(dustCount * 3);
-    for (let i = 0; i < dustCount; i++) {
-      dustPos[i * 3] = (Math.random() - 0.5) * 20;
-      dustPos[i * 3 + 1] = Math.random() * 9 - 2.8;
-      dustPos[i * 3 + 2] = (Math.random() - 0.5) * 14;
-    }
-    const dustGeo = new THREE.BufferGeometry();
-    dustGeo.setAttribute("position", new THREE.BufferAttribute(dustPos, 3));
-    const dustPts = new THREE.Points(
-      dustGeo,
-      new THREE.PointsMaterial({ color: 0x7dd3fc, size: 0.045, transparent: true, opacity: 0.42 })
+    // Selective HDR UnrealBloom Post-Processing
+    const composer = new EffectComposer(renderer);
+    composer.addPass(new RenderPass(scene, camera));
+    const bloomPass = new UnrealBloomPass(
+      new THREE.Vector2(window.innerWidth, window.innerHeight),
+      0.68, // luminous volumetric glow without washing out labels
+      0.52,
+      0.55
     );
-    scene.add(dustPts);
+    composer.addPass(bloomPass);
+    composer.addPass(new OutputPass());
 
-    // World root shifted slightly right to balance left chat panel
+    // Sculpted 3-Point + Volumetric Core Lighting
+    scene.add(new THREE.AmbientLight(0x94a3b8, 0.28));
+    const keyLight = new THREE.DirectionalLight(0xe0f2fe, 1.8);
+    keyLight.position.set(6, 12, 9);
+    scene.add(keyLight);
+    const fillLight = new THREE.DirectionalLight(0x3b82f6, 0.85);
+    fillLight.position.set(-8, 5, -6);
+    scene.add(fillLight);
+
+    const coreLight = new THREE.PointLight(0x38bdf8, 6.5, 22, 1.6);
+    coreLight.position.set(0.35, -1.4, 2.5);
+    scene.add(coreLight);
+
+    // Custom GLSL Reflective Obsidian Floor with Volumetric Glow Pool & Energy Ripples
+    const floorUniforms = {
+      uTime: { value: 0 },
+      uCoreColor: { value: new THREE.Color(0x38bdf8) },
+      uEnergy: { value: 0.45 },
+    };
+    const floorMat = new THREE.ShaderMaterial({
+      uniforms: floorUniforms,
+      transparent: true,
+      depthWrite: false,
+      vertexShader: `
+        varying vec3 vWorld;
+        void main() {
+          vec4 wp = modelMatrix * vec4(position, 1.0);
+          vWorld = wp.xyz;
+          gl_Position = projectionMatrix * viewMatrix * wp;
+        }
+      `,
+      fragmentShader: `
+        uniform float uTime;
+        uniform vec3 uCoreColor;
+        uniform float uEnergy;
+        varying vec3 vWorld;
+        void main() {
+          vec2 p = vWorld.xz - vec2(0.35, 2.4);
+          float dist = length(p);
+
+          // Crisp fading perspective micro-grid
+          vec2 g = abs(fract(vWorld.xz * 0.75 - 0.5) - 0.5) / fwidth(vWorld.xz * 0.75);
+          float line = 1.0 - min(min(g.x, g.y), 1.0);
+          float gridFade = exp(-dist * 0.14);
+
+          // Volumetric radial reflection pool under the central crystal core
+          float pool = exp(-dist * 0.42) * (0.45 + 0.55 * uEnergy);
+          float ripple = exp(-abs(dist - mod(uTime * 1.35, 7.5)) * 4.5) * exp(-dist * 0.25) * uEnergy;
+          float haloRing = exp(-abs(dist - 2.15) * 14.0) * (0.35 + 0.45 * uEnergy);
+
+          vec3 col = vec3(0.012, 0.018, 0.032);
+          col += uCoreColor * line * gridFade * 0.22;
+          col += uCoreColor * (pool * 0.42 + ripple * 0.35 + haloRing * 0.65);
+
+          float alpha = clamp(gridFade * 0.85 + pool * 0.9, 0.0, 0.96);
+          gl_FragColor = vec4(col, alpha);
+        }
+      `,
+    });
+    const floorMesh = new THREE.Mesh(new THREE.PlaneGeometry(52, 52), floorMat);
+    floorMesh.rotation.x = -Math.PI / 2;
+    floorMesh.position.y = -3.12;
+    scene.add(floorMesh);
+
+    // Volumetric Deep-Space Aurora & God-Ray GLSL Dome (living atmospheric lighting!)
+    const auroraUniforms = {
+      uTime: { value: 0 },
+      uColA: { value: new THREE.Color(0x0c4a6e) },
+      uColB: { value: new THREE.Color(0x38bdf8) },
+      uIntensity: { value: 0.72 },
+    };
+    const auroraMat = new THREE.ShaderMaterial({
+      uniforms: auroraUniforms,
+      side: THREE.BackSide,
+      depthWrite: false,
+      vertexShader: `
+        varying vec3 vDir;
+        void main() {
+          vDir = normalize(position);
+          gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0);
+        }
+      `,
+      fragmentShader: `
+        uniform float uTime;
+        uniform vec3 uColA;
+        uniform vec3 uColB;
+        uniform float uIntensity;
+        varying vec3 vDir;
+        float hash(vec2 p){ return fract(sin(dot(p, vec2(127.1, 311.7))) * 43758.5453); }
+        float noise(vec2 p){
+          vec2 i = floor(p), f = fract(p);
+          f = f * f * (3.0 - 2.0 * f);
+          return mix(mix(hash(i), hash(i+vec2(1,0)), f.x), mix(hash(i+vec2(0,1)), hash(i+vec2(1,1)), f.x), f.y);
+        }
+        float fbm(vec2 p){
+          float v = 0.0, a = 0.5;
+          for(int i=0;i<4;i++){ v += a * noise(p); p = p * 2.05 + vec2(0.13, -0.17); a *= 0.5; }
+          return v;
+        }
+        void main() {
+          vec3 d = normalize(vDir);
+          float angle = atan(d.x, -d.z);
+          float elev = d.y;
+          vec2 uv = vec2(angle * 1.4, elev * 2.8);
+          float n1 = fbm(uv + vec2(uTime * 0.08, -uTime * 0.05));
+          float n2 = fbm(uv * 1.8 - vec2(uTime * 0.12, uTime * 0.06) + n1 * 1.2);
+          float ribbon = smoothstep(0.32, 0.82, n2) * exp(-abs(elev - 0.12) * 3.2);
+          float rays = pow(0.5 + 0.5 * sin(angle * 7.0 + uTime * 0.35 + n1 * 2.5), 4.0) * exp(-abs(elev) * 2.6);
+          vec3 col = vec3(0.015, 0.022, 0.042);
+          col += mix(uColA, uColB, n1) * (ribbon * 0.72 + rays * 0.42) * uIntensity;
+          gl_FragColor = vec4(col, 1.0);
+        }
+      `,
+    });
+    scene.add(new THREE.Mesh(new THREE.SphereGeometry(48, 32, 24), auroraMat));
+
+    // GPU-Driven 650-Particle Kinetic Vortex & Ambient Energy Streamers (zero CPU overhead -> 60fps!)
+    const sparkCount = 650;
+    const sparkSeed = new Float32Array(sparkCount * 3);
+    for (let i = 0; i < sparkCount; i++) {
+      sparkSeed[i * 3]     = Math.random();                  // angle phase
+      sparkSeed[i * 3 + 1] = Math.random();                  // height/life phase
+      sparkSeed[i * 3 + 2] = 0.4 + Math.random() * 1.6;      // radius factor
+    }
+    const sparkGeo = new THREE.BufferGeometry();
+    sparkGeo.setAttribute("position", new THREE.BufferAttribute(sparkSeed, 3));
+    const sparkUniforms = {
+      uTime: { value: 0 },
+      uVortex: { value: 0.25 },
+      uColor: { value: new THREE.Color(0x7dd3fc) },
+    };
+    const sparkMat = new THREE.ShaderMaterial({
+      uniforms: sparkUniforms,
+      transparent: true,
+      depthWrite: false,
+      blending: THREE.AdditiveBlending,
+      vertexShader: `
+        uniform float uTime;
+        uniform float uVortex;
+        varying float vAlpha;
+        void main() {
+          float a0 = position.x * 6.283185;
+          float life = fract(position.y + uTime * (0.08 + uVortex * 0.22));
+          float r = mix(position.z * 5.2, 0.8 + position.z * 1.4, uVortex * life);
+          float ang = a0 + uTime * (0.18 + uVortex * 1.15) + life * uVortex * 3.8;
+          vec3 p = vec3(
+            0.35 + cos(ang) * r,
+            mix(-3.0, 4.6, life) - uVortex * 1.3 * life,
+            mix(0.4, 2.4, uVortex) + sin(ang) * r * 0.72
+          );
+          vec4 mv = modelViewMatrix * vec4(p, 1.0);
+          gl_Position = projectionMatrix * mv;
+          gl_PointSize = (16.0 + 18.0 * uVortex) * (1.0 / max(1.0, -mv.z));
+          vAlpha = sin(life * 3.14159) * (0.35 + 0.65 * uVortex);
+        }
+      `,
+      fragmentShader: `
+        uniform vec3 uColor;
+        varying float vAlpha;
+        void main() {
+          float d = length(gl_PointCoord - 0.5);
+          float glow = exp(-d * d * 18.0);
+          gl_FragColor = vec4(uColor * 1.4, glow * vAlpha);
+        }
+      `,
+    });
+    scene.add(new THREE.Points(sparkGeo, sparkMat));
+
+    // Stage-Transition Floor Shockwave Ring
+    const shockMat = new THREE.MeshBasicMaterial({
+      color: 0x7dd3fc,
+      transparent: true,
+      opacity: 0.0,
+      side: THREE.DoubleSide,
+      blending: THREE.AdditiveBlending,
+      depthWrite: false,
+    });
+    const shockRing = new THREE.Mesh(new THREE.RingGeometry(0.92, 1.0, 64), shockMat);
+    shockRing.rotation.x = -Math.PI / 2;
+    shockRing.position.set(0.35, -3.09, 2.4);
+    scene.add(shockRing);
+
     const studioRoot = new THREE.Group();
     studioRoot.position.set(0.35, 0.0, 0.0);
     scene.add(studioRoot);
 
-    // Helper: crisp canvas texture for 3D labels
-    function makeLabelTexture(text, subText = "", accentHex = "#7dd3fc", isHeader = false) {
+    // High-DPI Crisp Canvas Textures (1024x384 for sharp retina labels)
+    function makeLabelTexture(text, subText = "", glyph = "◈", accentHex = "#38bdf8", keep = true, isHeader = false) {
       const c = document.createElement("canvas");
-      c.width = 512;
-      c.height = isHeader ? 128 : 192;
+      c.width = isHeader ? 512 : 1024;
+      c.height = isHeader ? 128 : 384;
       const ctx = c.getContext("2d");
       ctx.clearRect(0, 0, c.width, c.height);
 
       if (isHeader) {
-        ctx.font = "700 44px 'Inter', 'Yu Gothic UI', sans-serif";
-        ctx.fillStyle = "#e2e8f0";
+        ctx.font = "700 48px 'Inter', 'Yu Gothic UI', sans-serif";
+        ctx.fillStyle = "#f1f5f9";
         ctx.textAlign = "center";
         ctx.textBaseline = "middle";
         ctx.fillText(text, c.width / 2, c.height / 2);
       } else {
-        // Glass face sheen
+        // Subtle top-down frosted glass sheen
         const g = ctx.createLinearGradient(0, 0, c.width, c.height);
-        g.addColorStop(0, "rgba(56, 189, 248, 0.16)");
-        g.addColorStop(1, "rgba(15, 23, 42, 0.35)");
+        g.addColorStop(0, keep ? "rgba(56, 189, 248, 0.22)" : "rgba(30, 41, 59, 0.25)");
+        g.addColorStop(0.5, "rgba(10, 18, 36, 0.42)");
+        g.addColorStop(1, keep ? "rgba(56, 189, 248, 0.08)" : "rgba(15, 23, 42, 0.3)");
         ctx.fillStyle = g;
         ctx.fillRect(0, 0, c.width, c.height);
 
-        // Subtle inner border
-        ctx.strokeStyle = "rgba(186, 230, 253, 0.38)";
-        ctx.lineWidth = 4;
-        ctx.strokeRect(8, 8, c.width - 16, c.height - 16);
+        // Top specular rim highlight
+        const topRim = ctx.createLinearGradient(0, 0, c.width, 0);
+        topRim.addColorStop(0, "rgba(255,255,255,0.02)");
+        topRim.addColorStop(0.5, keep ? "rgba(186,230,253,0.65)" : "rgba(148,163,184,0.18)");
+        topRim.addColorStop(1, "rgba(255,255,255,0.02)");
+        ctx.fillStyle = topRim;
+        ctx.fillRect(24, 10, c.width - 48, 5);
 
-        // Status indicator dot
+        // Icon badge circle
         ctx.beginPath();
-        ctx.arc(46, c.height / 2, 11, 0, Math.PI * 2);
-        ctx.fillStyle = accentHex;
+        ctx.roundRect(52, 112, 148, 160, 28);
+        ctx.fillStyle = keep ? "rgba(56, 189, 248, 0.16)" : "rgba(51, 65, 85, 0.25)";
         ctx.fill();
+        ctx.strokeStyle = keep ? accentHex : "rgba(100, 116, 139, 0.45)";
+        ctx.lineWidth = 4;
+        ctx.stroke();
 
-        // Part name
-        ctx.font = "700 44px 'Inter', 'Yu Gothic UI', sans-serif";
-        ctx.fillStyle = "#f8fafc";
+        ctx.font = "700 72px 'Inter', sans-serif";
+        ctx.fillStyle = keep ? accentHex : "#64748b";
+        ctx.textAlign = "center";
+        ctx.textBaseline = "middle";
+        ctx.fillText(glyph, 126, 194);
+
+        // Main part title
+        ctx.font = "700 78px 'Inter', 'Yu Gothic UI', sans-serif";
+        ctx.fillStyle = keep ? "#f8fafc" : "#94a3b8";
         ctx.textAlign = "left";
         ctx.textBaseline = "middle";
-        const trimmed = text.length > 14 ? text.slice(0, 13) + "…" : text;
-        ctx.fillText(trimmed, 76, subText ? c.height / 2 - 14 : c.height / 2);
+        const trimmed = text.length > 13 ? text.slice(0, 12) + "…" : text;
+        ctx.fillText(trimmed, 240, 162);
 
-        if (subText) {
-          ctx.font = "600 22px 'Inter', 'Yu Gothic UI', sans-serif";
-          ctx.fillStyle = "rgba(148, 163, 184, 0.9)";
-          ctx.fillText(subText, 76, c.height / 2 + 28);
-        }
+        // Sub-label / status pill
+        ctx.font = "600 40px 'Inter', 'Yu Gothic UI', sans-serif";
+        ctx.fillStyle = keep ? "#7dd3fc" : "#64748b";
+        ctx.fillText(subText, 240, 248);
       }
       const tex = new THREE.CanvasTexture(c);
-      tex.anisotropy = 4;
+      tex.anisotropy = Math.min(8, renderer.capabilities.getMaxAnisotropy());
       tex.colorSpace = THREE.SRGBColorSpace;
       return tex;
     }
 
-    // Build 4 Categorized Glass Columns (Design F)
+    // 4 Floating Curved Architectural Glass Columns
     const columnsGroup = new THREE.Group();
     studioRoot.add(columnsGroup);
+    const columnFrames = [];
 
-    const columnBackplates = [];
+    const colPlateGeo = new RoundedBoxGeometry(2.45, 4.95, 0.06, 3, 0.08);
+    const colEdgeGeo = new THREE.EdgesGeometry(new THREE.BoxGeometry(2.44, 4.94, 0.06));
+
     CATEGORIES.forEach((cat) => {
       const colGrp = new THREE.Group();
-      const curveZ = -2.2 + Math.abs(cat.x) * 0.14;
-      colGrp.position.set(cat.x, 1.85, curveZ);
-      colGrp.rotation.y = -cat.x * 0.055;
+      const curveZ = -2.35 + Math.abs(cat.x) * 0.16;
+      colGrp.position.set(cat.x, 1.95, curveZ);
+      colGrp.rotation.y = -cat.x * 0.065;
 
-      // Frosted obsidian glass vertical frame
-      const plateGeo = new THREE.PlaneGeometry(2.35, 4.75);
       const plateMat = new THREE.MeshPhysicalMaterial({
-        color: 0x0b1326,
+        color: 0x070d1c,
         metalness: 0.2,
-        roughness: 0.35,
+        roughness: 0.15,
+        clearcoat: 1.0,
+        clearcoatRoughness: 0.12,
         transparent: true,
-        opacity: 0.34,
-        side: THREE.DoubleSide,
+        opacity: 0.28,
       });
-      const plate = new THREE.Mesh(plateGeo, plateMat);
-      colGrp.add(plate);
+      colGrp.add(new THREE.Mesh(colPlateGeo, plateMat));
 
-      const edges = new THREE.LineSegments(
-        new THREE.EdgesGeometry(plateGeo),
-        new THREE.LineBasicMaterial({ color: cat.color, transparent: true, opacity: 0.28 })
-      );
-      colGrp.add(edges);
+      const edgeMat = new THREE.LineBasicMaterial({ color: cat.color, transparent: true, opacity: 0.22 });
+      colGrp.add(new THREE.LineSegments(colEdgeGeo, edgeMat));
 
-      // Category Japanese Header floating above column
       const headMat = new THREE.MeshBasicMaterial({
-        map: makeLabelTexture(cat.label, "", "#38bdf8", true),
+        map: makeLabelTexture(cat.label, "", cat.glyph, cat.hex, true, true),
         transparent: true,
         depthWrite: false,
       });
-      const headMesh = new THREE.Mesh(new THREE.PlaneGeometry(2.3, 0.58), headMat);
-      headMesh.position.set(0, 2.75, 0.04);
+      const headMesh = new THREE.Mesh(new THREE.PlaneGeometry(2.35, 0.58), headMat);
+      headMesh.position.set(0, 2.86, 0.06);
       colGrp.add(headMesh);
 
       columnsGroup.add(colGrp);
-      columnBackplates.push({ cat, group: colGrp, edges });
+      columnFrames.push({ cat, group: colGrp, edgeMat, plateMat });
     });
 
-    // Central Assembly Pedestal + Holographic Core (Design F foreground cube cluster!)
-    const coreAnchor = new THREE.Vector3(0.0, -1.65, 2.35);
-    const pedestalGroup = new THREE.Group();
-    pedestalGroup.position.copy(coreAnchor);
-    studioRoot.add(pedestalGroup);
+    // =========================================================================
+    // HERO CENTRAL MULTI-CUBE CRYSTALLINE CORE (Exact Design F Centerpiece!)
+    // =========================================================================
+    const coreAnchor = new THREE.Vector3(0.0, -1.55, 2.4);
+    const coreGroup = new THREE.Group();
+    coreGroup.position.copy(coreAnchor);
+    studioRoot.add(coreGroup);
 
-    // Base glowing concentric rings on floor beneath core
-    const ringGeo1 = new THREE.RingGeometry(1.75, 1.82, 64);
-    const ringMat1 = new THREE.MeshBasicMaterial({ color: 0x38bdf8, transparent: true, opacity: 0.45, side: THREE.DoubleSide });
-    const baseRing1 = new THREE.Mesh(ringGeo1, ringMat1);
-    baseRing1.rotation.x = -Math.PI / 2;
-    baseRing1.position.y = -1.35;
-    pedestalGroup.add(baseRing1);
+    // Radiant inner diamond heart (triggers selective HDR bloom!)
+    const heartMat = new THREE.MeshStandardMaterial({
+      color: 0xe0f2fe,
+      emissive: 0x38bdf8,
+      emissiveIntensity: 2.6,
+      roughness: 0.08,
+      metalness: 0.1,
+    });
+    const heartMesh = new THREE.Mesh(new THREE.OctahedronGeometry(0.46, 0), heartMat);
+    coreGroup.add(heartMesh);
 
-    const ringGeo2 = new THREE.RingGeometry(2.45, 2.49, 64);
-    const ringMat2 = new THREE.MeshBasicMaterial({ color: 0x60a5fa, transparent: true, opacity: 0.22, side: THREE.DoubleSide });
-    const baseRing2 = new THREE.Mesh(ringGeo2, ringMat2);
-    baseRing2.rotation.x = -Math.PI / 2;
-    baseRing2.position.y = -1.36;
-    pedestalGroup.add(baseRing2);
+    // Architectural 14-subcube crystalline lattice surrounding the heart
+    const subCubeGeo = new RoundedBoxGeometry(0.42, 0.42, 0.42, 3, 0.05);
+    const subCubeEdgeGeo = new THREE.EdgesGeometry(new THREE.BoxGeometry(0.43, 0.43, 0.43));
+    const coreSubCubes = [];
+    const subCoords = [
+      [-1,-1,-1],[1,-1,-1],[-1,1,-1],[1,1,-1],
+      [-1,-1, 1],[1,-1, 1],[-1,1, 1],[1,1, 1],
+      [ 1.35,0,0],[-1.35,0,0],[0,1.35,0],[0,-1.35,0],[0,0,1.35],[0,0,-1.35],
+    ];
+    subCoords.forEach(([sx, sy, sz], i) => {
+      const g = new THREE.Group();
+      const mat = new THREE.MeshPhysicalMaterial({
+        color: 0x0f274a,
+        emissive: 0x0284c7,
+        emissiveIntensity: 0.65,
+        metalness: 0.25,
+        roughness: 0.1,
+        clearcoat: 1.0,
+        transparent: true,
+        opacity: 0.78,
+      });
+      g.add(new THREE.Mesh(subCubeGeo, mat));
+      const eMat = new THREE.LineBasicMaterial({ color: 0x7dd3fc, transparent: true, opacity: 0.75 });
+      g.add(new THREE.LineSegments(subCubeEdgeGeo, eMat));
+      const rest = new THREE.Vector3(sx * 0.56, sy * 0.56, sz * 0.56);
+      g.position.copy(rest);
+      coreGroup.add(g);
+      coreSubCubes.push({ group: g, rest, mat, eMat, phase: i * 0.55 });
+    });
 
-    // Inner radiant crystalline core (visible & energized when building/reviewing/debugging)
-    const coreCluster = new THREE.Group();
-    pedestalGroup.add(coreCluster);
-
-    const innerCrystalGeo = new THREE.OctahedronGeometry(0.62, 0);
-    const innerCrystalMat = new THREE.MeshPhysicalMaterial({
-      color: 0x7dd3fc,
-      emissive: 0x0284c7,
-      emissiveIntensity: 0.9,
-      roughness: 0.12,
-      metalness: 0.2,
+    // Precision outer titanium gimbal rings (for Review & Requirements blueprint)
+    const gimbalMatA = new THREE.MeshStandardMaterial({
+      color: 0xbae6fd,
+      emissive: 0x38bdf8,
+      emissiveIntensity: 1.2,
+      metalness: 0.85,
+      roughness: 0.18,
       transparent: true,
-      opacity: 0.88,
+      opacity: 0.0,
     });
-    const innerCrystal = new THREE.Mesh(innerCrystalGeo, innerCrystalMat);
-    coreCluster.add(innerCrystal);
+    const gimbalA = new THREE.Mesh(new THREE.TorusGeometry(1.78, 0.016, 16, 96), gimbalMatA);
+    coreGroup.add(gimbalA);
 
-    const outerCageGeo = new THREE.BoxGeometry(2.15, 2.15, 2.15);
-    const outerCage = new THREE.LineSegments(
-      new THREE.EdgesGeometry(outerCageGeo),
-      new THREE.LineBasicMaterial({ color: 0x38bdf8, transparent: true, opacity: 0.35 })
-    );
-    coreCluster.add(outerCage);
+    const gimbalMatB = new THREE.MeshStandardMaterial({
+      color: 0xe0f2fe,
+      emissive: 0x60a5fa,
+      emissiveIntensity: 1.0,
+      metalness: 0.85,
+      roughness: 0.18,
+      transparent: true,
+      opacity: 0.0,
+    });
+    const gimbalB = new THREE.Mesh(new THREE.TorusGeometry(2.08, 0.012, 16, 96), gimbalMatB);
+    gimbalB.rotation.x = Math.PI / 2.2;
+    coreGroup.add(gimbalB);
 
-    // Review inspection orbiting rings
-    const reviewRingA = new THREE.Mesh(
-      new THREE.TorusGeometry(1.85, 0.018, 12, 72),
-      new THREE.MeshBasicMaterial({ color: 0xbae6fd, transparent: true, opacity: 0.0 })
-    );
-    pedestalGroup.add(reviewRingA);
-    const reviewRingB = new THREE.Mesh(
-      new THREE.TorusGeometry(2.15, 0.014, 12, 72),
-      new THREE.MeshBasicMaterial({ color: 0x38bdf8, transparent: true, opacity: 0.0 })
-    );
-    reviewRingB.rotation.x = Math.PI / 2.4;
-    pedestalGroup.add(reviewRingB);
-
-    // Debug laser scan ring & anomaly markers
-    const debugScanRing = new THREE.Mesh(
-      new THREE.RingGeometry(1.4, 2.1, 48),
-      new THREE.MeshBasicMaterial({ color: 0x34d399, transparent: true, opacity: 0.0, side: THREE.DoubleSide })
-    );
-    debugScanRing.rotation.x = -Math.PI / 2;
-    pedestalGroup.add(debugScanRing);
+    // Volumetric Emerald Debug Laser Scanner Disc & Anomaly Nodes
+    const debugDiscMat = new THREE.MeshBasicMaterial({
+      color: 0x34d399,
+      transparent: true,
+      opacity: 0.0,
+      side: THREE.DoubleSide,
+      blending: THREE.AdditiveBlending,
+      depthWrite: false,
+    });
+    const debugDisc = new THREE.Mesh(new THREE.RingGeometry(1.15, 2.05, 64), debugDiscMat);
+    debugDisc.rotation.x = -Math.PI / 2;
+    coreGroup.add(debugDisc);
 
     const bugNodes = [];
-    const bugOffsets = [
-      new THREE.Vector3(0.95, 0.55, 0.65),
-      new THREE.Vector3(-0.85, -0.35, 0.8),
-      new THREE.Vector3(0.25, 0.8, -0.85),
-    ];
-    bugOffsets.forEach((off) => {
+    [[0.92, 0.52, 0.68], [-0.88, -0.32, 0.78], [0.22, 0.78, -0.82]].forEach(([bx, by, bz]) => {
       const m = new THREE.Mesh(
-        new THREE.OctahedronGeometry(0.16, 0),
-        new THREE.MeshBasicMaterial({ color: 0xf43f5e, transparent: true, opacity: 0.0 })
+        new THREE.OctahedronGeometry(0.15, 0),
+        new THREE.MeshStandardMaterial({ color: 0xf43f5e, emissive: 0xf43f5e, emissiveIntensity: 3.0, transparent: true, opacity: 0.0 })
       );
-      m.position.copy(off);
-      coreCluster.add(m);
+      m.position.set(bx, by, bz);
+      coreGroup.add(m);
       bugNodes.push(m);
     });
 
-    // Dynamic 3D Part Modules & Fiber Connection Lines
+    // Shared Beveled Module Geometries (minimal draw overhead -> locked 60fps!)
+    const modBoxGeo = new RoundedBoxGeometry(2.02, 0.76, 0.52, 4, 0.09);
+    const modWireGeo = new THREE.EdgesGeometry(new THREE.BoxGeometry(2.0, 0.74, 0.5));
+    const modBarGeo = new THREE.BoxGeometry(1.72, 0.05, 0.08);
+    const photonGeo = new THREE.SphereGeometry(0.068, 12, 12);
+
     const modulesGroup = new THREE.Group();
     studioRoot.add(modulesGroup);
     const conduitsGroup = new THREE.Group();
     studioRoot.add(conduitsGroup);
 
     let partModules = [];
-    let currentPartsData = JSON.parse(JSON.stringify(DEFAULT_PARTS));
+    let currentPartsData = { oss: [], skill: [], lib: [], mcp: [] };
+    let hasRealDiscoveredParts = false;
 
-    // Pre-computed 3D assembly slots around the central cube core (Design F multi-cube look)
     const CORE_SLOTS = [
-      new THREE.Vector3(-0.78,  0.52,  0.62),
-      new THREE.Vector3( 0.78,  0.52,  0.62),
-      new THREE.Vector3(-0.78, -0.52,  0.62),
-      new THREE.Vector3( 0.78, -0.52,  0.62),
-      new THREE.Vector3(-0.78,  0.52, -0.62),
-      new THREE.Vector3( 0.78,  0.52, -0.62),
-      new THREE.Vector3(-0.78, -0.52, -0.62),
-      new THREE.Vector3( 0.78, -0.52, -0.62),
-      new THREE.Vector3( 0.0,   0.92,  0.0),
-      new THREE.Vector3( 0.0,  -0.92,  0.0),
-      new THREE.Vector3(-1.12,  0.0,   0.0),
-      new THREE.Vector3( 1.12,  0.0,   0.0),
+      new THREE.Vector3(-1.05,  0.58,  0.72),
+      new THREE.Vector3( 1.05,  0.58,  0.72),
+      new THREE.Vector3(-1.05, -0.52,  0.72),
+      new THREE.Vector3( 1.05, -0.52,  0.72),
+      new THREE.Vector3(-1.05,  0.58, -0.72),
+      new THREE.Vector3( 1.05,  0.58, -0.72),
+      new THREE.Vector3(-1.05, -0.52, -0.72),
+      new THREE.Vector3( 1.05, -0.52, -0.72),
+      new THREE.Vector3( 0.0,   1.08,  0.0),
+      new THREE.Vector3( 0.0,  -1.08,  0.0),
+      new THREE.Vector3(-1.32,  0.0,   0.0),
+      new THREE.Vector3( 1.32,  0.0,   0.0),
     ];
 
     function rebuildPartModules(partsObj) {
-      // Dispose old meshes
       while (modulesGroup.children.length) modulesGroup.remove(modulesGroup.children[0]);
       while (conduitsGroup.children.length) conduitsGroup.remove(conduitsGroup.children[0]);
       partModules = [];
@@ -934,55 +1127,61 @@
       let keptIdx = 0;
       CATEGORIES.forEach((cat, cIdx) => {
         const list = (partsObj && Array.isArray(partsObj[cat.key]) ? partsObj[cat.key] : []).slice(0, 4);
-        const curveZ = -2.2 + Math.abs(cat.x) * 0.14;
-        const rotY = -cat.x * 0.055;
+        const curveZ = -2.35 + Math.abs(cat.x) * 0.16;
+        const rotY = -cat.x * 0.065;
 
         list.forEach((item, rIdx) => {
           const keep = item.keep !== false;
           const grp = new THREE.Group();
 
-          // 3D beveled glass block
-          const boxGeo = new THREE.BoxGeometry(1.92, 0.72, 0.56);
+          // Beveled obsidian-sapphire crystal housing
           const glassMat = new THREE.MeshPhysicalMaterial({
-            color: keep ? 0x162b4d : 0x0b101d,
-            emissive: keep ? cat.color : 0x090d16,
-            emissiveIntensity: keep ? 0.28 : 0.04,
-            metalness: 0.25,
-            roughness: 0.18,
+            color: keep ? 0x0d2142 : 0x090d16,
+            emissive: keep ? cat.color : 0x070a12,
+            emissiveIntensity: keep ? 0.35 : 0.03,
+            metalness: 0.22,
+            roughness: 0.12,
+            clearcoat: 1.0,
+            clearcoatRoughness: 0.08,
             transparent: true,
-            opacity: keep ? 0.84 : 0.42,
+            opacity: keep ? 0.86 : 0.36,
           });
-          const box = new THREE.Mesh(boxGeo, glassMat);
-          grp.add(box);
+          grp.add(new THREE.Mesh(modBoxGeo, glassMat));
+
+          // Crisp glowing inner energy bar (blooms gently when adopted)
+          const barMat = new THREE.MeshStandardMaterial({
+            color: keep ? 0xe0f2fe : 0x334155,
+            emissive: keep ? cat.color : 0x000000,
+            emissiveIntensity: keep ? 2.1 : 0.0,
+            transparent: true,
+            opacity: keep ? 0.9 : 0.15,
+          });
+          const bar = new THREE.Mesh(modBarGeo, barMat);
+          bar.position.set(0, -0.32, 0.22);
+          grp.add(bar);
 
           const edgeMat = new THREE.LineBasicMaterial({
-            color: keep ? 0x7dd3fc : 0x475569,
+            color: keep ? 0xbae6fd : 0x475569,
             transparent: true,
-            opacity: keep ? 0.85 : 0.25,
+            opacity: keep ? 0.72 : 0.2,
           });
-          const wire = new THREE.LineSegments(new THREE.EdgesGeometry(boxGeo), edgeMat);
-          grp.add(wire);
+          grp.add(new THREE.LineSegments(modWireGeo, edgeMat));
 
-          // Front crisp label plane
           const labelMat = new THREE.MeshBasicMaterial({
-            map: makeLabelTexture(item.name || "Module", keep ? cat.label : "不採用", keep ? "#38bdf8" : "#64748b", false),
+            map: makeLabelTexture(item.name || "Module", keep ? `${cat.label} ・ 採用候補` : `${cat.label} ・ 除外`, cat.glyph, cat.hex, keep, false),
             transparent: true,
-            opacity: keep ? 0.96 : 0.45,
+            opacity: keep ? 0.98 : 0.45,
           });
-          const frontLabel = new THREE.Mesh(new THREE.PlaneGeometry(1.86, 0.68), labelMat);
-          frontLabel.position.z = 0.29;
+          const frontLabel = new THREE.Mesh(new THREE.PlaneGeometry(1.94, 0.72), labelMat);
+          frontLabel.position.z = 0.27;
           grp.add(frontLabel);
 
-          // Home slot position inside its category column
-          const homePos = new THREE.Vector3(cat.x, 3.35 - rIdx * 1.02, curveZ + 0.34);
-          // Flying-in spawn position (from deep space behind)
-          const spawnPos = new THREE.Vector3(cat.x * 1.6, 5.2 - rIdx * 0.4, -7.5);
-          // Plan staging position (selected lifts forward; rejected sinks back)
+          const homePos = new THREE.Vector3(cat.x, 3.45 - rIdx * 1.05, curveZ + 0.34);
+          const spawnPos = new THREE.Vector3(cat.x * 1.65, 5.8 - rIdx * 0.35, -8.5);
           const planPos = keep
-            ? new THREE.Vector3(cat.x * 0.92, 3.25 - rIdx * 0.98, curveZ + 1.15)
-            : new THREE.Vector3(cat.x, 3.35 - rIdx * 1.02, curveZ - 0.35);
+            ? new THREE.Vector3(cat.x * 0.9, 3.35 - rIdx * 1.0, curveZ + 1.35)
+            : new THREE.Vector3(cat.x, 3.45 - rIdx * 1.05, curveZ - 0.48);
 
-          // Build assembled position inside central core
           const slotOffset = CORE_SLOTS[keptIdx % CORE_SLOTS.length];
           const buildPos = coreAnchor.clone().add(slotOffset);
           if (keep) keptIdx++;
@@ -991,27 +1190,34 @@
           grp.rotation.y = rotY;
           modulesGroup.add(grp);
 
-          // Luminous curved conduit from column slot to central core (for kept modules)
+          // Glowing Bezier Conduit + Streaming Photon Orb (for adopted modules)
           let conduit = null;
+          let curve = null;
+          let photon = null;
           if (keep) {
-            const mid = homePos.clone().lerp(buildPos, 0.5);
-            mid.y -= 0.45;
-            mid.z += 1.25;
-            const curve = new THREE.QuadraticBezierCurve3(homePos, mid, buildPos);
-            const pts = curve.getPoints(28);
-            const cGeo = new THREE.BufferGeometry().setFromPoints(pts);
-            const cMat = new THREE.LineBasicMaterial({ color: cat.color, transparent: true, opacity: 0.0 });
+            const ctrl = homePos.clone().lerp(buildPos, 0.5);
+            ctrl.y -= 0.55;
+            ctrl.z += 1.45;
+            curve = new THREE.QuadraticBezierCurve3(homePos, ctrl, buildPos);
+            const cGeo = new THREE.BufferGeometry().setFromPoints(curve.getPoints(36));
+            const cMat = new THREE.LineBasicMaterial({ color: cat.color, transparent: true, opacity: 0.0, blending: THREE.AdditiveBlending });
             conduit = new THREE.Line(cGeo, cMat);
             conduitsGroup.add(conduit);
+
+            const pMat = new THREE.MeshBasicMaterial({ color: 0xe0f2fe, transparent: true, opacity: 0.0 });
+            photon = new THREE.Mesh(photonGeo, pMat);
+            conduitsGroup.add(photon);
           }
 
           partModules.push({
             catIdx: cIdx,
             rowIdx: rIdx,
-            order: cIdx * 0.22 + rIdx * 0.14,
+            phase: cIdx * 1.1 + rIdx * 0.7,
+            order: cIdx * 0.2 + rIdx * 0.13,
             keep,
             group: grp,
             glassMat,
+            barMat,
             edgeMat,
             labelMat,
             homePos,
@@ -1021,6 +1227,8 @@
             slotOffset,
             homeRotY: rotY,
             conduit,
+            curve,
+            photon,
           });
         });
       });
@@ -1028,21 +1236,45 @@
 
     rebuildPartModules(currentPartsData);
 
-    // Subtle mouse parallax + drag tilt
+    // Silky Drag-to-Orbit + Wheel Zoom + Subtle Pointer Parallax
+    let camYaw = 0, camPitch = 0.26, camDist = 14.2;
+    let targetYaw = 0, targetPitch = 0.26, targetDist = 14.2;
     let pointerX = 0, pointerY = 0;
+    let dragging = false, lastX = 0, lastY = 0;
+
+    renderer.domElement.addEventListener("pointerdown", (ev) => {
+      dragging = true;
+      lastX = ev.clientX;
+      lastY = ev.clientY;
+    });
+    window.addEventListener("pointerup", () => { dragging = false; });
     window.addEventListener("pointermove", (ev) => {
       pointerX = (ev.clientX / window.innerWidth - 0.5) * 2;
       pointerY = (ev.clientY / window.innerHeight - 0.5) * 2;
+      if (dragging) {
+        const dx = ev.clientX - lastX;
+        const dy = ev.clientY - lastY;
+        lastX = ev.clientX;
+        lastY = ev.clientY;
+        targetYaw = THREE.MathUtils.clamp(targetYaw - dx * 0.0045, -0.78, 0.78);
+        targetPitch = THREE.MathUtils.clamp(targetPitch + dy * 0.0035, 0.04, 0.62);
+      }
     });
+    renderer.domElement.addEventListener("wheel", (ev) => {
+      targetDist = THREE.MathUtils.clamp(targetDist + ev.deltaY * 0.008, 9.8, 19.5);
+    }, { passive: true });
 
     window.addEventListener("resize", () => {
-      camera.aspect = window.innerWidth / window.innerHeight;
+      const w = window.innerWidth, h = window.innerHeight;
+      camera.aspect = w / h;
       camera.updateProjectionMatrix();
-      renderer.setSize(window.innerWidth, window.innerHeight);
+      renderer.setSize(w, h);
+      composer.setSize(w, h);
+      bloomPass.setSize(w, h);
     });
 
     // =========================================================================
-    // 3. STAGE STATE CONTROLLER & ANIMATION LOOP
+    // 3. STAGE STATE CONTROLLER & FRAME-RATE-INDEPENDENT 60FPS ANIMATION LOOP
     // =========================================================================
     let currentStage = "hearing";
     let stageEnteredAt = performance.now();
@@ -1053,9 +1285,29 @@
       demoTimers = [];
     }
 
+    const STAGE_CAM = [
+      { yaw: -0.06, pitch: 0.24, dist: 14.4 }, // 1. ヒアリング
+      { yaw:  0.08, pitch: 0.28, dist: 13.6 }, // 2. 要件定義
+      { yaw:  0.00, pitch: 0.22, dist: 14.8 }, // 3. 探索（4列ガラス棚ワイド）
+      { yaw: -0.22, pitch: 0.25, dist: 13.2 }, // 4. 計画（取捨選択の奥行き強調）
+      { yaw:  0.14, pitch: 0.20, dist: 11.4 }, // 5. 構築（中央コアへシネマティック寄る）
+      { yaw:  0.00, pitch: 0.26, dist: 11.8 }, // 6. レビュー（軌道スイープ）
+      { yaw: -0.10, pitch: 0.17, dist: 11.2 }, // 7. デバッグ（ローアングルレーザー走査）
+    ];
+    let userOrbited = false;
+    renderer.domElement.addEventListener("pointerdown", () => { userOrbited = true; });
+
     function setStage(stageKey, customSub = null) {
       if (!STAGE_META[stageKey]) stageKey = "hearing";
-      if (currentStage !== stageKey) stageEnteredAt = performance.now();
+      const changed = currentStage !== stageKey;
+      if (changed) {
+        stageEnteredAt = performance.now();
+        userOrbited = false;
+        const preset = STAGE_CAM[STAGE_META[stageKey].idx];
+        targetYaw = preset.yaw;
+        targetPitch = preset.pitch;
+        targetDist = preset.dist;
+      }
       currentStage = stageKey;
       const meta = STAGE_META[stageKey];
 
@@ -1063,154 +1315,214 @@
       document.getElementById("hudTitle").textContent = meta.title;
       document.getElementById("hudSub").textContent = customSub || meta.sub;
 
-      // Update top 7-stage rail
       const btns = [...document.querySelectorAll(".step-btn")];
       const conns = [...document.querySelectorAll(".step-conn")];
       btns.forEach((b, i) => {
         b.classList.toggle("active", i === meta.idx);
         b.classList.toggle("passed", i < meta.idx);
       });
-      conns.forEach((c, i) => {
-        c.classList.toggle("passed", i < meta.idx);
-      });
+      conns.forEach((c, i) => c.classList.toggle("passed", i < meta.idx));
     }
 
     const tmpVec = new THREE.Vector3();
+    const yAxis = new THREE.Vector3(0, 1, 0);
+    const sapphireColor = new THREE.Color(0x38bdf8);
+    const violetColor = new THREE.Color(0x818cf8);
+    const goldColor = new THREE.Color(0xf59e0b);
+    const emeraldColor = new THREE.Color(0x34d399);
     const clock = new THREE.Clock();
+
+    function damp(cur, target, lambda, dt) {
+      return THREE.MathUtils.lerp(cur, target, 1 - Math.exp(-lambda * dt));
+    }
 
     function animate() {
       requestAnimationFrame(animate);
-      const t = clock.getElapsedTime();
+      const dt = Math.min(clock.getDelta(), 0.05);
+      const t = clock.elapsedTime;
       const stSec = (performance.now() - stageEnteredAt) / 1000;
       const idx = STAGE_META[currentStage].idx;
+      const isDebug = idx === 6;
 
-      // Smooth camera parallax
-      const targetCamX = baseCamPos.x + pointerX * 0.75;
-      const targetCamY = baseCamPos.y - pointerY * 0.42;
-      camera.position.x += (targetCamX - camera.position.x) * 0.04;
-      camera.position.y += (targetCamY - camera.position.y) * 0.04;
-      camera.lookAt(baseLookAt);
+      // Dynamic cinema camera orbit (auto-sweeps gently in Review; respects user drag)
+      const autoSweep = !userOrbited && idx === 5 ? Math.sin(t * 0.45) * 0.32 : 0;
+      const desiredYaw = targetYaw + autoSweep - pointerX * 0.14;
+      const desiredPitch = targetPitch + pointerY * 0.06 + Math.sin(t * 0.45) * 0.014;
+      camYaw = damp(camYaw, desiredYaw, 4.2, dt);
+      camPitch = damp(camPitch, desiredPitch, 4.2, dt);
+      camDist = damp(camDist, targetDist, 4.0, dt);
 
-      // Gentle ambient dust drift
-      dustPts.rotation.y = t * 0.025;
+      camera.position.set(
+        lookTarget.x + Math.sin(camYaw) * Math.cos(camPitch) * camDist,
+        lookTarget.y + Math.sin(camPitch) * camDist + 0.35,
+        lookTarget.z + Math.cos(camYaw) * Math.cos(camPitch) * camDist
+      );
+      camera.lookAt(lookTarget);
 
-      // Column visibility by stage (dim during hearing/requirements, radiant from explore onward)
-      const colAlpha = idx >= 2 ? 0.34 : idx === 1 ? 0.16 : 0.08;
-      columnBackplates.forEach((c) => {
-        c.edges.material.opacity += (colAlpha - c.edges.material.opacity) * 0.06;
+      // Dynamic stage color palette (Sapphire -> Violet -> Forge Cyan/Gold -> Emerald)
+      const stageCol = isDebug ? emeraldColor : idx === 2 ? violetColor : idx === 4 ? sapphireColor : sapphireColor;
+      const stageColB = isDebug ? emeraldColor : idx === 4 ? goldColor : idx === 2 ? sapphireColor : violetColor;
+
+      // Volumetric GLSL Aurora Dome & GPU Kinetic Vortex Sparks
+      auroraUniforms.uTime.value = t;
+      auroraUniforms.uColA.value.lerp(stageCol, 1 - Math.exp(-3.5 * dt));
+      auroraUniforms.uColB.value.lerp(stageColB, 1 - Math.exp(-3.5 * dt));
+      auroraUniforms.uIntensity.value = damp(auroraUniforms.uIntensity.value, idx >= 4 ? 1.12 : idx >= 2 ? 0.88 : 0.62, 4.0, dt);
+
+      sparkUniforms.uTime.value = t;
+      sparkUniforms.uColor.value.lerp(isDebug ? emeraldColor : idx === 4 ? goldColor : sapphireColor, 1 - Math.exp(-4.0 * dt));
+      const wantVortex = idx === 4 ? 0.92 : idx === 2 ? 0.55 : idx === 3 ? 0.65 : idx >= 5 ? 0.48 : 0.18;
+      sparkUniforms.uVortex.value = damp(sparkUniforms.uVortex.value, wantVortex, 3.8, dt);
+
+      // Stage-Transition Shockwave Ring & Bloom Pulse
+      const shockT = Math.min(stSec * 1.15, 1.0);
+      shockRing.scale.setScalar(0.6 + shockT * 9.5);
+      shockMat.color.copy(stageCol);
+      shockMat.opacity = stSec < 0.9 ? Math.pow(1.0 - shockT, 1.8) * 0.72 : 0.0;
+      bloomPass.strength = damp(bloomPass.strength, stSec < 0.35 ? 1.05 : idx >= 4 ? 0.82 : 0.66, 5.5, dt);
+
+      // Update reflective obsidian floor shader & core light color
+      floorUniforms.uTime.value = t;
+      floorUniforms.uCoreColor.value.lerp(stageCol, 1 - Math.exp(-4 * dt));
+      const wantEnergy = idx >= 4 ? 1.0 : idx >= 2 ? 0.7 : 0.4;
+      floorUniforms.uEnergy.value = damp(floorUniforms.uEnergy.value, wantEnergy, 4.5, dt);
+      coreLight.color.copy(floorUniforms.uCoreColor.value);
+      coreLight.intensity = damp(coreLight.intensity, idx >= 4 ? 9.5 : 5.0, 4.5, dt);
+
+      // Columns frame illumination
+      const colEdgeWant = idx >= 2 ? 0.38 : idx === 1 ? 0.18 : 0.08;
+      columnFrames.forEach((c) => {
+        c.edgeMat.opacity = damp(c.edgeMat.opacity, colEdgeWant, 5.0, dt);
       });
 
-      // Central core rotation & energy
-      coreCluster.rotation.y = t * (idx >= 4 ? 0.42 : 0.18);
-      innerCrystal.rotation.x = t * 0.55;
-      innerCrystal.rotation.y = -t * 0.7;
-      const wantCoreScale = idx === 0 ? 0.65 : idx === 1 ? 0.85 : idx === 2 ? 0.72 : idx === 3 ? 0.85 : 1.08;
-      innerCrystal.scale.lerp(tmpVec.set(wantCoreScale, wantCoreScale, wantCoreScale), 0.06);
-      outerCage.material.opacity += ((idx >= 1 ? 0.42 : 0.14) - outerCage.material.opacity) * 0.06;
-      baseRing1.rotation.z = t * 0.25;
-      baseRing2.rotation.z = -t * 0.15;
+      // Central Hero Multi-Cube Crystalline Core
+      coreGroup.rotation.y += dt * (idx >= 4 ? 0.42 : 0.16);
+      heartMesh.rotation.x = t * 0.65;
+      heartMesh.rotation.y = -t * 0.85;
+      heartMat.emissive.lerp(isDebug ? emeraldColor : sapphireColor, 1 - Math.exp(-5 * dt));
+      heartMat.emissiveIntensity = 2.1 + 0.65 * Math.sin(t * 2.8);
 
-      // Review orbiting rings
-      const wantReviewOp = idx === 5 ? 0.78 : 0.0;
-      reviewRingA.material.opacity += (wantReviewOp - reviewRingA.material.opacity) * 0.08;
-      reviewRingB.material.opacity += (wantReviewOp * 0.7 - reviewRingB.material.opacity) * 0.08;
-      reviewRingA.rotation.x = t * 1.1;
-      reviewRingA.rotation.y = t * 0.7;
-      reviewRingB.rotation.y = -t * 0.9;
-      reviewRingB.rotation.z = t * 0.5;
+      // Sub-cubes breathe outward in Hearing/Requirements and lock tight into a luminous matrix in Build/Review/Debug
+      const latticeSpread = idx === 0 ? 1.55 : idx === 1 ? 1.32 : idx === 2 ? 1.24 : idx === 3 ? 1.15 : 0.96;
+      const latticeScale = idx === 0 ? 0.42 : idx === 1 ? 0.65 : idx >= 4 ? 1.0 : 0.78;
+      coreSubCubes.forEach((sc) => {
+        const pulse = 1.0 + 0.04 * Math.sin(t * 2.2 + sc.phase);
+        tmpVec.copy(sc.rest).multiplyScalar(latticeSpread * pulse);
+        sc.group.position.lerp(tmpVec, 1 - Math.exp(-5.0 * dt));
+        const s = damp(sc.group.scale.x, latticeScale, 5.0, dt);
+        sc.group.scale.setScalar(s);
+        sc.mat.emissive.lerp(isDebug ? emeraldColor : sapphireColor, 1 - Math.exp(-5 * dt));
+        sc.mat.emissiveIntensity = idx >= 4 ? 0.75 + 0.25 * Math.sin(t * 3.0 + sc.phase) : 0.32;
+      });
 
-      // Debug sweeping emerald laser & red->green anomaly purge
-      const isDebug = idx === 6;
-      debugScanRing.material.opacity += ((isDebug ? 0.72 : 0.0) - debugScanRing.material.opacity) * 0.08;
-      debugScanRing.position.y = Math.sin(t * 2.2) * 1.15;
-      debugLight.intensity += ((isDebug ? 3.2 : 0.0) - debugLight.intensity) * 0.08;
-      innerCrystalMat.emissive.setHex(isDebug ? 0x10b981 : 0x0284c7);
+      // Review & Requirements Titanium Gimbal Rings
+      const wantGimbal = idx === 5 ? 0.9 : idx === 1 ? 0.35 : 0.0;
+      gimbalMatA.opacity = damp(gimbalMatA.opacity, wantGimbal, 5.5, dt);
+      gimbalMatB.opacity = damp(gimbalMatB.opacity, wantGimbal * 0.78, 5.5, dt);
+      gimbalA.rotation.x = t * 0.95;
+      gimbalA.rotation.y = t * 0.62;
+      gimbalB.rotation.y = -t * 0.85;
+      gimbalB.rotation.z = t * 0.48;
 
+      // Debug Volumetric Laser Disc & Crimson -> Emerald Anomaly Purge
+      debugDiscMat.opacity = damp(debugDiscMat.opacity, isDebug ? 0.62 : 0.0, 6.0, dt);
+      debugDisc.position.y = Math.sin(t * 2.4) * 1.18;
       bugNodes.forEach((bn, bi) => {
         if (!isDebug) {
-          bn.material.opacity += (0.0 - bn.material.opacity) * 0.12;
+          bn.material.opacity = damp(bn.material.opacity, 0.0, 8.0, dt);
           return;
         }
-        const cycle = (stSec * 0.42 + bi * 0.28) % 1.0;
+        const cycle = (stSec * 0.44 + bi * 0.31) % 1.0;
         const isRed = cycle < 0.42;
         bn.material.color.setHex(isRed ? 0xf43f5e : 0x34d399);
-        bn.material.opacity = isRed ? 0.95 : Math.max(0.0, 0.85 - (cycle - 0.42) * 1.6);
-        const s = isRed ? 1.0 + Math.sin(t * 14.0) * 0.25 : 0.65;
-        bn.scale.setScalar(s);
+        bn.material.emissive.setHex(isRed ? 0xf43f5e : 0x34d399);
+        bn.material.opacity = isRed ? 0.96 : Math.max(0.0, 0.85 - (cycle - 0.42) * 1.6);
+        bn.scale.setScalar(isRed ? 1.0 + Math.sin(t * 15.0) * 0.22 : 0.65);
       });
 
-      // Animate every 3D part module according to the active stage!
+      // Animate all 3D Categorized Crystal Modules + Streaming Light Photons
       partModules.forEach((m) => {
         let targetPos = m.homePos;
         let targetScale = 1.0;
-        let targetGlassOp = 0.82;
-        let targetLabelOp = 0.95;
+        let targetGlassOp = 0.86;
+        let targetLabelOp = 0.98;
         let targetConduitOp = 0.0;
         let targetRotY = m.homeRotY;
+        let bobY = Math.sin(t * 1.6 + m.phase) * 0.045;
 
         if (idx === 0) {
-          // Hearing: parked far & faint
           targetPos = m.spawnPos;
-          targetScale = 0.55;
+          targetScale = 0.5;
           targetGlassOp = 0.0;
           targetLabelOp = 0.0;
+          bobY = 0;
         } else if (idx === 1) {
-          // Requirements: faint blueprint silhouettes appearing in columns
           targetPos = m.homePos;
-          targetScale = 0.88;
-          targetGlassOp = 0.22;
-          targetLabelOp = 0.35;
+          targetScale = 0.9;
+          targetGlassOp = 0.24;
+          targetLabelOp = 0.36;
         } else if (idx === 2) {
-          // Explore: staggered flight from deep space into categorized columns!
           const arrived = stSec > m.order;
           targetPos = arrived ? m.homePos : m.spawnPos;
-          targetScale = arrived ? 1.0 : 0.4;
-          targetGlassOp = arrived ? 0.86 : 0.0;
+          targetScale = arrived ? 1.0 : 0.38;
+          targetGlassOp = arrived ? 0.88 : 0.0;
           targetLabelOp = arrived ? 0.98 : 0.0;
-          m.glassMat.emissiveIntensity = arrived ? 0.36 + 0.12 * Math.sin(t * 3 + m.rowIdx) : 0.05;
+          m.barMat.emissiveIntensity = arrived ? 2.2 : 0.1;
         } else if (idx === 3) {
-          // Plan: CURATION! Kept modules glow bright & lift forward with conduits; rejected dim & recede
           targetPos = m.planPos;
           targetScale = m.keep ? 1.06 : 0.82;
-          targetGlassOp = m.keep ? 0.92 : 0.16;
-          targetLabelOp = m.keep ? 1.0 : 0.22;
-          targetConduitOp = m.keep ? 0.62 : 0.0;
-          m.glassMat.emissiveIntensity = m.keep ? 0.52 : 0.02;
+          targetGlassOp = m.keep ? 0.92 : 0.15;
+          targetLabelOp = m.keep ? 1.0 : 0.2;
+          targetConduitOp = m.keep ? 0.68 : 0.0;
+          m.barMat.emissiveIntensity = m.keep ? 2.8 : 0.0;
         } else {
-          // Build (4) / Review (5) / Debug (6): Kept modules glide & interlock around rotating central core!
           if (m.keep) {
-            const rotatedOffset = m.slotOffset.clone().applyAxisAngle(new THREE.Vector3(0, 1, 0), coreCluster.rotation.y);
-            targetPos = coreAnchor.clone().add(rotatedOffset);
+            const rotOff = m.slotOffset.clone().applyAxisAngle(yAxis, coreGroup.rotation.y);
+            targetPos = coreAnchor.clone().add(rotOff);
             targetScale = 0.56;
-            targetGlassOp = 0.92;
-            targetLabelOp = 0.92;
-            targetRotY = coreCluster.rotation.y;
-            targetConduitOp = idx === 4 ? 0.48 : 0.18;
-            m.glassMat.emissiveIntensity = idx === 6 ? 0.55 : idx === 5 ? 0.45 + 0.2 * Math.sin(t * 5 + m.catIdx) : 0.48;
+            targetGlassOp = 0.94;
+            targetLabelOp = 0.94;
+            targetRotY = coreGroup.rotation.y;
+            targetConduitOp = idx === 4 ? 0.55 : 0.22;
+            bobY = Math.sin(t * 2.2 + m.phase) * 0.025;
+            m.barMat.emissiveIntensity = idx === 6 ? 2.6 : 2.2;
           } else {
-            // Rejected parts remain dimmed in background columns
-            targetPos = m.planPos;
-            targetScale = 0.72;
-            targetGlassOp = 0.1;
-            targetLabelOp = 0.14;
-            m.glassMat.emissiveIntensity = 0.01;
+            // Unused parts stay visibly resting in their original shelf slots!
+            targetPos = m.homePos;
+            targetScale = 0.94;
+            targetGlassOp = 0.36;
+            targetLabelOp = 0.58;
+            targetRotY = m.homeRotY;
+            bobY = Math.sin(t * 1.1 + m.phase) * 0.015;
+            m.barMat.emissiveIntensity = 0.04;
           }
         }
 
-        const speed = idx === 4 ? 0.065 : 0.085;
-        m.group.position.lerp(targetPos, speed);
-        const curS = m.group.scale.x + (targetScale - m.group.scale.x) * 0.08;
-        m.group.scale.setScalar(curS);
-        m.group.rotation.y += (targetRotY - m.group.rotation.y) * 0.08;
-        m.glassMat.opacity += (targetGlassOp - m.glassMat.opacity) * 0.08;
-        m.edgeMat.opacity += ((targetGlassOp * 0.95) - m.edgeMat.opacity) * 0.08;
-        m.labelMat.opacity += (targetLabelOp - m.labelMat.opacity) * 0.08;
-        if (m.conduit) {
-          m.conduit.material.opacity += (targetConduitOp - m.conduit.material.opacity) * 0.08;
+        const posLambda = idx === 4 ? 4.4 : 6.2;
+        tmpVec.copy(targetPos);
+        tmpVec.y += bobY;
+        m.group.position.lerp(tmpVec, 1 - Math.exp(-posLambda * dt));
+
+        const s = damp(m.group.scale.x, targetScale, 6.0, dt);
+        m.group.scale.setScalar(s);
+        m.group.rotation.y = damp(m.group.rotation.y, targetRotY, 6.0, dt);
+        m.glassMat.opacity = damp(m.glassMat.opacity, targetGlassOp, 6.0, dt);
+        m.barMat.opacity = damp(m.barMat.opacity, targetGlassOp, 6.0, dt);
+        m.edgeMat.opacity = damp(m.edgeMat.opacity, targetGlassOp * 0.85, 6.0, dt);
+        m.labelMat.opacity = damp(m.labelMat.opacity, targetLabelOp, 6.0, dt);
+
+        if (m.conduit && m.curve && m.photon) {
+          m.conduit.material.opacity = damp(m.conduit.material.opacity, targetConduitOp, 5.5, dt);
+          const showPhoton = targetConduitOp > 0.15;
+          m.photon.material.opacity = damp(m.photon.material.opacity, showPhoton ? 0.95 : 0.0, 7.0, dt);
+          if (showPhoton) {
+            const u = (t * 0.65 + m.phase * 0.23) % 1.0;
+            m.curve.getPoint(u, m.photon.position);
+          }
         }
       });
 
-      renderer.render(scene, camera);
+      composer.render();
     }
     animate();
 
@@ -1220,22 +1532,36 @@
     const chatHistory = [];
     let liveBackendAvailable = false;
 
-    const SYS_PROMPT =
-      "あなたは非エンジニア向けに専用エージェントや業務システムを仕立てる制作AI（agente）です。\n" +
-      "専門用語を避け、平易な日本語で結論から短く答えてください。\n" +
-      "【厳守する7工程の進め方】\n" +
-      "- 最初の1言でいきなり構築・完了してはいけません。必ず会話しながら1工程ずつ進めてください。\n" +
-      "- ヒアリング質問は1回2問まで・1問2行以内で簡潔に聞いてください。\n" +
+    let loadedAgenteBrain = "";
+    const STUDIO_DIRECTIVES =
+      "\n\n=== ブラウザ3Dスタジオ連動タグ（必ず厳守） ===\n" +
+      "- 必ず上記の agente 本体ルール（呼び名「恒平さん」・迎合禁止・平易な日本語・1回2問まで・1問2行以内・希望時期を聞かない・白紙ヒアリング→確定条件10枠→実物スパイク→Go/No-Go→既存部品調査→ライセンス基準→独立レビュー→ブラインド検証）をそのまま実行してください。\n" +
+      "- 最初の1言でいきなり構築・完了せず、必ず会話しながら1工程ずつ進めてください。\n" +
       "- すべての返答の1行目に、現在の工程を表すタグを必ず1つだけ付けてください（画面側で自動非表示になります）：\n" +
-      "  [STAGE:hearing]      = 1. ヒアリング（要望・困りごとを白紙で聞いている段階）\n" +
-      "  [STAGE:requirements] = 2. 要件定義（導入環境・範囲・条件を整理して確認している段階）\n" +
-      "  [STAGE:explore]      = 3. 探索（使えるOSS・スキル・ライブラリ・MCP候補を実際に調査している段階）\n" +
-      "  [STAGE:plan]         = 4. 計画（候補パーツを取捨選択し、採用・不採用と構成案を合意する段階）\n" +
-      "  [STAGE:build]        = 5. 構築（採用したパーツを組み合わせて実際に作っている段階）\n" +
-      "  [STAGE:review]       = 6. レビュー（独立視点で設計・安全・仕様漏れを検査している段階）\n" +
-      "  [STAGE:debug]        = 7. デバッグ（テスト・不具合修復を行い仕上げる段階）\n" +
+      "  [STAGE:hearing]      = 1. ヒアリング（白紙要望ヒアリング・AI要否判定）\n" +
+      "  [STAGE:requirements] = 2. 要件定義（確定条件10枠・導入可否・費用境界・決定的処理とAIの境界ロック）\n" +
+      "  [STAGE:explore]      = 3. 探索（既存部品・OSS・スキル・ライブラリ・MCPの5系統調査）\n" +
+      "  [STAGE:plan]         = 4. 計画（採用/不採用の取捨選択・フォルダ構成・オーケストレーション体制設計）\n" +
+      "  [STAGE:build]        = 5. 構築（MVP実装・実物データ動作確認）\n" +
+      "  [STAGE:review]       = 6. レビュー（code-review 独立レビュー）\n" +
+      "  [STAGE:debug]        = 7. デバッグ（致命事故ブラインドテスト・不具合修復・最終完了）\n" +
       "- 探索（[STAGE:explore]）のときは、必ず2行目に [SEARCH:英語のGitHub検索キーワード]（例: [SEARCH:python pptx slide generator]）を付けてください。ブラウザが実際にGitHub APIで実在するOSS（スター数・ライセンス含む）を検索して3D棚へ並べます。\n" +
-      "- 探索・計画・構築の返答では、任意で [PARTS:{\"oss\":[{\"name\":\"名称\",\"keep\":true}],\"skill\":[...],\"lib\":[...],\"mcp\":[...]}]（各カテゴリ最大4件）を付けると3D画面のパーツ棚へリアルタイム反映されます。";
+      "- 探索・計画・構築の返答では、必ず実際に調査・検討した実名パーツで [PARTS:{\"oss\":[{\"name\":\"名称\",\"keep\":true}],\"skill\":[...],\"lib\":[...],\"mcp\":[...]}]（各カテゴリ最大4件）を付けてください。探索前は棚は空っぽで、このタグとGitHub実検索で見つかった名前だけが3D棚へ奥から入ります。";
+
+    function getFullSystemPrompt() {
+      const core = loadedAgenteBrain || "あなたは非エンジニア向けに専用エージェントや業務システムを仕立てる制作AI（agente）です。制作者は「恒平さん」と呼び、迎合せず事実ベースで平易に答えてください。";
+      return core + STUDIO_DIRECTIVES;
+    }
+
+    // Load the real compiled agente repository brain (AGENTS.md, CONTEXT.md, skills/*)
+    fetch("./agente-brain.json")
+      .then((r) => (r.ok ? r.json() : null))
+      .then((brain) => {
+        if (!brain || !brain.brainPrompt) return;
+        loadedAgenteBrain = brain.brainPrompt;
+        addMsg("ai", `✓ agente 本体ルール読込完了（${(brain.loadedFiles || []).length}ファイル / ${(brain.skills || []).length}スキル）`, "AGENTS.md・CONTEXT.md・dev-flow・grill-with-docs・code-review が裏側でそのまま稼働しています");
+      })
+      .catch(() => {});
 
     function parseAiDirectives(raw) {
       let text = String(raw || "").trim();
@@ -1410,7 +1736,7 @@
           provider === "custom"
             ? baseUrl || "https://openrouter.ai/api/v1/chat/completions"
             : "https://api.openai.com/v1/chat/completions";
-        const msgs = [{ role: "system", content: SYS_PROMPT }];
+        const msgs = [{ role: "system", content: getFullSystemPrompt() }];
         chatHistory.slice(-12).forEach((t) => msgs.push({ role: t.role === "user" ? "user" : "assistant", content: t.text }));
         const binFiles = attachments.filter((f) => f.kind === "binary");
         if (binFiles.length) {
@@ -1450,7 +1776,7 @@
       contents.push({ role: "user", parts: userParts });
       const gemModel = encodeURIComponent(model || "gemini-4-neon");
       const url = `https://generativelanguage.googleapis.com/v1beta/models/${gemModel}:generateContent`;
-      const basePayload = { system_instruction: { parts: [{ text: SYS_PROMPT }] }, contents };
+      const basePayload = { system_instruction: { parts: [{ text: getFullSystemPrompt() }] }, contents };
       let r = await fetch(url, {
         method: "POST",
         headers: { "Content-Type": "application/json", "x-goog-api-key": apiKey },
@@ -1474,6 +1800,7 @@
       setStage("explore", `GitHub から実在OSSをライブ検索中: ${searchQuery}`);
       const repos = await searchRealGitHubOSS(searchQuery);
       if (!repos || !repos.length) return;
+      hasRealDiscoveredParts = true;
       currentPartsData = {
         ...currentPartsData,
         oss: repos.map((r) => ({ name: r.name, keep: r.keep })),
@@ -1510,8 +1837,9 @@
           chatHistory.push({ role: "user", text: historyText });
           chatHistory.push({ role: "ai", text: cleanText });
           if (parts) {
-            currentPartsData = parts;
-            rebuildPartModules(parts);
+            hasRealDiscoveredParts = true;
+            currentPartsData = { ...currentPartsData, ...parts };
+            rebuildPartModules(currentPartsData);
           }
           if (stage) setStage(stage);
           addMsg("ai", cleanText);
@@ -1532,8 +1860,9 @@
           chatHistory.push({ role: "user", text: historyText });
           chatHistory.push({ role: "ai", text: cleanText });
           if (parts) {
-            currentPartsData = parts;
-            rebuildPartModules(parts);
+            hasRealDiscoveredParts = true;
+            currentPartsData = { ...currentPartsData, ...parts };
+            rebuildPartModules(currentPartsData);
           }
           setStage(stage || currentStage);
           addMsg("ai", cleanText);
@@ -1868,23 +2197,40 @@
     document.querySelectorAll(".step-btn").forEach((btn) => {
       btn.addEventListener("click", () => {
         clearDemoTimers();
-        setStage(btn.dataset.stage);
+        const st = btn.dataset.stage;
+        if ((st === "hearing" || st === "requirements") && !hasRealDiscoveredParts) {
+          currentPartsData = { oss: [], skill: [], lib: [], mcp: [] };
+          rebuildPartModules(currentPartsData);
+        } else if (STAGE_META[st].idx >= 2 && !hasRealDiscoveredParts && !partModules.length) {
+          currentPartsData = JSON.parse(JSON.stringify(DEFAULT_PARTS));
+          rebuildPartModules(currentPartsData);
+        }
+        setStage(st);
       });
     });
 
     document.getElementById("btnDemo").addEventListener("click", () => {
       clearDemoTimers();
+      // Start demo with genuinely empty shelves -> fly in from deep back on explore!
+      currentPartsData = { oss: [], skill: [], lib: [], mcp: [] };
+      rebuildPartModules(currentPartsData);
+      setStage("hearing");
       const schedule = [
-        ["hearing",      0],
-        ["requirements", 2200],
-        ["explore",      4400],
-        ["plan",         7600],
-        ["build",        10800],
-        ["review",       14400],
-        ["debug",        17400],
+        ["requirements", 2000, false],
+        ["explore",      4000, true],
+        ["plan",         7600, false],
+        ["build",        11000, false],
+        ["review",       14600, false],
+        ["debug",        17800, false],
       ];
-      schedule.forEach(([st, ms]) => {
-        demoTimers.push(setTimeout(() => setStage(st), ms));
+      schedule.forEach(([st, ms, populate]) => {
+        demoTimers.push(setTimeout(() => {
+          if (populate) {
+            currentPartsData = JSON.parse(JSON.stringify(DEFAULT_PARTS));
+            rebuildPartModules(currentPartsData);
+          }
+          setStage(st);
+        }, ms));
       });
     });
 
