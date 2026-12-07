@@ -580,23 +580,31 @@ def cmd_search(args: argparse.Namespace) -> None:
                 0,
             )
 
-        status_clause = "" if args.include_deprecated else "AND l.status = 'active'"
         matched_ids: set[str] | None = None
         bm25_scores: dict[str, float] = {}
+
+        fts_sql = (
+            "SELECT l.id, bm25(lessons_fts) AS score "
+            "FROM lessons_fts f JOIN lessons l ON l.id = f.id "
+            "WHERE lessons_fts MATCH ?"
+            if args.include_deprecated
+            else "SELECT l.id, bm25(lessons_fts) AS score "
+            "FROM lessons_fts f JOIN lessons l ON l.id = f.id "
+            "WHERE lessons_fts MATCH ? AND l.status = 'active'"
+        )
+        like_sql = (
+            "SELECT l.id FROM lessons l "
+            "WHERE LOWER(l.search_text) LIKE LOWER(?) ESCAPE '\\'"
+            if args.include_deprecated
+            else "SELECT l.id FROM lessons l "
+            "WHERE LOWER(l.search_text) LIKE LOWER(?) ESCAPE '\\' AND l.status = 'active'"
+        )
 
         for tok in tokens:
             cur_ids: set[str] = set()
             if len(tok) >= 3:
                 fts_expr = '"' + tok.replace('"', '""') + '"'
-                rows = con.execute(
-                    f"""
-                    SELECT l.id, bm25(lessons_fts) AS score
-                    FROM lessons_fts f
-                    JOIN lessons l ON l.id = f.id
-                    WHERE lessons_fts MATCH ? {status_clause}
-                    """,
-                    (fts_expr,),
-                ).fetchall()
+                rows = con.execute(fts_sql, (fts_expr,)).fetchall()
                 for r in rows:
                     cur_ids.add(r["id"])
                     bm25_scores[r["id"]] = bm25_scores.get(r["id"], 0.0) + float(
@@ -604,14 +612,7 @@ def cmd_search(args: argparse.Namespace) -> None:
                     )
             else:
                 like_pat = f"%{escape_like(tok)}%"
-                rows = con.execute(
-                    f"""
-                    SELECT l.id
-                    FROM lessons l
-                    WHERE LOWER(l.search_text) LIKE LOWER(?) ESCAPE '\\' {status_clause}
-                    """,
-                    (like_pat,),
-                ).fetchall()
+                rows = con.execute(like_sql, (like_pat,)).fetchall()
                 for r in rows:
                     cur_ids.add(r["id"])
 
@@ -624,11 +625,13 @@ def cmd_search(args: argparse.Namespace) -> None:
 
         results: list[dict[str, Any]] = []
         if matched_ids:
-            placeholders = ",".join("?" for _ in matched_ids)
-            rows = con.execute(
-                f"SELECT * FROM lessons WHERE id IN ({placeholders})",
-                tuple(matched_ids),
-            ).fetchall()
+            rows = []
+            for lid in matched_ids:
+                row = con.execute(
+                    "SELECT * FROM lessons WHERE id = ?", (lid,)
+                ).fetchone()
+                if row is not None:
+                    rows.append(row)
             rows_sorted = sorted(
                 rows,
                 key=lambda r: (
