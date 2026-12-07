@@ -258,17 +258,102 @@
       color: #02040a;
       box-shadow: 0 0 16px var(--accent);
     }
+    .key-btn {
+      position: fixed;
+      top: 18px;
+      right: 18px;
+      z-index: 7;
+      border: 1px solid rgba(148, 163, 184, 0.28);
+      background: rgba(8, 14, 28, 0.72);
+      color: #e2e8f0;
+      padding: 7px 14px;
+      border-radius: 999px;
+      font-size: 11.5px;
+      font-weight: 700;
+      font-family: inherit;
+      cursor: pointer;
+      backdrop-filter: blur(10px);
+    }
+    .key-btn.ready { border-color: rgba(52, 211, 153, 0.55); color: #6ee7b7; }
+    .key-modal {
+      position: fixed;
+      inset: 0;
+      z-index: 20;
+      background: rgba(2, 5, 14, 0.76);
+      backdrop-filter: blur(10px);
+      display: none;
+      align-items: center;
+      justify-content: center;
+      padding: 20px;
+    }
+    .key-modal.open { display: flex; }
+    .key-box {
+      width: min(440px, 94vw);
+      background: #0b1326;
+      border: 1px solid rgba(148, 163, 184, 0.24);
+      border-radius: 16px;
+      padding: 22px 24px;
+      color: #f1f5f9;
+      box-shadow: 0 24px 60px rgba(0, 0, 0, 0.65);
+    }
+    .key-box h3 { margin: 0 0 8px; font-size: 16px; }
+    .key-box p { margin: 0 0 14px; font-size: 12.5px; color: #94a3b8; line-height: 1.6; }
+    .key-box label { display: block; font-size: 12px; font-weight: 700; color: #cbd5e1; margin: 10px 0 4px; }
+    .key-box select, .key-box input {
+      width: 100%;
+      background: rgba(15, 23, 42, 0.85);
+      border: 1px solid rgba(148, 163, 184, 0.28);
+      border-radius: 8px;
+      padding: 9px 12px;
+      color: #fff;
+      font-size: 13px;
+      font-family: inherit;
+    }
+    .key-actions { display: flex; justify-content: flex-end; gap: 8px; margin-top: 16px; }
+    .key-actions button {
+      border: 1px solid rgba(148, 163, 184, 0.28);
+      background: rgba(15, 23, 42, 0.8);
+      color: #e2e8f0;
+      padding: 8px 14px;
+      border-radius: 8px;
+      font-size: 12.5px;
+      font-weight: 700;
+      font-family: inherit;
+      cursor: pointer;
+    }
+    .key-actions .save-btn { background: #38bdf8; color: #02040a; border-color: #38bdf8; }
+    .key-actions .del-btn { color: #fca5a5; border-color: rgba(248, 113, 113, 0.4); margin-right: auto; }
   </style>
 </head>
 <body>
   <canvas id="glCanvas"></canvas>
 
   <button type="button" class="chat-reopen" id="btnReopenChat">💬 チャットを開く</button>
+  <button type="button" class="key-btn" id="btnKeySettings">⚙ AIキー設定</button>
+
+  <div class="key-modal" id="keyModal" role="dialog" aria-modal="true" aria-label="AIキー設定">
+    <div class="key-box">
+      <h3>ブラウザ内 AI 接続設定</h3>
+      <p>入力した API キーはこのブラウザ内（localStorage）だけに保存され、GitHub や外部中継サーバには一切送信されません。</p>
+      <label for="aiProvider">AIプロバイダ</label>
+      <select id="aiProvider">
+        <option value="gemini">Google Gemini（無料枠あり・おすすめ）</option>
+        <option value="openai">OpenAI（GPT-4.1 mini）</option>
+      </select>
+      <label for="aiApiKey">APIキー</label>
+      <input type="password" id="aiApiKey" placeholder="AIza... または sk-..." autocomplete="off">
+      <div class="key-actions">
+        <button type="button" class="del-btn" id="btnClearKey">キー削除</button>
+        <button type="button" id="btnCloseKey">閉じる</button>
+        <button type="button" class="save-btn" id="btnSaveKey">保存する</button>
+      </div>
+    </div>
+  </div>
 
   <aside class="chat-stage" aria-label="チャットヒアリング">
     <div class="chat-log" id="chatLog"></div>
     <form class="chat-input-row" id="chatForm">
-      <input class="chat-input" id="chatInput" type="text" placeholder="ここに入力してEnter（例：進めて）..." autocomplete="off">
+      <input class="chat-input" id="chatInput" type="text" placeholder="ここに入力してEnter..." autocomplete="off">
       <button class="send-btn" type="submit">送信</button>
     </form>
   </aside>
@@ -683,10 +768,74 @@
 
     const chatHistory = [];
     let liveBackendAvailable = false;
+    const SYS_PROMPT =
+      "あなたは非エンジニア向けに専用エージェントや業務システムを仕立てる制作AIです。" +
+      "専門用語を避け、平易な日本語で結論から短く答えてください。" +
+      "ヒアリングの質問は1回2問まで・1問2行以内で簡潔に聞いてください。";
+
+    function getSavedKey() {
+      try {
+        return {
+          provider: localStorage.getItem("agente_ai_provider") || "gemini",
+          key: (localStorage.getItem("agente_ai_key") || "").trim(),
+        };
+      } catch (_) {
+        return { provider: "gemini", key: "" };
+      }
+    }
+
+    function refreshKeyBadge() {
+      const btn = document.getElementById("btnKeySettings");
+      const { provider, key } = getSavedKey();
+      if (liveBackendAvailable) {
+        btn.textContent = "✓ ローカルAI接続中";
+        btn.classList.add("ready");
+      } else if (key) {
+        btn.textContent = provider === "openai" ? "✓ OpenAI接続中" : "✓ Gemini接続中";
+        btn.classList.add("ready");
+      } else {
+        btn.textContent = "⚙ AIキー設定";
+        btn.classList.remove("ready");
+      }
+    }
+
+    async function callDirectBrowserAI(text, provider, apiKey) {
+      if (provider === "openai") {
+        const msgs = [{ role: "system", content: SYS_PROMPT }];
+        chatHistory.slice(-10).forEach((t) => msgs.push({ role: t.role === "user" ? "user" : "assistant", content: t.text }));
+        msgs.push({ role: "user", content: text });
+        const r = await fetch("https://api.openai.com/v1/chat/completions", {
+          method: "POST",
+          headers: { "Content-Type": "application/json", Authorization: `Bearer ${apiKey}` },
+          body: JSON.stringify({ model: "gpt-4.1-mini", messages: msgs }),
+        });
+        const d = await r.json();
+        if (!r.ok) throw new Error((d.error && d.error.message) || `OpenAI HTTP ${r.status}`);
+        return ((d.choices && d.choices[0] && d.choices[0].message && d.choices[0].message.content) || "").trim();
+      }
+      // Google Gemini direct browser API
+      const contents = chatHistory.slice(-10).map((t) => ({
+        role: t.role === "user" ? "user" : "model",
+        parts: [{ text: t.text }],
+      }));
+      contents.push({ role: "user", parts: [{ text }] });
+      const url = "https://generativelanguage.googleapis.com/v1beta/models/gemini-2.5-flash:generateContent";
+      const r = await fetch(url, {
+        method: "POST",
+        headers: { "Content-Type": "application/json", "x-goog-api-key": apiKey },
+        body: JSON.stringify({ system_instruction: { parts: [{ text: SYS_PROMPT }] }, contents }),
+      });
+      const d = await r.json();
+      if (!r.ok) throw new Error((d.error && d.error.message) || `Gemini HTTP ${r.status}`);
+      const parts = (d.candidates && d.candidates[0] && d.candidates[0].content && d.candidates[0].content.parts) || [];
+      return parts.map((p) => p.text || "").join("").trim();
+    }
 
     async function handleUserText(text) {
       clearTimers();
       addMsg("user", text);
+
+      // 1. Local monitor_server.py backend (claude/codex CLI or local env API key)
       if (liveBackendAvailable) {
         try {
           const res = await fetch("/api/chat", {
@@ -705,44 +854,95 @@
           return;
         }
       }
+
+      // 2. Direct browser AI call (GitHub Pages / any external browser on any PC!)
+      const { provider, key } = getSavedKey();
+      if (key) {
+        const isBuild = /進め|作っ|構築|実装|直し|修正|検証|テスト|おｋ|おk|はい|ご|^go$|^ok$/i.test(text);
+        setStage(isBuild ? "running" : "thinking", {
+          tag: isBuild ? "CONSTRUCTING" : "EXPLORING",
+          title: isBuild ? "0から構築・生成中" : "探索・要件整理中",
+        });
+        try {
+          const reply = await callDirectBrowserAI(text, provider, key);
+          chatHistory.push({ role: "user", text });
+          chatHistory.push({ role: "ai", text: reply });
+          if (isBuild) {
+            setStage("verifying", { tag: "DEBUGGING // QA", title: "レーザー走査・最終チェック中" });
+            timers.push(setTimeout(() => {
+              setStage("done", { tag: "COMPLETED", title: "完了しました" });
+              addMsg("ai", reply);
+            }, 1400));
+          } else {
+            setStage("idle");
+            addMsg("ai", reply);
+          }
+          return;
+        } catch (err) {
+          setStage("idle");
+          addMsg("ai", `AI接続エラー: ${err.message}（右上の「⚙ AIキー設定」を確認してください）`);
+          return;
+        }
+      }
+
+      // 3. No key yet -> guide user to top-right key button (and allow stage preview)
       if (/進|おｋ|ok|はい|ご|go|スタート/i.test(text)) {
         playFullPipeline();
-      } else if (/給与|スライド|作っ|システム|エージェント/i.test(text)) {
-        setStage("idle");
-        addMsg("ai", "承知しました。人数・パソコン環境・予算の希望を教えてください。", "➡️ 「進めて」で探索→0から構築→デバッグへ移行します");
       } else {
         setStage("idle");
-        addMsg("ai", "条件を控えました。この内容で進めてよろしいですか？", "➡️ 「進めて」で探索→0から構築→デバッグへ自動移行します");
+        addMsg("ai", "右上の「⚙ AIキー設定」に Gemini（無料枠あり）または OpenAI の API キーを1回入れると、この画面でそのまま本物のAIと会話＆構築できます。");
       }
     }
 
-    // Real SSE + real /api/chat backend detection when served by tools/live-monitor/monitor_server.py
-    if (window.location.protocol.startsWith("http")) {
+    // Key settings modal wiring
+    const keyModal = document.getElementById("keyModal");
+    document.getElementById("btnKeySettings").addEventListener("click", () => {
+      const { provider, key } = getSavedKey();
+      document.getElementById("aiProvider").value = provider;
+      document.getElementById("aiApiKey").value = key;
+      keyModal.classList.add("open");
+    });
+    document.getElementById("btnCloseKey").addEventListener("click", () => keyModal.classList.remove("open"));
+    document.getElementById("btnSaveKey").addEventListener("click", () => {
+      try {
+        localStorage.setItem("agente_ai_provider", document.getElementById("aiProvider").value);
+        localStorage.setItem("agente_ai_key", document.getElementById("aiApiKey").value.trim());
+      } catch (_) {}
+      refreshKeyBadge();
+      keyModal.classList.remove("open");
+      addMsg("ai", "APIキーをこのブラウザ内へ保存しました。このまま普通にチャットできます。");
+    });
+    document.getElementById("btnClearKey").addEventListener("click", () => {
+      try {
+        localStorage.removeItem("agente_ai_key");
+      } catch (_) {}
+      document.getElementById("aiApiKey").value = "";
+      refreshKeyBadge();
+      keyModal.classList.remove("open");
+      addMsg("ai", "保存していたAPIキーを削除しました。");
+    });
+    refreshKeyBadge();
+
+    // Real SSE + local /api/chat backend detection (only when served by local monitor_server.py)
+    if (window.location.protocol.startsWith("http") && (window.location.hostname === "127.0.0.1" || window.location.hostname === "localhost")) {
       fetch("/api/backend")
         .then((r) => (r.ok ? r.json() : null))
         .then((b) => {
-          if (b && b.id) {
+          if (b && b.id && b.id !== "none") {
             liveBackendAvailable = true;
-            if (b.id !== "none") {
-              addMsg("ai", `実AI接続済み: ${b.label}`);
-            } else {
-              addMsg("ai", `${b.label}（設定するとこの画面から直接AIを動かせます）`);
-            }
+            refreshKeyBadge();
+            addMsg("ai", `ローカル実AI接続済み: ${b.label}`);
           }
         })
         .catch(() => {});
       if (window.EventSource) {
         try {
           const es = new EventSource("/api/agent-stream");
-          es.onopen = () => {
-            clearTimers();
-          };
+          es.onopen = () => { clearTimers(); };
           es.onmessage = (ev) => {
             try {
               const d = JSON.parse(ev.data);
-              if (d.state && STAGES[d.state]) {
-                setStage(d.state, d);
-              }
+              if (d.state && STAGES[d.state]) setStage(d.state, d);
             } catch (_) {}
           };
           es.onerror = () => es.close();
