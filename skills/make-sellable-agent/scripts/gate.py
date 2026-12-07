@@ -30,7 +30,8 @@ def main():
     if n >= 3:
         need_skill("独立採点", 3)
         sm = read("evals/summary.md")
-        if sm and "合格" not in sm: err.append("evals/summary.md に合格の記録がありません")
+        if sm and ("不合格" in sm or not re.search(r"(?<!不)合格", sm)):
+            err.append("evals/summary.md に明確な合格の記録がありません（不合格が含まれるか、合格判定がありません）")
         cases = [p for p in (d / "evals").glob("*/") if p.is_dir()] if (d / "evals").exists() else []
         if len(cases) < 3: err.append("evals/ の実例が3件未満です")
     if n >= 4:

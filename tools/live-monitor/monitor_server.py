@@ -15,12 +15,15 @@ import argparse
 from datetime import datetime, timezone
 from http import HTTPStatus
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+import hmac
 import json
 from pathlib import Path
 import queue
+import secrets
 import signal
 import sys
 import threading
+import time
 from typing import Any
 import webbrowser
 
@@ -161,7 +164,19 @@ class MonitorHTTPServer(ThreadingHTTPServer):
         self.broker = broker
         self.verbose = verbose
         self.preferred_backend = preferred_backend
+        self.session_token = secrets.token_urlsafe(32)
+        self._rate_lock = threading.Lock()
+        self._chat_timestamps: list[float] = []
         super().__init__(server_address, handler_cls)
+
+    def allow_chat_request(self, limit: int = 20, window_sec: float = 60.0) -> bool:
+        now = time.monotonic()
+        with self._rate_lock:
+            self._chat_timestamps = [t for t in self._chat_timestamps if now - t < window_sec]
+            if len(self._chat_timestamps) >= limit:
+                return False
+            self._chat_timestamps.append(now)
+            return True
 
 
 class MonitorHandler(BaseHTTPRequestHandler):
@@ -192,6 +207,24 @@ class MonitorHandler(BaseHTTPRequestHandler):
         body = json.dumps(data, ensure_ascii=False).encode("utf-8")
         self._send_bytes(status, "application/json; charset=utf-8", body)
 
+    def _is_allowed_origin(self) -> bool:
+        origin = self.headers.get("Origin")
+        if not origin:
+            return True
+        port = self.server.server_address[1]
+        allowed = {
+            f"http://127.0.0.1:{port}",
+            f"http://localhost:{port}",
+        }
+        return origin in allowed
+
+    def _is_authenticated(self) -> bool:
+        token = self.headers.get("X-LinQ-Token", "")
+        expected = getattr(self.server, "session_token", "")
+        if not expected or not token:
+            return False
+        return hmac.compare_digest(token, expected)
+
     def do_GET(self) -> None:
         path = self.path.split("?", 1)[0]
 
@@ -199,8 +232,28 @@ class MonitorHandler(BaseHTTPRequestHandler):
             if not INDEX_FILE.is_file():
                 self._send_json(HTTPStatus.NOT_FOUND, {"error": "index.html not found"})
                 return
-            body = INDEX_FILE.read_bytes()
-            self._send_bytes(HTTPStatus.OK, "text/html; charset=utf-8", body)
+            html = INDEX_FILE.read_text(encoding="utf-8")
+            token = getattr(self.server, "session_token", "")
+            meta_tag = f'<meta name="linq-session-token" content="{token}">'
+            if "</head>" in html:
+                html = html.replace("</head>", f"  {meta_tag}\n</head>", 1)
+            self._send_bytes(HTTPStatus.OK, "text/html; charset=utf-8", html.encode("utf-8"))
+            return
+
+        if path == "/about.html":
+            about_file = BASE_DIR / "about.html"
+            if not about_file.is_file():
+                self._send_json(HTTPStatus.NOT_FOUND, {"error": "about.html not found"})
+                return
+            self._send_bytes(HTTPStatus.OK, "text/html; charset=utf-8", about_file.read_bytes())
+            return
+
+        if path == "/agente-brain.json":
+            brain_file = BASE_DIR / "agente-brain.json"
+            if not brain_file.is_file():
+                self._send_json(HTTPStatus.NOT_FOUND, {"error": "agente-brain.json not found"})
+                return
+            self._send_bytes(HTTPStatus.OK, "application/json; charset=utf-8", brain_file.read_bytes())
             return
 
         if path == "/api/state":
@@ -223,6 +276,18 @@ class MonitorHandler(BaseHTTPRequestHandler):
         if path not in ("/api/event", "/api/chat"):
             self._send_json(HTTPStatus.NOT_FOUND, {"error": "Not found"})
             return
+
+        if not self._is_allowed_origin():
+            self._send_json(HTTPStatus.FORBIDDEN, {"error": "Forbidden origin"})
+            return
+
+        if path == "/api/chat":
+            if not self._is_authenticated():
+                self._send_json(HTTPStatus.UNAUTHORIZED, {"error": "Unauthorized: missing or invalid X-LinQ-Token"})
+                return
+            if not self.server.allow_chat_request():
+                self._send_json(HTTPStatus.TOO_MANY_REQUESTS, {"error": "Rate limit exceeded (max 20/min)"})
+                return
 
         raw_len = self.headers.get("Content-Length")
         if raw_len is None:
