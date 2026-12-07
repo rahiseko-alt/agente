@@ -482,6 +482,134 @@
       .step-conn { width: 8px; }
       .chat-stage { width: min(340px, 44vw); }
     }
+    .machine-bar {
+      display: flex;
+      flex-wrap: wrap;
+      align-items: center;
+      justify-content: space-between;
+      gap: 6px;
+      padding: 8px 12px;
+      border-bottom: 1px solid rgba(148, 163, 184, 0.14);
+      background: rgba(15, 23, 42, 0.65);
+    }
+    .gate-chips {
+      display: flex;
+      flex-wrap: wrap;
+      gap: 4px;
+    }
+    .gate-chip {
+      font-size: 10px;
+      font-weight: 700;
+      padding: 2px 6px;
+      border-radius: 6px;
+      background: rgba(30, 41, 59, 0.85);
+      color: #64748b;
+      border: 1px solid rgba(148, 163, 184, 0.16);
+      letter-spacing: 0.02em;
+    }
+    .gate-chip.pass {
+      background: rgba(16, 185, 129, 0.18);
+      color: #6ee7b7;
+      border-color: rgba(52, 211, 153, 0.45);
+    }
+    .gate-chip.warn {
+      background: rgba(245, 158, 11, 0.16);
+      color: #fcd34d;
+      border-color: rgba(251, 191, 36, 0.4);
+    }
+    .machine-actions {
+      display: flex;
+      gap: 5px;
+    }
+    .m-btn {
+      border: 1px solid rgba(148, 163, 184, 0.25);
+      background: rgba(30, 41, 59, 0.85);
+      color: #cbd5e1;
+      border-radius: 7px;
+      padding: 3px 8px;
+      font-size: 10.5px;
+      font-weight: 700;
+      cursor: pointer;
+      transition: all 0.18s ease;
+    }
+    .m-btn:hover:not(:disabled) {
+      border-color: #38bdf8;
+      color: #f8fafc;
+    }
+    .m-btn:disabled {
+      opacity: 0.4;
+      cursor: not-allowed;
+    }
+    .m-btn.ready {
+      background: linear-gradient(135deg, rgba(16, 185, 129, 0.28), rgba(56, 189, 248, 0.24));
+      border-color: rgba(52, 211, 153, 0.65);
+      color: #a7f3d0;
+      box-shadow: 0 0 12px rgba(52, 211, 153, 0.25);
+    }
+
+    @media (max-width: 768px) {
+      html, body { height: 100dvh; overflow: hidden; }
+      .topbar {
+        height: 54px;
+        padding: 0 8px;
+        gap: 6px;
+      }
+      .pipeline {
+        flex: 1;
+        min-width: 0;
+        overflow-x: auto;
+        -webkit-overflow-scrolling: touch;
+        scrollbar-width: none;
+        justify-content: flex-start;
+        padding: 2px 0;
+      }
+      .pipeline::-webkit-scrollbar { display: none; }
+      .step-btn {
+        min-width: auto;
+        padding: 5px 8px;
+        flex-shrink: 0;
+      }
+      .step-label { font-size: 10px; }
+      .step-num { display: none; }
+      .step-conn { width: 6px; flex-shrink: 0; }
+      .top-actions { flex-shrink: 0; }
+      .key-btn {
+        padding: 6px 8px;
+        font-size: 11px;
+        white-space: nowrap;
+      }
+      .stage-hud {
+        top: 60px;
+        left: 8px;
+        right: 8px;
+        bottom: auto;
+        padding: 6px 10px;
+        border-radius: 12px;
+        gap: 8px;
+      }
+      .hud-title { font-size: 12px; }
+      .hud-sub { font-size: 10.5px; display: -webkit-box; -webkit-line-clamp: 1; -webkit-box-orient: vertical; overflow: hidden; }
+      .demo-btn { padding: 5px 9px; font-size: 10.5px; white-space: nowrap; flex-shrink: 0; }
+      .chat-stage {
+        left: 8px;
+        right: 8px;
+        width: auto;
+        top: auto;
+        bottom: max(8px, env(safe-area-inset-bottom));
+        height: 58dvh;
+        max-height: calc(100dvh - 124px);
+        border-radius: 16px;
+        z-index: 25;
+      }
+      .chat-head { padding: 9px 12px; font-size: 12px; }
+      .machine-bar { padding: 6px 10px; gap: 5px; }
+      .chat-log { padding: 10px 12px; min-height: 0; -webkit-overflow-scrolling: touch; }
+      .msg { font-size: 13px; max-width: 92%; }
+      .chat-input-row { padding: 8px; gap: 5px; align-items: flex-end; }
+      .icon-btn { width: 34px; height: 34px; flex-shrink: 0; font-size: 14px; }
+      .chat-input { flex: 1; min-width: 0; font-size: 16px; padding: 8px 10px; min-height: 36px; }
+      .send-btn { flex-shrink: 0; padding: 8px 12px; font-size: 13px; height: 36px; }
+    }
   </style>
 </head>
 <body>
@@ -518,8 +646,20 @@
 
   <aside class="chat-stage" id="chatStage" aria-label="チャット">
     <div class="chat-head">
-      <span>Studio Assistant</span>
+      <span>Linq Assistant</span>
       <span class="chat-head-stage" id="chatStageBadge">1. ヒアリング</span>
+    </div>
+    <div class="machine-bar" id="machineBar">
+      <div class="gate-chips">
+        <span class="gate-chip" id="gateReq" title="要件確定ゲート">要件</span>
+        <span class="gate-chip" id="gateParts" title="OSS・部品探索ゲート">探索</span>
+        <span class="gate-chip" id="gateFiles" title="生成ファイル数">生成0</span>
+        <span class="gate-chip" id="gateReview" title="別AI独立レビュー合格ゲート">独立検証</span>
+      </div>
+      <div class="machine-actions">
+        <button type="button" class="m-btn" id="btnRunReview" disabled title="別セッションの独立レビュアーAIで全生成ファイルを検査">🔍 独立レビュー</button>
+        <button type="button" class="m-btn" id="btnDownloadZip" disabled title="独立レビュー合格後に完成ZIPを1個ダウンロード">📦 ZIP出力</button>
+      </div>
     </div>
     <div class="chat-log" id="chatLog"></div>
     <div class="attach-strip" id="attachStrip"></div>
@@ -1460,20 +1600,23 @@
 
     let loadedAgenteBrain = "";
     const STUDIO_DIRECTIVES =
-      "\n\n=== ブラウザ3Dスタジオ連動タグ（必ず厳守） ===\n" +
+      "\n\n=== Linq ブラウザ自動制作マシン連動タグ（必ず厳守） ===\n" +
       "- 必ず上記の agente 本体ルール（呼び名「恒平さん」・迎合禁止・平易な日本語・1回2問まで・1問2行以内・希望時期を聞かない・白紙ヒアリング→確定条件10枠→実物スパイク→Go/No-Go→既存部品調査→ライセンス基準→独立レビュー→ブラインド検証）をそのまま実行してください。\n" +
-      "- 最初の1言でいきなり構築・完了せず、必ず会話しながら1工程ずつ進めてください。\n" +
-      "- すべての返答の1行目に、現在の工程を表すタグを必ず1つだけ付けてください（画面側で自動非表示になります）：\n" +
+      "- ブラウザ側には**機械的出口ゲート**が組み込まれています。条件未達のまま先の工程（[STAGE:build] や [STAGE:done]）を宣言しても機械が自動ブロックします。\n" +
+      "- すべての返答の1行目に、現在の工程タグを必ず1つだけ付けてください（画面側で自動非表示になります）：\n" +
       "  [STAGE:hearing]      = 1. ヒアリング（白紙要望ヒアリング・AI要否判定）\n" +
-      "  [STAGE:requirements] = 2. 要件定義（確定条件10枠・導入可否・費用境界・決定的処理とAIの境界ロック）\n" +
+      "  [STAGE:requirements] = 2. 要件定義（確定条件10枠・導入可否・費用境界・決定的処理とAIの境界ロック。確定したら [GATE:requirements_ok] を付ける）\n" +
       "  [STAGE:explore]      = 3. 探索（既存部品・OSS・スキル・ライブラリ・MCPの5系統調査）\n" +
       "  [STAGE:plan]         = 4. 計画（採用/不採用の取捨選択・フォルダ構成・オーケストレーション体制設計）\n" +
-      "  [STAGE:build]        = 5. 構築（MVP実装・実物データ動作確認）\n" +
-      "  [STAGE:review]       = 6. レビュー（code-review 独立レビュー）\n" +
-      "  [STAGE:debug]        = 7. デバッグ（致命事故ブラインドテスト・不具合修復）\n" +
-      "  [STAGE:done]         = 8. 完成（全工程完了・冒頭で「完了しました。」と明言して納品物を提示）\n" +
-      "- 探索（[STAGE:explore]）のときは、必ず2行目に [SEARCH:英語のGitHub検索キーワード]（例: [SEARCH:python pptx slide generator]）を付けてください。ブラウザが実際にGitHub APIで実在するOSS（スター数・ライセンス含む）を検索して3D空間へ並べます。\n" +
-      "- 探索・計画・構築の返答では、必ず実際に調査・検討した実名パーツで [PARTS:{\"oss\":[{\"name\":\"名称\",\"keep\":true}],\"skill\":[...],\"lib\":[...],\"mcp\":[...]}]（各カテゴリ最大4件）を付けてください。探索前は空っぽで、このタグとGitHub実検索で見つかった名前だけが正立方体ブロックとして奥から入ります。";
+      "  [STAGE:build]        = 5. 構築（MVP実装。納品する全ファイルを [FILE:相対パス]内容[/FILE] で必ず出力する）\n" +
+      "  [STAGE:review]       = 6. レビュー（ブラウザが別AIの独立レビュアーを自動起動して全ファイルを検査します）\n" +
+      "  [STAGE:debug]        = 7. デバッグ（独立レビューの指摘を修正した全ファイルを [FILE:相対パス]内容[/FILE] で出力する）\n" +
+      "  [STAGE:done]         = 8. 完成（独立レビュー合格後にのみ機械が解放します）\n" +
+      "- 探索（[STAGE:explore]）のときは、必ず [SEARCH:英語のGitHub検索キーワード]（例: [SEARCH:python short video auto editor]）を付けてください。ブラウザが実際にGitHub APIで実在OSSを検索して3D空間へ並べます。\n" +
+      "- 探索・計画・構築の返答では、必ず実際に調査・検討した実名パーツで [PARTS:{\"oss\":[{\"name\":\"名称\",\"keep\":true}],\"skill\":[...],\"lib\":[...],\"mcp\":[...]}]（各カテゴリ最大4件）を付けてください。\n" +
+      "- 構築（[STAGE:build]）と修正（[STAGE:debug]）では、必ず実行・納品できる全ファイルを次の形式で出力してください（複数可）：\n" +
+      "  [FILE:README.md]\n  ...\n  [/FILE]\n" +
+      "  [FILE:main.py]\n  ...\n  [/FILE]";
 
     function getFullSystemPrompt() {
       const core = loadedAgenteBrain || "あなたは非エンジニア向けに専用エージェントや業務システムを仕立てる制作AI（Linq）です。制作者は「恒平さん」と呼び、迎合せず事実ベースで平易に答えてください。";
@@ -1486,9 +1629,278 @@
       .then((brain) => {
         if (!brain || !brain.brainPrompt) return;
         loadedAgenteBrain = brain.brainPrompt;
-        addMsg("ai", `✓ Linq 本体ルール読込完了（${(brain.loadedFiles || []).length}ファイル / ${(brain.skills || []).length}スキル）`, "AGENTS.md・CONTEXT.md・dev-flow・grill-with-docs・code-review が裏側でそのまま稼働しています");
+        addMsg("ai", `✓ Linq 本体ルール読込完了（${(brain.loadedFiles || []).length}ファイル / ${(brain.skills || []).length}スキル）`, "ゲート強制・別AI独立レビュー・ZIP自動生成が有効です");
       })
       .catch(() => {});
+
+    // =========================================================================
+    // 4B. MECHANICAL FLOW GATE + INDEPENDENT AI REVIEWER + ZERO-DEP ZIP BUILDER
+    // =========================================================================
+    const generatedFiles = new Map(); // path -> string content
+    const flowState = {
+      requirementsLocked: false,
+      reviewPassed: false,
+      reviewRunning: false,
+      lastReviewReport: "",
+      lastReviewStatus: "idle", // idle | pass | fail
+    };
+
+    function sanitizeFilePath(rawPath) {
+      const cleaned = String(rawPath || "")
+        .replace(/\\/g, "/")
+        .replace(/^\/+/, "")
+        .split("/")
+        .filter((seg) => seg && seg !== "." && seg !== "..")
+        .join("/");
+      return cleaned || "output.txt";
+    }
+
+    function updateMachineBar() {
+      const gateReq = document.getElementById("gateReq");
+      const gateParts = document.getElementById("gateParts");
+      const gateFiles = document.getElementById("gateFiles");
+      const gateReview = document.getElementById("gateReview");
+      const btnRunReview = document.getElementById("btnRunReview");
+      const btnDownloadZip = document.getElementById("btnDownloadZip");
+
+      gateReq.className = "gate-chip" + (flowState.requirementsLocked ? " pass" : "");
+      gateParts.className = "gate-chip" + (hasRealDiscoveredParts ? " pass" : "");
+      gateFiles.textContent = `生成${generatedFiles.size}`;
+      gateFiles.className = "gate-chip" + (generatedFiles.size > 0 ? " pass" : "");
+      gateReview.textContent = flowState.reviewRunning ? "検証中…" : flowState.reviewPassed ? "独立検証✓" : flowState.lastReviewStatus === "fail" ? "要修正" : "独立検証";
+      gateReview.className = "gate-chip" + (flowState.reviewPassed ? " pass" : flowState.lastReviewStatus === "fail" || flowState.reviewRunning ? " warn" : "");
+
+      btnRunReview.disabled = generatedFiles.size === 0 || flowState.reviewRunning;
+      btnDownloadZip.disabled = generatedFiles.size === 0 || !flowState.reviewPassed;
+      btnDownloadZip.classList.toggle("ready", generatedFiles.size > 0 && flowState.reviewPassed);
+    }
+
+    function enforceStageGate(requestedStage) {
+      const target = STAGE_META[requestedStage] ? requestedStage : currentStage;
+      const idx = STAGE_META[target].idx;
+
+      if (idx >= 2 && !flowState.requirementsLocked && STAGE_META[currentStage].idx < 1) {
+        return { allowedStage: "requirements", blockedReason: "要件定義（確定条件ロック）が未通過のため、先に 2. 要件定義 を完了してください。" };
+      }
+      if (idx >= 4 && !hasRealDiscoveredParts) {
+        return { allowedStage: "explore", blockedReason: "既存部品・OSS探索（[SEARCH:] / [PARTS:]）が未完了のため、構築へ進めません。" };
+      }
+      if (idx >= 5 && generatedFiles.size === 0) {
+        return { allowedStage: "build", blockedReason: "成果物ファイル（[FILE:...]）がまだ1件も生成されていないため、レビューへ進めません。" };
+      }
+      if (idx === 7 && (!flowState.reviewPassed || generatedFiles.size === 0)) {
+        return { allowedStage: "review", blockedReason: "別AIによる独立レビューに合格するまで「8. 完成」へ進めません。" };
+      }
+      return { allowedStage: target, blockedReason: null };
+    }
+
+    // Zero-Dependency Standard ZIP Builder (STORE method + IEEE CRC-32 + UTF-8 flag)
+    const CRC32_TABLE = (() => {
+      const t = new Uint32Array(256);
+      for (let i = 0; i < 256; i++) {
+        let c = i;
+        for (let k = 0; k < 8; k++) c = (c & 1) ? (0xedb88320 ^ (c >>> 1)) : (c >>> 1);
+        t[i] = c >>> 0;
+      }
+      return t;
+    })();
+    function crc32(bytes) {
+      let c = 0xffffffff;
+      for (let i = 0; i < bytes.length; i++) c = CRC32_TABLE[(c ^ bytes[i]) & 0xff] ^ (c >>> 8);
+      return (c ^ 0xffffffff) >>> 0;
+    }
+    function buildStandardZipBlob(entries) {
+      const enc = new TextEncoder();
+      const localParts = [];
+      const centralParts = [];
+      let offset = 0;
+
+      entries.forEach(({ path, content }) => {
+        const nameBytes = enc.encode(path);
+        const dataBytes = content instanceof Uint8Array ? content : enc.encode(String(content || ""));
+        const crc = crc32(dataBytes);
+        const len = dataBytes.length;
+
+        const lh = new Uint8Array(30 + nameBytes.length);
+        const lv = new DataView(lh.buffer);
+        lv.setUint32(0, 0x04034b50, true);
+        lv.setUint16(4, 20, true);
+        lv.setUint16(6, 0x0800, true); // UTF-8 filename flag
+        lv.setUint16(8, 0, true);      // STORE (uncompressed)
+        lv.setUint32(14, crc, true);
+        lv.setUint32(18, len, true);
+        lv.setUint32(22, len, true);
+        lv.setUint16(26, nameBytes.length, true);
+        lh.set(nameBytes, 30);
+        localParts.push(lh, dataBytes);
+
+        const ch = new Uint8Array(46 + nameBytes.length);
+        const cv = new DataView(ch.buffer);
+        cv.setUint32(0, 0x02014b50, true);
+        cv.setUint16(4, 20, true);
+        cv.setUint16(6, 20, true);
+        cv.setUint16(8, 0x0800, true);
+        cv.setUint16(10, 0, true);
+        cv.setUint32(16, crc, true);
+        cv.setUint32(20, len, true);
+        cv.setUint32(24, len, true);
+        cv.setUint16(28, nameBytes.length, true);
+        cv.setUint32(42, offset, true);
+        ch.set(nameBytes, 46);
+        centralParts.push(ch);
+
+        offset += lh.length + dataBytes.length;
+      });
+
+      const centralSize = centralParts.reduce((s, p) => s + p.length, 0);
+      const eocd = new Uint8Array(22);
+      const ev = new DataView(eocd.buffer);
+      ev.setUint32(0, 0x06054b50, true);
+      ev.setUint16(8, entries.length, true);
+      ev.setUint16(10, entries.length, true);
+      ev.setUint32(12, centralSize, true);
+      ev.setUint32(16, offset, true);
+
+      return new Blob([...localParts, ...centralParts, eocd], { type: "application/zip" });
+    }
+
+    function downloadProjectZip() {
+      if (generatedFiles.size === 0) {
+        addMsg("ai", "🔒 出力対象のファイルがまだ生成されていません。先に構築工程を完了してください。");
+        return;
+      }
+      if (!flowState.reviewPassed) {
+        addMsg("ai", "🔒 独立AIレビューに合格するまで ZIP 出力はロックされています。先に「🔍 独立レビュー」を実行してください。");
+        return;
+      }
+      const entries = [];
+      generatedFiles.forEach((content, path) => entries.push({ path, content }));
+      if (!generatedFiles.has("REVIEW_REPORT.md") && flowState.lastReviewReport) {
+        entries.push({ path: "REVIEW_REPORT.md", content: `# Independent Review Report\n\n${flowState.lastReviewReport}\n` });
+      }
+      if (!generatedFiles.has("README.md")) {
+        const list = [...generatedFiles.keys()].map((p) => `- \`${p}\``).join("\n");
+        entries.push({ path: "README.md", content: `# Linq Deliverable Package\n\n## 同梱ファイル\n${list}\n` });
+      }
+      const blob = buildStandardZipBlob(entries);
+      const url = URL.createObjectURL(blob);
+      const a = document.createElement("a");
+      a.href = url;
+      a.download = "linq-deliverable.zip";
+      document.body.appendChild(a);
+      a.click();
+      a.remove();
+      setTimeout(() => URL.revokeObjectURL(url), 4000);
+      addMsg("ai", `📦 納品ZIP（linq-deliverable.zip / ${entries.length}ファイル同梱）をダウンロードしました。`);
+    }
+
+    async function callStatelessAI(systemPrompt, userPrompt) {
+      const { provider, baseUrl, model, key } = getSavedKey();
+      if (!key) throw new Error("APIキーが未設定です。右上の「⚙ AI・Drive設定」を確認してください。");
+
+      if (provider === "openai" || provider === "custom") {
+        const endpoint =
+          provider === "custom"
+            ? baseUrl || "https://openrouter.ai/api/v1/chat/completions"
+            : "https://api.openai.com/v1/chat/completions";
+        const r = await fetch(endpoint, {
+          method: "POST",
+          headers: { "Content-Type": "application/json", Authorization: `Bearer ${key}` },
+          body: JSON.stringify({
+            model: model || "gpt-4.1-mini",
+            messages: [
+              { role: "system", content: systemPrompt },
+              { role: "user", content: userPrompt },
+            ],
+          }),
+        });
+        const d = await r.json();
+        if (!r.ok) throw new Error((d.error && d.error.message) || `API HTTP ${r.status}`);
+        return ((d.choices && d.choices[0] && d.choices[0].message && d.choices[0].message.content) || "").trim();
+      }
+
+      const gemModel = encodeURIComponent(model || "gemini-4-neon");
+      const url = `https://generativelanguage.googleapis.com/v1beta/models/${gemModel}:generateContent`;
+      const r = await fetch(url, {
+        method: "POST",
+        headers: { "Content-Type": "application/json", "x-goog-api-key": key },
+        body: JSON.stringify({
+          system_instruction: { parts: [{ text: systemPrompt }] },
+          contents: [{ role: "user", parts: [{ text: userPrompt }] }],
+        }),
+      });
+      const d = await r.json();
+      if (!r.ok) throw new Error((d.error && d.error.message) || `Gemini HTTP ${r.status}`);
+      const parts = (d.candidates && d.candidates[0] && d.candidates[0].content && d.candidates[0].content.parts) || [];
+      return parts.map((p) => p.text || "").join("").trim();
+    }
+
+    async function runIndependentReview(autoFixDepth = 0) {
+      if (generatedFiles.size === 0) {
+        addMsg("ai", "🔒 検査対象の生成ファイルがありません。構築工程で [FILE:...] を生成してから実行してください。");
+        return;
+      }
+      if (flowState.reviewRunning) return;
+      flowState.reviewRunning = true;
+      updateMachineBar();
+      setStage("review", "別セッションの独立レビュアーAIが全ファイルをブラインド検査中...");
+
+      const bundle = [...generatedFiles.entries()]
+        .map(([p, c]) => `=== FILE: ${p} ===\n${c.slice(0, 16000)}\n`)
+        .join("\n");
+      const reviewerSystem =
+        "あなたは実装者と完全に独立した厳格なコードレビュアー（code-review）です。実装時の会話履歴は一切見ず、提出されたファイル群だけを検査します。\n" +
+        "検査観点（1つでも致命違反があれば必ず FAIL）：\n" +
+        "1. APIキー・パスワード・個人情報・トークン等の直書きがないか\n" +
+        "2. 元データ破壊・勝手な送信/削除・危険なコマンド・パストラバーサルがないか\n" +
+        "3. GPL/AGPL ライセンスの無断同梱がないか\n" +
+        "4. 構文エラー・未定義参照・明らかなバグや実行不能な欠陥がないか\n" +
+        "返答の1行目は必ず `[REVIEW:PASS]` または `[REVIEW:FAIL]` のどちらかだけにして、続けて簡潔な日本語で根拠・指摘箇条書きを書いてください。";
+
+      try {
+        const reply = await callStatelessAI(reviewerSystem, `以下の成果物ファイル群（${generatedFiles.size}件）を独立レビューしてください。\n\n${bundle}`);
+        const passed = /^\[REVIEW:PASS\]/i.test(reply.trim());
+        const cleanReport = reply.replace(/^\[REVIEW:(PASS|FAIL)\]\s*/i, "").trim();
+        flowState.lastReviewReport = cleanReport;
+
+        if (passed) {
+          flowState.reviewPassed = true;
+          flowState.lastReviewStatus = "pass";
+          flowState.reviewRunning = false;
+          updateMachineBar();
+          setStage("done", "完了しました。独立AIレビュー合格・納品ZIP出力が可能です");
+          addMsg("ai", `✅ 独立AIレビュー合格（違反0件）\n${cleanReport}`, "上の「📦 ZIP出力」から完成パッケージ（linq-deliverable.zip）をダウンロードできます。");
+          return;
+        }
+
+        flowState.reviewPassed = false;
+        flowState.lastReviewStatus = "fail";
+        flowState.reviewRunning = false;
+        updateMachineBar();
+        setStage("debug", "独立レビュー指摘を検知しました。修復工程へ移行します...");
+        addMsg("ai", `⚠ 独立AIレビュー指摘あり（自動修復 ${autoFixDepth + 1}/2）\n${cleanReport}`);
+
+        if (autoFixDepth < 2) {
+          const { provider, baseUrl, model, key } = getSavedKey();
+          if (key) {
+            const fixPrompt =
+              `独立レビュアーから以下の指摘が出ました。指摘箇所をすべて修正し、修正後の完全なファイルを [FILE:相対パス]...[/FILE] で出力してください（1行目は [STAGE:debug]）。\n\n${cleanReport}`;
+            const fixReply = await callDirectBrowserAI(fixPrompt, provider, model, key, baseUrl, []);
+            const parsed = parseAiDirectives(fixReply);
+            if (parsed.files.length > 0) {
+              parsed.files.forEach((f) => generatedFiles.set(f.path, f.content));
+              updateMachineBar();
+              addMsg("ai", `🔧 自動修復を適用しました（${parsed.files.map((f) => f.path).join(", ")}）。再レビューを実行します...`);
+              await runIndependentReview(autoFixDepth + 1);
+            }
+          }
+        }
+      } catch (err) {
+        flowState.reviewRunning = false;
+        updateMachineBar();
+        addMsg("ai", `独立レビュー実行エラー: ${err.message}`);
+      }
+    }
 
     function extractBalancedPartsTag(text) {
       const idx = text.search(/\[PARTS:\s*\{/i);
@@ -1524,19 +1936,30 @@
       let text = String(raw || "").trim();
       let stage = null;
       let searchQuery = null;
+      let gateReqOk = false;
+      const files = [];
 
       const sm = text.match(/\[STAGE:(hearing|requirements|explore|plan|build|review|debug|done)\]/i);
       if (sm) {
         stage = sm[1].toLowerCase();
         text = text.replace(sm[0], "").trim();
       }
+      if (/\[GATE:requirements_ok\]/i.test(text)) {
+        gateReqOk = true;
+        text = text.replace(/\[GATE:requirements_ok\]/ig, "").trim();
+      }
       const qm = text.match(/\[SEARCH:([^\]]+)\]/i);
       if (qm) {
         searchQuery = qm[1].trim();
         text = text.replace(qm[0], "").trim();
       }
+      text = text.replace(/\[FILE:([^\]]+)\]\s*\n?([\s\S]*?)\n?\[\/FILE\]/ig, (_, rawPath, body) => {
+        const p = sanitizeFilePath(rawPath.trim());
+        files.push({ path: p, content: String(body || "").trimEnd() + "\n" });
+        return `📄 生成ファイル: ${p}`;
+      });
       const { parts, text: cleaned } = extractBalancedPartsTag(text);
-      return { stage, searchQuery, parts, cleanText: cleaned };
+      return { stage, searchQuery, parts, gateReqOk, files, cleanText: cleaned };
     }
 
     const SAFE_LICENSES = new Set(["MIT", "Apache-2.0", "BSD-2-Clause", "BSD-3-Clause", "ISC", "MPL-2.0", "Unlicense"]);
@@ -1776,8 +2199,43 @@
       const summary = repos
         .map((r) => `・${r.fullName} (★${r.stars.toLocaleString()} / ${r.license} → ${r.keep ? "採用候補" : "ライセンス注意・除外"})`)
         .join("\n");
+      updateMachineBar();
       addMsg("ai", `🔍 GitHub 実検索結果（${searchQuery}）\n${summary}`, "3Dの「OSS」列へ実在リポジトリを反映しました");
     }
+
+    async function applyParsedAiTurn(parsed, allowAutoReview = false) {
+      if (parsed.gateReqOk || parsed.stage === "requirements") {
+        flowState.requirementsLocked = true;
+      }
+      if (parsed.parts) {
+        hasRealDiscoveredParts = true;
+        currentPartsData = { ...currentPartsData, ...parsed.parts };
+        rebuildPartModules(currentPartsData);
+      }
+      if (parsed.files && parsed.files.length > 0) {
+        parsed.files.forEach((f) => generatedFiles.set(f.path, f.content));
+        flowState.reviewPassed = false;
+        flowState.lastReviewStatus = "idle";
+      }
+      if (parsed.searchQuery) {
+        await applyRealOssSearch(parsed.searchQuery);
+      }
+
+      const { allowedStage, blockedReason } = enforceStageGate(parsed.stage || currentStage);
+      setStage(allowedStage);
+      updateMachineBar();
+      addMsg("ai", parsed.cleanText);
+      if (blockedReason) {
+        addMsg("ai", `🔒 機械出口ゲート: ${blockedReason}`);
+      }
+      if (allowAutoReview && parsed.files && parsed.files.length > 0 && (allowedStage === "build" || allowedStage === "review" || allowedStage === "debug")) {
+        await runIndependentReview(0);
+      }
+    }
+
+    document.getElementById("btnRunReview").addEventListener("click", () => runIndependentReview(0));
+    document.getElementById("btnDownloadZip").addEventListener("click", downloadProjectZip);
+    updateMachineBar();
 
     async function handleUserText(text, attachments = []) {
       clearDemoTimers();
@@ -1800,17 +2258,10 @@
             body: JSON.stringify({ message: historyText, history: chatHistory }),
           });
           const data = await res.json();
-          const { stage, searchQuery, parts, cleanText } = parseAiDirectives(data.reply || data.error || "（応答を取得できませんでした）");
+          const parsed = parseAiDirectives(data.reply || data.error || "（応答を取得できませんでした）");
           chatHistory.push({ role: "user", text: historyText });
-          chatHistory.push({ role: "ai", text: cleanText });
-          if (parts) {
-            hasRealDiscoveredParts = true;
-            currentPartsData = { ...currentPartsData, ...parts };
-            rebuildPartModules(currentPartsData);
-          }
-          if (stage) setStage(stage);
-          addMsg("ai", cleanText);
-          if (searchQuery) await applyRealOssSearch(searchQuery);
+          chatHistory.push({ role: "ai", text: parsed.cleanText });
+          await applyParsedAiTurn(parsed, Boolean(getSavedKey().key));
           return;
         } catch (err) {
           addMsg("ai", `通信エラー: ${err.message}`);
@@ -1823,17 +2274,10 @@
         setStage(currentStage, "AIが現在の工程に沿って回答を考えています...");
         try {
           const rawReply = await callDirectBrowserAI(text, provider, model, key, baseUrl, attachments);
-          const { stage, searchQuery, parts, cleanText } = parseAiDirectives(rawReply);
+          const parsed = parseAiDirectives(rawReply);
           chatHistory.push({ role: "user", text: historyText });
-          chatHistory.push({ role: "ai", text: cleanText });
-          if (parts) {
-            hasRealDiscoveredParts = true;
-            currentPartsData = { ...currentPartsData, ...parts };
-            rebuildPartModules(currentPartsData);
-          }
-          setStage(stage || currentStage);
-          addMsg("ai", cleanText);
-          if (searchQuery) await applyRealOssSearch(searchQuery);
+          chatHistory.push({ role: "ai", text: parsed.cleanText });
+          await applyParsedAiTurn(parsed, true);
           return;
         } catch (err) {
           setStage(currentStage);
@@ -1842,7 +2286,7 @@
         }
       }
 
-      addMsg("ai", "右上の「⚙ AI・Drive設定」でモデル（Gemini 4 Neon 等）と API キーを保存すると、会話しながら7工程と3Dパーツ組立がリアルタイム連動します。");
+      addMsg("ai", "右上の「⚙ AI・Drive設定」でモデル（Gemini 4 Neon 等）と API キーを保存すると、8工程・機械ゲート・独立AIレビュー・ZIP生成が自動で連動します。");
     }
 
     // Settings Modal
