@@ -809,112 +809,67 @@
     coreLight.position.set(0.35, -0.5, 1.8);
     scene.add(coreLight);
 
-    // 1. Vast 3D Cosmic Starfield (1,600 multi-depth twinkling stars with realistic color temperatures)
-    const starCount = 1600;
-    const starPos = new Float32Array(starCount * 3);
-    const starMeta = new Float32Array(starCount * 3); // size, phase, temp
-    for (let i = 0; i < starCount; i++) {
-      const r = 24 + Math.random() * 58;
-      const theta = Math.random() * Math.PI * 2;
-      const phi = Math.acos(2 * Math.random() - 1);
-      starPos[i * 3]     = r * Math.sin(phi) * Math.cos(theta);
-      starPos[i * 3 + 1] = r * Math.cos(phi) * 0.72 + 4.0;
-      starPos[i * 3 + 2] = r * Math.sin(phi) * Math.sin(theta);
-      starMeta[i * 3]     = 0.7 + Math.random() * 1.9;
-      starMeta[i * 3 + 1] = Math.random() * 6.283;
-      starMeta[i * 3 + 2] = Math.random();
-    }
-    const starGeo = new THREE.BufferGeometry();
-    starGeo.setAttribute("position", new THREE.BufferAttribute(starPos, 3));
-    starGeo.setAttribute("aMeta", new THREE.BufferAttribute(starMeta, 3));
-    const starUniforms = { uTime: { value: 0 }, uBoost: { value: 0.45 } };
-    const starMat = new THREE.ShaderMaterial({
-      uniforms: starUniforms,
-      transparent: true,
-      depthWrite: false,
-      blending: THREE.AdditiveBlending,
-      vertexShader: `
-        attribute vec3 aMeta;
-        uniform float uTime;
-        uniform float uBoost;
-        varying float vAlpha;
-        varying vec3 vCol;
-        void main() {
-          vec4 mv = modelViewMatrix * vec4(position, 1.0);
-          gl_Position = projectionMatrix * mv;
-          float twinkle = 0.65 + 0.35 * sin(uTime * (1.2 + aMeta.x) + aMeta.y);
-          gl_PointSize = aMeta.x * (1.1 + uBoost * 0.5) * (36.0 / max(8.0, -mv.z));
-          vAlpha = twinkle * (0.45 + 0.55 * uBoost);
-          // Warm champagne, pure white, or ice-blue starlight
-          vec3 cWarm = vec3(1.0, 0.90, 0.72);
-          vec3 cIce  = vec3(0.72, 0.88, 1.0);
-          vCol = mix(cIce, cWarm, smoothstep(0.35, 0.85, aMeta.z));
-        }
-      `,
-      fragmentShader: `
-        varying float vAlpha;
-        varying vec3 vCol;
-        void main() {
-          float d = length(gl_PointCoord - 0.5);
-          float core = exp(-d * d * 28.0);
-          gl_FragColor = vec4(vCol * 1.35, core * vAlpha);
-        }
-      `,
-    });
-    const starField = new THREE.Points(starGeo, starMat);
-    scene.add(starField);
+    // 1. Simple Dark Maintenance Dock / Hangar Bay (宇宙・星雲を完全撤去し、軽量な暗黒整備ドックへ)
+    scene.background = new THREE.Color(0x05070b);
+    scene.fog = new THREE.FogExp2(0x05070b, 0.022);
 
-    // 2. Volumetric Deep-Space Nebula & Aurora Dome
-    const auroraUniforms = {
-      uTime: { value: 0 },
-      uColA: { value: new THREE.Color(0x0b1f3a) },
-      uColB: { value: new THREE.Color(0x38bdf8) },
-      uIntensity: { value: 0.14 },
-    };
-    const auroraMat = new THREE.ShaderMaterial({
-      uniforms: auroraUniforms,
-      side: THREE.BackSide,
-      depthWrite: false,
-      vertexShader: `
-        varying vec3 vDir;
-        void main() {
-          vDir = normalize(position);
-          gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0);
-        }
-      `,
-      fragmentShader: `
-        uniform float uTime;
-        uniform vec3 uColA;
-        uniform vec3 uColB;
-        uniform float uIntensity;
-        varying vec3 vDir;
-        float hash(vec2 p){ return fract(sin(dot(p, vec2(127.1, 311.7))) * 43758.5453); }
-        float noise(vec2 p){
-          vec2 i = floor(p), f = fract(p);
-          f = f * f * (3.0 - 2.0 * f);
-          return mix(mix(hash(i), hash(i+vec2(1,0)), f.x), mix(hash(i+vec2(0,1)), hash(i+vec2(1,1)), f.x), f.y);
-        }
-        float fbm(vec2 p){
-          float v = 0.0, a = 0.5;
-          for(int i=0;i<4;i++){ v += a * noise(p); p = p * 2.04 + vec2(0.11, -0.19); a *= 0.5; }
-          return v;
-        }
-        void main() {
-          vec3 d = normalize(vDir);
-          float ang = atan(d.x, -d.z);
-          float elev = d.y;
-          vec2 uv = vec2(ang * 1.25, elev * 2.4);
-          float n1 = fbm(uv + vec2(uTime * 0.055, -uTime * 0.035));
-          float n2 = fbm(uv * 1.9 - vec2(uTime * 0.08, uTime * 0.04) + n1 * 1.15);
-          float nebula = smoothstep(0.28, 0.84, n2) * exp(-abs(elev - 0.14) * 2.8);
-          float shafts = pow(0.5 + 0.5 * sin(ang * 6.0 + uTime * 0.28 + n1 * 2.2), 4.0) * exp(-abs(elev) * 2.4);
-          vec3 col = vec3(0.008, 0.012, 0.024);
-          col += mix(uColA, uColB, n1) * (nebula * 0.78 + shafts * 0.45) * uIntensity;
-          gl_FragColor = vec4(col, 1.0);
-        }
-      `,
+    const dockGroup = new THREE.Group();
+    dockGroup.position.set(0.35, 0, 1.8);
+    scene.add(dockGroup);
+
+    const dockSteelMat = new THREE.MeshStandardMaterial({
+      color: 0x0f141d,
+      metalness: 0.78,
+      roughness: 0.42,
     });
-    scene.add(new THREE.Mesh(new THREE.SphereGeometry(90, 32, 24), auroraMat));
+    const dockTrimMat = new THREE.MeshStandardMaterial({
+      color: 0x1a2230,
+      metalness: 0.85,
+      roughness: 0.28,
+    });
+    const dockRingMat = new THREE.MeshStandardMaterial({
+      color: 0xe0f2fe,
+      emissive: 0x38bdf8,
+      emissiveIntensity: 1.4,
+      roughness: 0.15,
+      metalness: 0.2,
+      toneMapped: false,
+    });
+    const dockLightMat = new THREE.MeshStandardMaterial({
+      color: 0xf8fafc,
+      emissive: 0xdbeafe,
+      emissiveIntensity: 1.5,
+      roughness: 0.2,
+      metalness: 0.1,
+      toneMapped: false,
+    });
+
+    // Circular Robot Maintenance Turntable Pad
+    const dockPad = new THREE.Mesh(new THREE.CylinderGeometry(2.15, 2.38, 0.24, 48), dockSteelMat);
+    dockPad.position.set(0, -3.02, 0);
+    dockGroup.add(dockPad);
+
+    const dockPadRing = new THREE.Mesh(new THREE.TorusGeometry(2.18, 0.022, 12, 72), dockRingMat);
+    dockPadRing.rotation.x = Math.PI / 2;
+    dockPadRing.position.set(0, -2.89, 0);
+    dockGroup.add(dockPadRing);
+
+    // Minimal Hangar Gantry Pillars + Overhead Work Light Bar (behind robot)
+    [-3.35, 3.35].forEach((px) => {
+      const pillar = new THREE.Mesh(new THREE.BoxGeometry(0.28, 8.2, 0.36), dockSteelMat);
+      pillar.position.set(px, 0.95, -3.4);
+      dockGroup.add(pillar);
+      const brace = new THREE.Mesh(new THREE.BoxGeometry(0.46, 0.22, 0.54), dockTrimMat);
+      brace.position.set(px, -3.04, -3.4);
+      dockGroup.add(brace);
+    });
+    const topBeam = new THREE.Mesh(new THREE.BoxGeometry(7.2, 0.28, 0.42), dockTrimMat);
+    topBeam.position.set(0, 4.95, -3.4);
+    dockGroup.add(topBeam);
+
+    const overheadLamp = new THREE.Mesh(new THREE.BoxGeometry(4.6, 0.07, 0.16), dockLightMat);
+    overheadLamp.position.set(0, 4.78, -3.4);
+    dockGroup.add(overheadLamp);
 
     // 3. Crystal Plaza Obsidian Mirror Floor (GLSL radial reflections, radar sweep, & harmonic rings)
     const floorUniforms = {
@@ -1805,22 +1760,15 @@
       const colPrimary = [midnightBlue, sapphireColor, cosmicViolet, sapphireColor, sapphireColor, platinumColor, emeraldColor, emeraldColor][idx];
       const colAccent  = [sapphireColor, sapphireColor, sapphireColor, champagneGold, champagneGold, sapphireColor, emeraldColor, champagneGold][idx];
 
-      // Subtle starfield drift & brightness
-      starField.rotation.y = t * 0.012;
-      starUniforms.uTime.value = t;
-      starUniforms.uBoost.value = damp(starUniforms.uBoost.value, isExplore ? 1.0 : isDone ? 1.15 : idx === 0 ? 0.35 : 0.65, 3.5, dt);
-
-      // Light crescendo: truly quiet & dim in Hearing -> majestic radiant finale in Done!
-      const wantAurora = [0.10, 0.24, 0.72, 0.78, 1.05, 0.92, 1.02, 1.45][idx];
+      // Dark Maintenance Dock Lighting (quiet in Hearing -> energized in Build/Done)
       const wantVortex = [0.02, 0.08, 0.36, 0.48, 0.92, 0.45, 0.52, 0.38][idx];
       const wantFloor  = [0.08, 0.18, 0.55, 0.68, 0.92, 0.85, 0.92, 1.25][idx];
       const wantLight  = [1.4,  2.8,  5.5,  6.5,  9.5,  8.5,  9.2,  13.5][idx];
-      const wantBloom  = [0.30, 0.42, 0.64, 0.70, 0.84, 0.76, 0.82, 1.05][idx];
+      const wantBloom  = [0.28, 0.38, 0.56, 0.62, 0.78, 0.72, 0.78, 0.96][idx];
 
-      auroraUniforms.uTime.value = t;
-      auroraUniforms.uColA.value.lerp(colPrimary, 1 - Math.exp(-3.2 * dt));
-      auroraUniforms.uColB.value.lerp(colAccent, 1 - Math.exp(-3.2 * dt));
-      auroraUniforms.uIntensity.value = damp(auroraUniforms.uIntensity.value, wantAurora, 3.8, dt);
+      dockRingMat.emissive.lerp(isDone ? champagneGold : colAccent, 1 - Math.exp(-3.5 * dt));
+      dockRingMat.emissiveIntensity = damp(dockRingMat.emissiveIntensity, [0.55, 1.0, 1.5, 1.8, 2.4, 2.1, 2.5, 3.2][idx], 4.0, dt);
+      dockLightMat.emissiveIntensity = damp(dockLightMat.emissiveIntensity, [0.8, 1.1, 1.5, 1.6, 2.0, 1.8, 1.9, 2.4][idx], 4.0, dt);
 
       sparkUniforms.uTime.value = t;
       sparkUniforms.uColorA.value.lerp(colPrimary, 1 - Math.exp(-3.5 * dt));
