@@ -548,9 +548,16 @@
     }
 
     @media (max-width: 768px) {
-      html, body { height: 100dvh; overflow: hidden; }
+      html, body { height: 100dvh; overflow: hidden; background: #04060b; }
+      #stage3d {
+        top: 52px;
+        left: 0;
+        right: 0;
+        bottom: auto;
+        height: 44dvh;
+      }
       .topbar {
-        height: 54px;
+        height: 52px;
         padding: 0 8px;
         gap: 6px;
       }
@@ -578,31 +585,22 @@
         font-size: 11px;
         white-space: nowrap;
       }
-      .stage-hud {
-        top: 60px;
-        left: 8px;
-        right: 8px;
-        bottom: auto;
-        padding: 6px 10px;
-        border-radius: 12px;
-        gap: 8px;
+      .stage-hud,
+      .machine-bar,
+      .chat-head {
+        display: none !important;
       }
-      .hud-title { font-size: 12px; }
-      .hud-sub { font-size: 10.5px; display: -webkit-box; -webkit-line-clamp: 1; -webkit-box-orient: vertical; overflow: hidden; }
-      .demo-btn { padding: 5px 9px; font-size: 10.5px; white-space: nowrap; flex-shrink: 0; }
       .chat-stage {
         left: 8px;
         right: 8px;
         width: auto;
-        top: auto;
+        top: calc(52px + 44dvh + 4px);
         bottom: max(8px, env(safe-area-inset-bottom));
-        height: 58dvh;
-        max-height: calc(100dvh - 124px);
+        height: auto;
+        max-height: none;
         border-radius: 16px;
         z-index: 25;
       }
-      .chat-head { padding: 9px 12px; font-size: 12px; }
-      .machine-bar { padding: 6px 10px; gap: 5px; }
       .chat-log { padding: 10px 12px; min-height: 0; -webkit-overflow-scrolling: touch; }
       .msg { font-size: 13px; max-width: 92%; }
       .chat-input-row { padding: 8px; gap: 5px; align-items: flex-end; }
@@ -811,8 +809,15 @@
     const scene = new THREE.Scene();
     scene.fog = new THREE.FogExp2(0x04060b, 0.026);
 
-    const camera = new THREE.PerspectiveCamera(38, window.innerWidth / window.innerHeight, 0.1, 120);
-    const lookTarget = new THREE.Vector3(-1.55, 0.35, 0.25);
+    const initW = container.clientWidth || window.innerWidth;
+    const initH = container.clientHeight || window.innerHeight;
+    const isMobileInit = window.innerWidth <= 768;
+    const camera = new THREE.PerspectiveCamera(isMobileInit ? 44 : 38, initW / Math.max(1, initH), 0.1, 120);
+    const lookTarget = new THREE.Vector3(
+      isMobileInit ? 0.35 : -1.55,
+      isMobileInit ? -0.55 : 0.35,
+      isMobileInit ? 1.8 : 0.25
+    );
 
     const renderer = new THREE.WebGLRenderer({
       antialias: true,
@@ -820,7 +825,7 @@
       stencil: false,
     });
     renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 1.75));
-    renderer.setSize(window.innerWidth, window.innerHeight);
+    renderer.setSize(initW, initH);
     renderer.toneMapping = THREE.ACESFilmicToneMapping;
     renderer.toneMappingExposure = 1.15;
     container.appendChild(renderer.domElement);
@@ -835,7 +840,7 @@
     const composer = new EffectComposer(renderer);
     composer.addPass(new RenderPass(scene, camera));
     const bloomPass = new UnrealBloomPass(
-      new THREE.Vector2(window.innerWidth, window.innerHeight),
+      new THREE.Vector2(initW, initH),
       0.68, // luminous volumetric glow without washing out labels
       0.52,
       0.55
@@ -1341,14 +1346,23 @@
       targetDist = THREE.MathUtils.clamp(targetDist + ev.deltaY * 0.008, 9.8, 19.5);
     }, { passive: true });
 
-    window.addEventListener("resize", () => {
-      const w = window.innerWidth, h = window.innerHeight;
-      camera.aspect = w / h;
+    function syncViewportLayout() {
+      const w = container.clientWidth || window.innerWidth;
+      const h = container.clientHeight || window.innerHeight;
+      const isMobile = window.innerWidth <= 768;
+      camera.fov = isMobile ? 44 : 38;
+      camera.aspect = w / Math.max(1, h);
       camera.updateProjectionMatrix();
       renderer.setSize(w, h);
       composer.setSize(w, h);
       bloomPass.setSize(w, h);
-    });
+      lookTarget.set(
+        isMobile ? 0.35 : -1.55,
+        isMobile ? -0.55 : 0.35,
+        isMobile ? 1.8 : 0.25
+      );
+    }
+    window.addEventListener("resize", syncViewportLayout);
 
     // =========================================================================
     // 3. STAGE STATE CONTROLLER & FRAME-RATE-INDEPENDENT 60FPS ANIMATION LOOP
@@ -1902,7 +1916,20 @@
           flowState.reviewRunning = false;
           updateMachineBar();
           setStage("done", "完了しました。独立AIレビュー合格・納品ZIP出力が可能です");
-          addMsg("ai", `✅ 独立AIレビュー合格（違反0件）\n${cleanReport}`, "上の「📦 ZIP出力」から完成パッケージ（linq-deliverable.zip）をダウンロードできます。");
+          addMsg("ai", `✅ 完了しました。独立AIレビュー合格（違反0件）\n${cleanReport}`);
+          const dlWrap = document.createElement("div");
+          dlWrap.style.marginTop = "4px";
+          const dlBtn = document.createElement("button");
+          dlBtn.type = "button";
+          dlBtn.className = "m-btn ready";
+          dlBtn.style.padding = "8px 14px";
+          dlBtn.style.fontSize = "12px";
+          dlBtn.textContent = "📦 完成ZIPをダウンロード（linq-deliverable.zip）";
+          dlBtn.addEventListener("click", downloadProjectZip);
+          dlWrap.appendChild(dlBtn);
+          const logEl = document.getElementById("chatLog");
+          logEl.appendChild(dlWrap);
+          logEl.scrollTop = logEl.scrollHeight;
           return;
         }
 
@@ -2661,16 +2688,13 @@
       }
     });
 
-    // Top 7-stage manual preview clicks & Full 7-Stage Demo button
+    // Top 8-stage clicks (strictly show only genuinely discovered parts — never inject dummy blocks)
     document.querySelectorAll(".step-btn").forEach((btn) => {
       btn.addEventListener("click", () => {
         clearDemoTimers();
         const st = btn.dataset.stage;
-        if ((st === "hearing" || st === "requirements") && !hasRealDiscoveredParts) {
+        if (!hasRealDiscoveredParts) {
           currentPartsData = { oss: [], skill: [], lib: [], mcp: [] };
-          rebuildPartModules(currentPartsData);
-        } else if (STAGE_META[st].idx >= 2 && !hasRealDiscoveredParts && !partModules.length) {
-          currentPartsData = JSON.parse(JSON.stringify(DEFAULT_PARTS));
           rebuildPartModules(currentPartsData);
         }
         setStage(st);
