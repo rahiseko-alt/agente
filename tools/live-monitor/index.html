@@ -610,6 +610,7 @@
   <script type="module">
     import * as THREE from "three";
     import { RoundedBoxGeometry } from "three/addons/geometries/RoundedBoxGeometry.js";
+    import { Reflector } from "three/addons/objects/Reflector.js";
     import { EffectComposer } from "three/addons/postprocessing/EffectComposer.js";
     import { RenderPass } from "three/addons/postprocessing/RenderPass.js";
     import { UnrealBloomPass } from "three/addons/postprocessing/UnrealBloomPass.js";
@@ -684,40 +685,48 @@
     renderer.toneMappingExposure = 1.18;
     container.appendChild(renderer.domElement);
 
-    // Custom Luxury Studio Softbox HDRI Environment (automotive/watchmaking specular reflections!)
+    // Custom True-HDR Studio Softbox Environment (unclamped values > 1.0 -> real automotive/watchmaking glints!)
     function buildStudioSoftboxEnv() {
       const envScene = new THREE.Scene();
-      envScene.background = new THREE.Color(0x040710);
+      envScene.background = new THREE.Color(0x02040a);
       const addPanel = (w, h, colorHex, intensity, pos, look) => {
         const m = new THREE.Mesh(
           new THREE.PlaneGeometry(w, h),
-          new THREE.MeshBasicMaterial({ color: new THREE.Color(colorHex).multiplyScalar(intensity), side: THREE.DoubleSide })
+          new THREE.MeshBasicMaterial({
+            color: new THREE.Color(colorHex).multiplyScalar(intensity),
+            side: THREE.DoubleSide,
+            toneMapped: false,
+          })
         );
         m.position.set(...pos);
         m.lookAt(...look);
         envScene.add(m);
       };
-      addPanel(18, 4,  0xe0f2fe, 3.2, [0, 14, 2],    [0, 0, 0]);  // Overhead ice-white softbox strip
-      addPanel(10, 12, 0x38bdf8, 2.2, [-14, 5, 6],   [0, 0, 0]);  // Left sapphire rim panel
-      addPanel(10, 12, 0xfbbf24, 1.8, [14, 6, -4],   [0, 0, 0]);  // Right warm champagne-gold rim panel
-      addPanel(14, 6,  0x818cf8, 1.4, [0, 4, -14],   [0, 0, 0]);  // Back deep-violet fill
-      addPanel(16, 16, 0x0f172a, 0.7, [0, -10, 0],   [0, 0, 0]);  // Subtle floor bounce
+      addPanel(20, 3.2, 0xf0f9ff, 7.5, [0, 14, 3],    [0, 0, 0]);  // Razor-bright overhead white softbox strip
+      addPanel(9,  14,  0x38bdf8, 4.8, [-14, 5, 7],   [0, 0, 0]);  // Left electric-sapphire rim
+      addPanel(9,  14,  0xfcd34d, 4.2, [14, 6, -4],   [0, 0, 0]);  // Right warm champagne-gold rim
+      addPanel(16, 4.5, 0x818cf8, 2.8, [0, 4, -15],   [0, 0, 0]);  // Back cosmic-violet edge
+      addPanel(22, 22,  0x060b16, 0.6, [0, -10, 0],   [0, 0, 0]);  // Dark obsidian floor bounce
       const gen = new THREE.PMREMGenerator(renderer);
-      const tex = gen.fromScene(envScene, 0.03).texture;
+      const tex = gen.fromScene(envScene, 0.025).texture;
       gen.dispose();
       return tex;
     }
     scene.environment = buildStudioSoftboxEnv();
-    scene.environmentIntensity = 1.15;
+    scene.environmentIntensity = 1.65;
 
-    // Selective HDR UnrealBloom Post-Processing
-    const composer = new EffectComposer(renderer);
+    // True 16-bit HalfFloat HDR EffectComposer (prevents 8-bit 1.0 clamping so real HDR bloom & hot speculars shine!)
+    const hdrTarget = new THREE.WebGLRenderTarget(window.innerWidth, window.innerHeight, {
+      type: THREE.HalfFloatType,
+      samples: 4,
+    });
+    const composer = new EffectComposer(renderer, hdrTarget);
     composer.addPass(new RenderPass(scene, camera));
     const bloomPass = new UnrealBloomPass(
       new THREE.Vector2(window.innerWidth, window.innerHeight),
-      0.42,
-      0.58,
-      0.52
+      0.55,
+      0.68,
+      0.95
     );
     composer.addPass(bloomPass);
     composer.addPass(new OutputPass());
@@ -900,20 +909,32 @@
           float doneWave1 = exp(-abs(dist - mod(uTime * 2.4, 14.0)) * 3.8) * exp(-dist * 0.12) * uDone;
           float doneWave2 = exp(-abs(dist - mod(uTime * 2.4 + 7.0, 14.0)) * 3.8) * exp(-dist * 0.12) * uDone;
 
-          vec3 col = vec3(0.008, 0.012, 0.022);
-          col += uCoreColor * line * gridFade * (0.08 + 0.18 * uEnergy);
-          col += uCoreColor * (pool * 0.45 + plazaRing1 * 0.55 + plazaRing2 * 0.35);
-          col += mix(uCoreColor, vec3(0.85, 0.96, 1.0), 0.4) * (radarWave * 0.95 + sweepSector * 0.45);
-          col += mix(uCoreColor, uAccentColor, 0.55) * (doneWave1 + doneWave2) * 0.9;
+          vec3 col = vec3(0.0);
+          col += uCoreColor * line * gridFade * (0.06 + 0.14 * uEnergy);
+          col += uCoreColor * (pool * 0.42 + plazaRing1 * 0.55 + plazaRing2 * 0.35);
+          col += mix(uCoreColor, vec3(0.85, 0.96, 1.0), 0.4) * (radarWave * 1.1 + sweepSector * 0.48);
+          col += mix(uCoreColor, uAccentColor, 0.55) * (doneWave1 + doneWave2) * 1.15;
 
-          float alpha = clamp(gridFade * 0.72 + pool * 0.9 + radarWave * 0.8 + (doneWave1 + doneWave2) * 0.8, 0.0, 0.96);
+          float alpha = clamp(gridFade * 0.35 + pool * 0.65 + radarWave * 0.85 + (doneWave1 + doneWave2) * 0.85, 0.0, 0.92);
           gl_FragColor = vec4(col, alpha);
         }
       `,
+      blending: THREE.AdditiveBlending,
     });
+    // Real-time Physical Mirror Reflection on the Dark Obsidian Plaza Floor!
+    const mirrorFloor = new Reflector(new THREE.PlaneGeometry(76, 76), {
+      clipBias: 0.003,
+      textureWidth: Math.min(window.innerWidth, 1024),
+      textureHeight: Math.min(window.innerHeight, 1024),
+      color: 0x162033,
+    });
+    mirrorFloor.rotation.x = -Math.PI / 2;
+    mirrorFloor.position.y = -3.18;
+    scene.add(mirrorFloor);
+
     const floorMesh = new THREE.Mesh(new THREE.PlaneGeometry(90, 90), floorMat);
     floorMesh.rotation.x = -Math.PI / 2;
-    floorMesh.position.y = -3.15;
+    floorMesh.position.y = -3.14;
     scene.add(floorMesh);
 
     // 4. GPU-Driven 800-Particle Kinetic Energy Vortex & Celebratory Rising Embers
@@ -972,7 +993,7 @@
           float d = length(gl_PointCoord - 0.5);
           float glow = exp(-d * d * 20.0);
           vec3 col = mix(uColorA, uColorB, vMix);
-          gl_FragColor = vec4(col * 1.5, glow * vAlpha);
+          gl_FragColor = vec4(col * 1.8, glow * vAlpha);
         }
       `,
     });
@@ -997,45 +1018,80 @@
     scene.add(studioRoot);
 
     // =========================================================================
-    // HERO SOLO CRYSTAL CORE (核のクリスタルだけ！初期は一切ブロックを付けない)
+    // HERO SOLO CRYSTAL CORE (True Physical Refractive Diamond + Fresnel Rim!)
     // =========================================================================
     const coreAnchor = new THREE.Vector3(0.0, -0.55, 1.8);
     const coreGroup = new THREE.Group();
     coreGroup.position.copy(coreAnchor);
     studioRoot.add(coreGroup);
 
-    // Inner glowing energy seed (subtle in Hearing, blazing diamond in Done!)
+    // Inner blazing HDR energy filament (unclamped > 1.0 -> real volumetric bloom!)
     const seedMat = new THREE.MeshStandardMaterial({
-      color: 0xf8fafc,
+      color: 0xffffff,
       emissive: 0x93c5fd,
-      emissiveIntensity: 0.55,
-      roughness: 0.05,
-      metalness: 0.1,
+      emissiveIntensity: 0.85,
+      roughness: 0.04,
+      metalness: 0.0,
+      toneMapped: false,
     });
-    const seedMesh = new THREE.Mesh(new THREE.OctahedronGeometry(0.42, 0), seedMat);
+    const seedMesh = new THREE.Mesh(new THREE.OctahedronGeometry(0.36, 0), seedMat);
     coreGroup.add(seedMesh);
 
-    // Outer faceted refractive crystal prism (THE SOLO CRYSTAL CORE!)
-    const crystalGeo = new THREE.OctahedronGeometry(0.95, 0);
-    crystalGeo.scale(0.86, 1.28, 0.86);
+    // Outer True Physical Refractive Diamond Crystal (ZERO wireframe, real IOR 2.15 refraction + iridescence!)
+    const crystalGeo = new THREE.OctahedronGeometry(1.02, 0);
+    crystalGeo.scale(0.84, 1.32, 0.84);
     const crystalMat = new THREE.MeshPhysicalMaterial({
-      color: 0x162b4a,
-      emissive: 0x1e40af,
-      emissiveIntensity: 0.18,
-      metalness: 0.08,
-      roughness: 0.05,
+      color: 0xdbeafe,
+      transmission: 0.94,
+      ior: 2.15,
+      thickness: 2.4,
+      attenuationColor: new THREE.Color(0x38bdf8),
+      attenuationDistance: 1.8,
+      iridescence: 1.0,
+      iridescenceIOR: 1.45,
+      roughness: 0.03,
+      metalness: 0.02,
       clearcoat: 1.0,
-      clearcoatRoughness: 0.03,
-      reflectivity: 1.0,
-      transparent: true,
-      opacity: 0.74,
+      clearcoatRoughness: 0.02,
+      envMapIntensity: 2.4,
     });
     const crystalMesh = new THREE.Mesh(crystalGeo, crystalMat);
     coreGroup.add(crystalMesh);
 
-    const crystalEdgeMat = new THREE.LineBasicMaterial({ color: 0xbae6fd, transparent: true, opacity: 0.42 });
-    const crystalEdges = new THREE.LineSegments(new THREE.EdgesGeometry(crystalGeo), crystalEdgeMat);
-    coreGroup.add(crystalEdges);
+    // Custom GLSL Fresnel Iridescent Rim Halo on the Crystal (razor-sharp grazing edge light!)
+    const fresnelUniforms = {
+      uColor: { value: new THREE.Color(0x7dd3fc) },
+      uPower: { value: 0.65 },
+    };
+    const fresnelMat = new THREE.ShaderMaterial({
+      uniforms: fresnelUniforms,
+      transparent: true,
+      depthWrite: false,
+      blending: THREE.AdditiveBlending,
+      vertexShader: `
+        varying vec3 vNorm;
+        varying vec3 vView;
+        void main() {
+          vec4 mv = modelViewMatrix * vec4(position, 1.0);
+          vNorm = normalize(normalMatrix * normal);
+          vView = normalize(-mv.xyz);
+          gl_Position = projectionMatrix * mv;
+        }
+      `,
+      fragmentShader: `
+        uniform vec3 uColor;
+        uniform float uPower;
+        varying vec3 vNorm;
+        varying vec3 vView;
+        void main() {
+          float f = pow(1.0 - max(dot(normalize(vNorm), normalize(vView)), 0.0), 3.0);
+          gl_FragColor = vec4(uColor * (1.2 + uPower * 1.4), f * (0.35 + uPower * 0.65));
+        }
+      `,
+    });
+    const fresnelShell = new THREE.Mesh(crystalGeo, fresnelMat);
+    fresnelShell.scale.setScalar(1.015);
+    coreGroup.add(fresnelShell);
 
     // Precision Optical Gimbal Rings (Requirements blueprint & Review inspection)
     const gimbalMatA = new THREE.MeshStandardMaterial({
@@ -1262,48 +1318,50 @@
         const { cat, cIdx, rIdx, name, keep } = entry;
         const grp = new THREE.Group();
 
-        // Luxury refractive obsidian-crystal beveled cube
+        // True Physical Refractive Optical Glass Cube (ZERO wireframe, real IOR 1.54 refraction + iridescence!)
         const glassMat = new THREE.MeshPhysicalMaterial({
-          color: keep ? 0x0b1d3d : 0x090d16,
-          emissive: keep ? cat.color : 0x060911,
-          emissiveIntensity: keep ? 0.24 : 0.02,
-          metalness: 0.16,
-          roughness: 0.06,
+          color: keep ? 0xe0f2fe : 0x1e293b,
+          transmission: keep ? 0.90 : 0.45,
+          ior: 1.54,
+          thickness: 1.35,
+          attenuationColor: new THREE.Color(keep ? cat.color : 0x0f172a),
+          attenuationDistance: keep ? 2.2 : 0.9,
+          iridescence: keep ? 0.85 : 0.15,
+          iridescenceIOR: 1.35,
+          metalness: 0.04,
+          roughness: keep ? 0.04 : 0.18,
           clearcoat: 1.0,
-          clearcoatRoughness: 0.04,
-          reflectivity: 1.0,
+          clearcoatRoughness: 0.03,
+          envMapIntensity: 2.3,
           transparent: true,
-          opacity: keep ? 0.78 : 0.34,
+          opacity: keep ? 1.0 : 0.36,
         });
         grp.add(new THREE.Mesh(modBoxGeo, glassMat));
 
-        // Floating luminous inner diamond prism (rotates inside the glass cube!)
+        // Floating HDR luminous inner diamond prism (unclamped > 1.0 -> blooms through refractive glass!)
         const innerMat = new THREE.MeshStandardMaterial({
-          color: keep ? 0xf8fafc : 0x334155,
-          emissive: keep ? cat.color : 0x000000,
-          emissiveIntensity: keep ? 2.4 : 0.0,
-          roughness: 0.1,
-          metalness: 0.2,
+          color: 0xffffff,
+          emissive: keep ? cat.color : 0x0f172a,
+          emissiveIntensity: keep ? 2.8 : 0.05,
+          roughness: 0.06,
+          metalness: 0.1,
+          toneMapped: false,
           transparent: true,
-          opacity: keep ? 0.92 : 0.14,
+          opacity: keep ? 0.96 : 0.14,
         });
         const innerPrism = new THREE.Mesh(modInnerPrismGeo, innerMat);
         grp.add(innerPrism);
 
-        const edgeMat = new THREE.LineBasicMaterial({
-          color: keep ? 0xe0f2fe : 0x475569,
-          transparent: true,
-          opacity: keep ? 0.72 : 0.22,
-        });
-        grp.add(new THREE.LineSegments(modWireGeo, edgeMat));
+        const edgeMat = null;
 
         const labelMat = new THREE.MeshBasicMaterial({
           map: makeCubeLabelTexture(name, cat.glyph, cat.hex, keep),
           transparent: true,
           opacity: keep ? 0.98 : 0.52,
+          depthWrite: false,
         });
         const frontLabel = new THREE.Mesh(modLabelGeo, labelMat);
-        frontLabel.position.z = 0.52;
+        frontLabel.position.z = 0.525;
         grp.add(frontLabel);
 
         // 1. Deep-Space Discovery Origin: scattered wide across the vast 3D cosmos!
@@ -1544,13 +1602,12 @@
       seedMesh.rotation.x = t * (idx === 0 ? 0.25 : 0.7);
       seedMesh.rotation.y = -t * (idx === 0 ? 0.35 : 0.9);
       seedMat.emissive.lerp(isDone ? champagneGold : isDebug ? emeraldColor : sapphireColor, 1 - Math.exp(-4.5 * dt));
-      const wantSeedGlow = [0.45, 0.95, 1.55, 1.85, 2.6, 2.3, 2.5, 3.8][idx];
-      seedMat.emissiveIntensity = damp(seedMat.emissiveIntensity, wantSeedGlow + 0.28 * Math.sin(t * 2.5), 4.5, dt);
+      const wantSeedGlow = [0.75, 1.4, 2.2, 2.6, 3.8, 3.2, 3.6, 5.5][idx];
+      seedMat.emissiveIntensity = damp(seedMat.emissiveIntensity, wantSeedGlow + 0.4 * Math.sin(t * 2.5), 4.5, dt);
 
-      crystalMat.emissive.lerp(isDone ? emeraldColor : colPrimary, 1 - Math.exp(-4.0 * dt));
-      crystalMat.emissiveIntensity = damp(crystalMat.emissiveIntensity, [0.10, 0.22, 0.35, 0.42, 0.65, 0.58, 0.65, 1.05][idx], 4.0, dt);
-      crystalEdgeMat.color.lerp(isDone ? champagneGold : colAccent, 1 - Math.exp(-4.0 * dt));
-      crystalEdgeMat.opacity = damp(crystalEdgeMat.opacity, [0.32, 0.52, 0.65, 0.72, 0.85, 0.82, 0.85, 1.0][idx], 4.5, dt);
+      crystalMat.attenuationColor.lerp(isDone ? emeraldColor : colPrimary, 1 - Math.exp(-4.0 * dt));
+      fresnelUniforms.uColor.value.lerp(isDone ? champagneGold : colAccent, 1 - Math.exp(-4.0 * dt));
+      fresnelUniforms.uPower.value = damp(fresnelUniforms.uPower.value, [0.18, 0.42, 0.68, 0.78, 1.05, 0.92, 1.05, 1.45][idx], 4.5, dt);
 
       // Gimbal Rings (Requirements & Review)
       const wantGimbal = idx === 5 ? 0.92 : idx === 1 ? 0.28 : 0.0;
@@ -1655,7 +1712,7 @@
         m.group.rotation.y = damp(m.group.rotation.y, targetRotY, 5.5, dt);
         m.glassMat.opacity = damp(m.glassMat.opacity, targetGlassOp, 5.5, dt);
         m.innerMat.opacity = damp(m.innerMat.opacity, targetGlassOp, 5.5, dt);
-        m.edgeMat.opacity = damp(m.edgeMat.opacity, targetGlassOp * 0.85, 5.5, dt);
+        if (m.edgeMat) m.edgeMat.opacity = damp(m.edgeMat.opacity, targetGlassOp * 0.85, 5.5, dt);
         m.labelMat.opacity = damp(m.labelMat.opacity, targetLabelOp, 5.5, dt);
       });
 
