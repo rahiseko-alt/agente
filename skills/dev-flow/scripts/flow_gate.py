@@ -1,7 +1,7 @@
-"""dev-flow ステップ別ゲート検査（ステップ1〜6）。
+"""dev-flow ステップ別ゲート検査（ステップ1〜7）。
 
 使い方:
-    python3 skills/dev-flow/scripts/flow_gate.py <記録ファイル> <ステップ番号1-6>
+    python3 skills/dev-flow/scripts/flow_gate.py <記録ファイル> <ステップ番号1-7>
 
 ステップNが完了条件を満たしているかを機械的に検査し、
 1つでも不足があれば終了コード1で止める（読み取り専用）。
@@ -49,23 +49,23 @@ def extract_section(text: str, heading_prefix: str) -> str:
 
 
 def has_unfilled_placeholder(section: str) -> bool:
-    return bool(re.search(r"<未記入>|\bTODO\b|\bTBD\b|[（(]?未実施[）)]?|実施予定", section))
+    return bool(re.search(r"<未記入>|\bTODO\b|\bTBD\b|[（(]?未実施[）)]?|実施予定|\[未確定\]", section))
 
 
 def main() -> None:
     if len(sys.argv) != 3:
-        print("NG: 使い方: python3 skills/dev-flow/scripts/flow_gate.py <記録ファイル> <ステップ番号1-6>")
+        print("NG: 使い方: python3 skills/dev-flow/scripts/flow_gate.py <記録ファイル> <ステップ番号1-7>")
         sys.exit(1)
 
     record_path = Path(sys.argv[1])
     try:
         step = int(sys.argv[2])
     except ValueError:
-        print("NG: ステップ番号は 1〜6 の整数で指定してください。")
+        print("NG: ステップ番号は 1〜7 の整数で指定してください。")
         sys.exit(1)
 
-    if step < 1 or step > 6:
-        print("NG: ステップ番号は 1〜6 の範囲で指定してください。")
+    if step < 1 or step > 7:
+        print("NG: ステップ番号は 1〜7 の範囲で指定してください。")
         sys.exit(1)
 
     if not record_path.is_file():
@@ -91,97 +91,163 @@ def main() -> None:
                 f"使用スキル記録: ステップ{step_num} の『{skill_name}（読み込み済み）』記録がありません。"
             )
 
-    def need_section_terms(heading: str, terms: list[str], label: str) -> str:
-        sec = extract_section(text, heading)
+    def need_section_terms(
+        heading_prefix: str,
+        terms: list[str],
+        label: str,
+        display_heading: str | None = None,
+    ) -> str:
+        sec = extract_section(text, heading_prefix)
         if not sec:
-            errors.append(f"『## {heading}』セクションがありません。")
+            shown = display_heading or heading_prefix
+            errors.append(f"『## {shown}』セクションがありません。")
             return ""
         if has_unfilled_placeholder(sec):
-            errors.append(f"{label}: 未記入プレースホルダー（<未記入>/TODO/TBD/未実施/実施予定）が残っています。")
+            errors.append(f"{label}: 未記入プレースホルダー（<未記入>/TODO/TBD/未実施/実施予定/[未確定]）が残っています。")
         for term in terms:
             if term not in sec:
                 errors.append(f"{label}: 必須項目『{term}』の記載がありません。")
         return sec
 
     def has_field_value(sec: str, field: str, value: str) -> bool:
-        pat = rf"(?m)^\s*(?:[-*]\s*)?(?:\*\*)?{re.escape(field)}(?:\*\*)?\s*[:：]\s*{re.escape(value)}(?:\b|$|[\s（(])"
+        pat = rf"(?m)^\s*(?:[-*]\s*)?(?:\*\*)?{re.escape(field)}(?:（[^）\n]*）|\([^)\n]*\))?(?:\*\*)?(?:（[^）\n]*）|\([^)\n]*\))?\s*[:：]\s*{re.escape(value)}(?:\b|$|[\s（(])"
         return bool(re.search(pat, sec))
 
-    # ステップ1: グリリング（自律要否＋決定木＋用語定義＋最終合意）
+    # ステップ1: グリリング（自律要否＋決定木＋確定条件10枠＋用語定義＋最終合意）
     if step >= 1:
         need_skill(1, "grill-with-docs")
         s1 = need_section_terms(
             "1. グリリング記録",
-            ["自律エージェント要否", "要望・困りごと", "技術・運用の確認結果", "用語定義", "共通認識の最終合意"],
+            ["自律エージェント要否", "要望・困りごと", "技術・運用の確認結果", "確定条件", "用語定義", "共通認識の最終合意"],
             "ステップ1（グリリング）",
         )
-        if s1 and not has_field_value(s1, "共通認識の最終合意", "合意済み"):
-            errors.append("ステップ1（グリリング）: 『共通認識の最終合意: 合意済み』の記録がありません。")
+        if s1:
+            required_slots = (
+                "使う人・人数・決裁者",
+                "端末・OS",
+                "既存ツールと乗り換え・連携可否",
+                "AI利用の有無",
+                "導入・権限の制約",
+                "データ・機密と実物見本の有無",
+                "頻度・処理量と正確さ基準",
+                "費用の条件（月額上限・初期目安）",
+                "希望時期・進め方",
+                "安全・禁止事項",
+            )
+            for slot in required_slots:
+                m_slot = re.search(
+                    rf"(?m)^\s*-\s*`?{re.escape(slot)}`?\s*[:：]\s*\[([^\]]+)\]\s*(.*)$",
+                    s1,
+                )
+                if not m_slot:
+                    errors.append(f"ステップ1（グリリング）: 確定条件の枠『{slot}』が記載されていません。")
+                    continue
+                tag, body = m_slot.group(1).strip(), m_slot.group(2).strip()
+                if tag != "本人確認":
+                    errors.append(
+                        f"ステップ1（グリリング）: 確定条件『{slot}』が `[本人確認]` になっていません（全枠が埋まるまで平易な言葉で質問を続けてください。AI推測による穴埋めは禁止）。"
+                    )
+                    continue
+                if len(body) < 3:
+                    errors.append(f"ステップ1（グリリング）: 確定条件『{slot}』の内容が空または短すぎます。")
+                elif re.search(
+                    r"<未記入>|\bTODO\b|\bTBD\b|未確認|未確定|未実施|実施予定|未聴取|確認待ち|AI推測|AI推定|一般論で代用|聞き取り省略|分からない|不明",
+                    body,
+                ):
+                    errors.append(
+                        f"ステップ1（グリリング）: 確定条件『{slot}』の内容に未確定・推測表現が含まれています。"
+                    )
+            if not has_field_value(s1, "共通認識の最終合意", "合意済み"):
+                errors.append("ステップ1（グリリング）: 『共通認識の最終合意: 合意済み』の記録がありません。")
 
-    # ステップ2: 要件定義（導入可否・契約境界・コスト・決定的境界の上流ロック）
+    # ステップ2: スパイク・Go/No-Go・MVP要件定義
     if step >= 2:
-        need_section_terms(
-            "2. 要件定義",
+        s2 = need_section_terms(
+            "2.",
             [
+                "実物スパイク結果",
+                "Go/No-Go判定",
                 "目的・ゴール",
                 "対象範囲",
                 "完了条件",
                 "安全境界",
-                "顧客環境と導入可否",
-                "開発と本番の契約境界",
-                "ランニングコストと責任分界点",
-                "決定的処理とLLMの境界",
+                "利用環境と導入可否",
+                "費用と契約境界",
+                "決定的処理とAIの境界",
+                "要件定義の利用者合意",
             ],
-            "ステップ2（要件定義）",
+            "ステップ2（スパイク・Go/No-Go・MVP要件定義）",
+            display_heading="2. スパイク・Go/No-Go・MVP要件定義",
         )
+        if s2:
+            if not any(
+                has_field_value(s2, "Go/No-Go判定", v)
+                for v in ("Go", "縮小Go", "既存ツール採用", "撤退")
+            ):
+                errors.append(
+                    "ステップ2（スパイク・Go/No-Go・MVP要件定義）: 『Go/No-Go判定』は Go / 縮小Go / 既存ツール採用 / 撤退 のいずれかを記録してください。"
+                )
+            if not has_field_value(s2, "要件定義の利用者合意", "合意済み"):
+                errors.append(
+                    "ステップ2（スパイク・Go/No-Go・MVP要件定義）: 『要件定義の利用者合意: 合意済み』の記録がありません。"
+                )
+            m_env = re.search(
+                r"(?m)^\s*(?:[-*]\s*)?(?:\*\*)?利用環境と導入可否(?:（[^）\n]*）)?(?:\*\*)?(?:（[^）\n]*）)?\s*(?:[:：](?P<inline>.*)|(?P<rest>.*))$",
+                s2,
+            )
+            if not m_env:
+                errors.append(
+                    "ステップ2（スパイク・Go/No-Go・MVP要件定義）: 『利用環境と導入可否』の項目ブロックが見つかりません。"
+                )
+            else:
+                inline_val = (m_env.group("inline") or m_env.group("rest") or "").strip()
+                after_env = s2[m_env.end():]
+                next_field = re.search(r"(?m)^\s*[-*]\s*\*\*", after_env)
+                block_body = after_env[:next_field.start()] if next_field else after_env
+                env_block = f"{inline_val}\n{block_body}"
+                if ("確定条件" not in env_block) and not (
+                    "端末・OS" in env_block and "導入・権限の制約" in env_block
+                ):
+                    errors.append(
+                        "ステップ2（スパイク・Go/No-Go・MVP要件定義）: 利用環境と導入可否にステップ1の確定条件の本人確認根拠が紐付けられていません。"
+                    )
 
-    # ステップ3: 計画立案 ⇄ OSS・スキル・知見探し（2回調査＋中間報告）＋ 設計・オーケストレーション確定
+    # ステップ3: 最小設計と採用部品・体制
     if step >= 3:
         need_skill(3, "orchestrate")
         s3 = need_section_terms(
-            "3. 計画立案とOSS",
+            "3.",
             [
                 "フォルダ構成",
                 "探した場所と未確認",
-                "検索語",
-                "調査対象",
-                "OSS",
-                "スキル",
-                "知見",
-                "独立再調査",
-                "中間報告と追加確認",
                 "採否一覧",
                 "採用バージョン",
-                "顧客導入可否",
-                "コンテキスト・実行時安全設計",
-                "計画と調査の往復ログ",
+                "中間報告と追加確認",
+                "実行時安全設計",
+                "実装体制（展開要否・編集境界）",
             ],
-            "ステップ3（計画立案・調査・設計）",
+            "ステップ3（最小設計と採用部品・体制）",
+            display_heading="3. 最小設計と採用部品・体制",
         )
-        if s3 and not has_field_value(s3, "独立再調査", "実施済み"):
-            errors.append("ステップ3（計画立案・調査）: 『独立再調査: 実施済み』の記録がありません。")
         if s3 and not has_field_value(s3, "中間報告と追加確認", "確認済み"):
-            errors.append("ステップ3（計画立案・調査）: 『中間報告と追加確認: 確認済み』の記録がありません。")
-        need_section_terms(
-            "4. 役割別モデル配分・オーケストレーション計画",
-            ["展開要否", "専任", "動的", "指揮者", "調査", "実装", "レビュー", "依存順", "編集境界", "失敗時ルール"],
-            "ステップ3（モデル配分・オーケストレーション計画）",
-        )
+            errors.append(
+                "ステップ3（最小設計と採用部品・体制）: 『中間報告と追加確認: 確認済み』の記録がありません。"
+            )
 
-    # ステップ4: オーケストレーション実行
+    # ステップ4: MVP実装記録
     if step >= 4:
-        need_skill(4, "orchestrate")
         need_section_terms(
-            "5. 実行記録",
-            ["変更・作成ファイル一覧", "ローカル動作確認"],
-            "ステップ4（オーケストレーション実行）",
+            "4.",
+            ["変更・作成ファイル一覧", "実物データ動作確認"],
+            "ステップ4（MVP実装）",
+            display_heading="4. MVP実装記録",
         )
 
-    # ステップ5: 独立レビュー＆二面ブラインドデバッグ（致命的バッドシナリオ）
+    # ステップ5: 安全検証・レビュー記録
     if step >= 5:
         need_skill(5, "code-review")
         s5 = need_section_terms(
-            "6. レビュー・デバッグ記録",
+            "5.",
             [
                 "独立レビュー役",
                 "レビュー判定",
@@ -190,27 +256,45 @@ def main() -> None:
                 "ブラウザのみブラインドテスト",
                 "デバッグ・検証結果",
             ],
-            "ステップ5（レビュー＆デバッグ）",
+            "ステップ5（安全検証・レビュー）",
+            display_heading="5. 安全検証・レビュー記録",
         )
         if s5 and not has_field_value(s5, "レビュー判定", "合格"):
-            errors.append("ステップ5（レビュー＆デバッグ）: 『レビュー判定: 合格』になっていません。")
+            errors.append("ステップ5（安全検証・レビュー）: 『レビュー判定: 合格』になっていません。")
 
-    # ステップ6: 納品準備・マニュアル作成・保守／撤収準備
+    # ステップ6: MVP一区切り・実使用確認記録
     if step >= 6:
         s6 = need_section_terms(
-            "7. 納品・マニュアル・保守準備記録",
+            "6.",
+            ["実使用確認結果", "フィードバックと修正候補", "MVP区切り判定"],
+            "ステップ6（MVP一区切り・実使用確認）",
+            display_heading="6. MVP一区切り・実使用確認記録",
+        )
+        if s6 and not any(
+            has_field_value(s6, "MVP区切り判定", v)
+            for v in ("修正ループ", "本運用昇格", "MVP完了", "撤退")
+        ):
+            errors.append(
+                "ステップ6（MVP一区切り・実使用確認）: 『MVP区切り判定』は 修正ループ / 本運用昇格 / MVP完了 / 撤退 のいずれかを記録してください。"
+            )
+
+    # ステップ7: 本運用・本納品昇格記録
+    if step >= 7:
+        s7 = need_section_terms(
+            "7.",
             [
                 "納品方法・パッケージ",
                 "顧客向けマニュアル",
                 "ロールバック・オフボーディング",
                 "保守・モデル廃止・メモリ棚卸し",
                 "マニュアル通りブラウザブラインドテスト",
-                "納品ゲート判定",
+                "本運用ゲート判定",
             ],
-            "ステップ6（納品・マニュアル・保守準備）",
+            "ステップ7（本運用・本納品昇格）",
+            display_heading="7. 本運用・本納品昇格記録",
         )
-        if s6 and not has_field_value(s6, "納品ゲート判定", "合格"):
-            errors.append("ステップ6（納品・マニュアル・保守準備）: 『納品ゲート判定: 合格』になっていません。")
+        if s7 and not has_field_value(s7, "本運用ゲート判定", "合格"):
+            errors.append("ステップ7（本運用・本納品昇格）: 『本運用ゲート判定: 合格』になっていません。")
 
     if errors:
         print("\n".join(f"NG: {e}" for e in errors))

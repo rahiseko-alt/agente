@@ -46,6 +46,7 @@ jobs:
               "skills/orchestrate/SKILL.md",
               "skills/dev-flow/SKILL.md",
               "skills/dev-flow/references/flow-template.md",
+              "skills/dev-flow/references/pre-hearing-form.md",
               "skills/dev-flow/scripts/flow_gate.py",
               "skills/make-sellable-agent/SKILL.md",
               "skills/make-sellable-agent/scripts/gate.py",
@@ -70,6 +71,11 @@ jobs:
               "skills/make-sellable-agent/assets/agent-repo/skills/s/SKILL.md",
               "skills/make-sellable-agent/assets/agent-repo/skills/f/SKILL.md",
               "skills/make-sellable-agent/assets/agent-repo/skills/doctor/SKILL.md",
+              "docs/adr/0006-lessons-db-architecture.md",
+              "docs/lessons/README.md",
+              "skills/lessons-db/SKILL.md",
+              "skills/lessons-db/references/search-agent-prompt.md",
+              "skills/lessons-db/scripts/lessons_db.py",
           ]
 
           errors = []
@@ -609,9 +615,12 @@ jobs:
               "skills/make-sellable-agent/references/1-interview.md": ["独立再調査", "使用スキル記録"],
               "skills/make-sellable-agent/references/4-check-and-package.md": ["段階移行ゲート"],
               "skills/make-sellable-agent/SKILL.md": ["使うスキルの宣言"],
-              "skills/dev-flow/SKILL.md": ["入口トリガー", "出口ゲート", "flow_gate.py", "導入可否", "契約境界", "ランニングコスト", "フォルダ構成", "バージョン", "中間報告と追加確認", "バッドシナリオ", "コードのみブラインドテスト", "ブラウザのみブラインドテスト", "ロールバック", "オフボーディング"],
-              "skills/grill-with-docs/SKILL.md": ["決定木", "フロンティア", "GLOSSARY.md", "共通認識の最終合意"],
+              "skills/dev-flow/SKILL.md": ["入口トリガー", "出口ゲート", "flow_gate.py", "実物スパイク", "Go/No-Go", "導入可否", "契約境界", "フォルダ構成", "バージョン", "中間報告と追加確認", "バッドシナリオ", "コードのみブラインドテスト", "ブラウザのみブラインドテスト", "MVP区切り", "本運用昇格", "ロールバック", "オフボーディング", "確定条件", "[本人確認]", "AI利用の有無", "pre-hearing-form.md", "要件定義の利用者合意", "MVP"],
+              "skills/grill-with-docs/SKILL.md": ["決定木", "フロンティア", "GLOSSARY.md", "共通認識の最終合意", "確定条件", "[本人確認]", "AI利用の有無", "MVP", "使う人・人数・決裁者", "データ・機密と実物見本の有無", "頻度・処理量と正確さ基準"],
+              "skills/dev-flow/references/flow-template.md": ["確定条件", "使う人・人数・決裁者", "端末・OS", "既存ツールと乗り換え・連携可否", "AI利用の有無", "導入・権限の制約", "データ・機密と実物見本の有無", "頻度・処理量と正確さ基準", "費用の条件（月額上限・初期目安）", "希望時期・進め方", "安全・禁止事項", "実物スパイク結果", "Go/No-Go判定", "要件定義の利用者合意", "MVP区切り判定", "本運用ゲート判定"],
+              "skills/dev-flow/references/pre-hearing-form.md": ["問1", "問10", "乗り換え", "3,000円", "無料の範囲で試したい", "分からない"],
               "skills/orchestrate/SKILL.md": ["専任", "動的", "依存順", "失敗"],
+              "skills/lessons-db/SKILL.md": ["lessons_db.py", "第1層", "第2層", "第3層", "読み取り専用", "匿名化"],
           }
           errors = []
           for rel, words in checks.items():
@@ -630,3 +639,367 @@ jobs:
           python3 skills/make-sellable-agent/scripts/verify_agent_repo.py \
             skills/make-sellable-agent/assets/agent-repo \
             --mode template
+
+      - name: 13. flow_gate.py 確定条件・合意の機械制御セルフテスト
+        run: |
+          python3 - <<'PY'
+          import subprocess
+          import sys
+          import tempfile
+          import textwrap
+          from pathlib import Path
+
+          gate_script = Path("skills/dev-flow/scripts/flow_gate.py").resolve()
+
+          def run_gate(content: str, step: int) -> tuple[int, str]:
+              with tempfile.TemporaryDirectory() as td:
+                  p = Path(td) / "test-flow.md"
+                  p.write_text(content, encoding="utf-8")
+                  res = subprocess.run(
+                      [sys.executable, str(gate_script), str(p), str(step)],
+                      capture_output=True,
+                      text=True,
+                  )
+                  return res.returncode, res.stdout + res.stderr
+
+          base_s1_ok = textwrap.dedent("""\
+              # テスト記録
+
+              ## 使用スキル記録
+
+              - ステップ1: grill-with-docs（読み込み済み）
+
+              ## 1. グリリング記録
+
+              - **AI・自律エージェント要否の入口判定（AI不使用で済むか含む）**: 検索DBと補助スクリプトで対応
+              - **要望・困りごと（白紙ヒアリング）**: 記録漏れと検索の遅さを解消する
+              - **技術・運用の確認結果（決定木フロンティア）**: ローカル完結型を採用する
+              - **確定条件（全枠が `[本人確認]` で埋まるまで質問を続ける・AI推測の穴埋め禁止）**:
+                - `使う人・人数・決裁者`: [本人確認] 制作担当者1名（決裁者は本人）
+                - `端末・OS`: [本人確認] Mac と Ubuntu 作業環境
+                - `既存ツールと乗り換え・連携可否`: [本人確認] ブラウザと既存エディタに連携（乗り換え不要）
+                - `AI利用の有無`: [本人確認] Antigravity 等を利用する
+                - `導入・権限の制約`: [本人確認] 管理者権限不要の範囲で標準ツール利用可
+                - `データ・機密と実物見本の有無`: [本人確認] 秘密情報・顧客本文は一切書かず外部送信もしない（実物見本あり）
+                - `頻度・処理量と正確さ基準`: [本人確認] 毎日5件程度・形式誤り0件を基準とする
+                - `費用の条件（月額上限・初期目安）`: [本人確認] 無料の範囲（0円・既存プラン内）とする
+                - `希望時期・進め方`: [本人確認] まず MVP まで一区切りとして段階的に進める
+                - `安全・禁止事項`: [本人確認] 削除・上書き・公開操作前は必ず事前確認する
+              - **用語定義（GLOSSARY.md）とADR判定**: 用語登録済み・ADR作成判断済み
+              - **共通認識の最終合意**: 合意済み
+          """)
+
+          case1_unconfirmed = base_s1_ok.replace(
+              "- `端末・OS`: [本人確認] Mac と Ubuntu 作業環境",
+              "- `端末・OS`: [未確定]",
+          )
+          case2_guessed = base_s1_ok.replace(
+              "- `端末・OS`: [本人確認] Mac と Ubuntu 作業環境",
+              "- `端末・OS`: [推測] 一般論で代用して分からないが想定した",
+          )
+          case4_no_ai = (
+              base_s1_ok
+              .replace("制作担当者1名（決裁者は本人）", "中小企業の営業チーム5名（決裁者は代表）")
+              .replace("Mac と Ubuntu 作業環境", "Windows パソコン（社内共通）")
+              .replace("ブラウザと既存エディタに連携（乗り換え不要）", "Excel と社内メールに連携（乗り換え可）")
+              .replace("Antigravity 等を利用する", "AIは使わない（完全不使用）")
+              .replace("管理者権限不要の範囲で標準ツール利用可", "会社の制限で追加ソフト導入不可・標準機能のみ")
+              .replace("無料の範囲（0円・既存プラン内）とする", "月額3,000円前後まで・初期MVP予算内")
+          )
+
+          s2_ok = textwrap.dedent("""
+              ## 2. スパイク・Go/No-Go・MVP要件定義
+
+              - **実物スパイク結果**: 実物見本3件で入力から出力まで通し動作確認済み
+              - **Go/No-Go判定**: Go（最小MVPで実装へ進む）
+              - **目的・ゴール**: 教訓の高速検索を実現する
+              - **対象範囲・非対象範囲**:
+                - 対象（MVPで確実に解決する範囲）: 最小構成で主要課題を解決する
+                - 非対象（修正・追加フェーズへ回す範囲）: 運用後の拡張要望
+              - **完了条件**: 全自動テスト合格とする
+              - **安全境界**: 顧客資料を複製せず読み取り専用とする
+              - **利用環境と導入可否**:
+                - OS・端末・利用ツール（AI利用の有無含む）・権限/制限: 本人確認済みの環境で動作
+                - 納品方法と導入可能な根拠: 追加契約なしで導入可能
+                - 根拠（ステップ1確定条件参照）: ステップ1の確定条件（端末・OS、導入・権限の制約）に基づく
+              - **費用と契約境界**:
+                - 開発と本番の契約境界・ランニングコスト・責任分界点: 検証と本番を分離し追加月額0円・運用責任は制作者
+              - **決定的処理とAIの境界**: 構造検査はスクリプトで強制し、AI不使用時は既存ルールのみ適用
+              - **要件定義の利用者合意**: 合意済み
+          """)
+          case5_missing_gonogo = s2_ok.replace(
+              "- **Go/No-Go判定**: Go（最小MVPで実装へ進む）",
+              "- **Go/No-Go判定**: 保留",
+          )
+
+          base_s1_to_s6 = (
+              base_s1_ok.replace(
+                  "- ステップ1: grill-with-docs（読み込み済み）",
+                  "- ステップ1: grill-with-docs（読み込み済み）\n- ステップ3: orchestrate（読み込み済み）\n- ステップ5: code-review（読み込み済み）",
+              )
+              + s2_ok
+              + textwrap.dedent("""
+                  ## 3. 最小設計と採用部品・体制
+
+                  - **フォルダ構成**: 単体スクリプト1本＋最小テスト構成（先決め済み）
+                  - **探した場所と未確認**: GitHub と Python 公式ドキュメントを確認（外部PyPIは標準ライブラリ優先のため未使用）
+                  - **採否一覧**: Python 標準ライブラリのみ採用（外部OSS不採用・ライセンス問題なし）
+                  - **採用バージョン**: Python 3.12（OS標準固定）
+                  - **中間報告と追加確認**: 確認済み
+                  - **実行時安全設計**: 入力検証・冪等実行・秘密情報非出力・最小監査ログを設定
+                  - **実装体制（展開要否・編集境界）**: 小規模単体MVPのためサブエージェント展開不要（単独実装・編集境界は対象ファイル1本のみ）
+
+                  ## 4. MVP実装記録
+
+                  - **変更・作成ファイル一覧**:
+                    - `main.py`: 最小MVP処理の実装
+                  - **実物データ動作確認**: 実物見本3件で期待どおり出力されることを確認
+
+                  ## 5. 安全検証・レビュー記録
+
+                  - **独立レビュー役**: 実装と別枠の独立確認（別観点チェックリスト適用）
+                  - **レビュー判定**: 合格
+                  - **致命的バッドシナリオ**:
+                    1. 空入力や破損入力時に異常終了せず安全停止すること
+                    2. 指定外パスへ書き込みを行わないこと
+                  - **コードのみブラインドテスト**: 仕様書のみから境界ケース3件を実行し全件合格
+                  - **ブラウザのみブラインドテスト**: Web画面を持たないCLI単体MVPのため非該当（コマンド実行テストで代替確認）
+                  - **デバッグ・検証結果**: 致命的バッドシナリオ全件で違反0件を確認
+
+                  ## 6. MVP一区切り・実使用確認記録
+
+                  - **実使用確認結果**: 利用者の実環境で実物データ10件を処理し、問題なく使えることを確認
+                  - **フィードバックと修正候補**: 追加の自動化要望は次期フェーズ候補として記録
+                  - **MVP区切り判定**: MVP完了
+              """)
+          )
+
+          base_for_s7 = base_s1_to_s6.replace(
+              "- **MVP区切り判定**: MVP完了",
+              "- **MVP区切り判定**: 本運用昇格",
+          )
+          s7_ok = textwrap.dedent("""
+              ## 7. 本運用・本納品昇格記録
+
+              - **納品方法・パッケージ**: Zip パッケージ＋導入手順チェックリストを納品
+              - **顧客向けマニュアル**: `docs/manual/manual.html` を含む顧客向け手順書一式を作成
+              - **ロールバック・オフボーディング**: 以前のバージョンへの戻し手順と緊急停止・解約時削除手順を明記
+              - **保守・モデル廃止・メモリ棚卸し**: モデル廃止時の代替切替・定期メモリ棚卸し・月額予算アラートを設定
+              - **マニュアル通りブラウザブラインドテスト**: 新規環境でマニュアル手順どおりに操作し全項目合格
+              - **本運用ゲート判定**: 合格
+          """)
+          case8_s7_no_gate = s7_ok.replace("- **本運用ゲート判定**: 合格\n", "")
+
+          case10_template_parens = (
+              base_s1_to_s6
+              .replace(
+                  "- **Go/No-Go判定**: Go（最小MVPで実装へ進む）",
+                  "- **Go/No-Go判定**（Go ／ 縮小Go ／ 既存ツール採用 ／ 撤退）: Go（最小MVPで実装へ進む）",
+              )
+              .replace(
+                  "- **MVP区切り判定**: MVP完了",
+                  "- **MVP区切り判定**（修正ループ ／ 本運用昇格 ／ MVP完了 ／ 撤退）: MVP完了",
+              )
+          )
+          case11_parens_only_ng = (base_s1_ok + s2_ok).replace(
+              "- **Go/No-Go判定**: Go（最小MVPで実装へ進む）",
+              "- **Go/No-Go判定**（Go ／ 縮小Go ／ 既存ツール採用 ／ 撤退）: 保留",
+          )
+
+          tests = [
+              ("ケース1: 端末・OSが[未確定] -> ステップ1 NG", case1_unconfirmed, 1, False),
+              ("ケース2: [推測]・一般論・分からない -> ステップ1 NG", case2_guessed, 1, False),
+              ("ケース3: 10枠すべて[本人確認]（AI利用あり）＋合意済み -> ステップ1 OK", base_s1_ok, 1, True),
+              ("ケース4: 10枠すべて[本人確認]（AI不使用の中小企業MVP）＋合意済み -> ステップ1 OK", case4_no_ai, 1, True),
+              ("ケース5: ステップ2 Go/No-Go判定欠落 -> ステップ2 NG", base_s1_ok + case5_missing_gonogo, 2, False),
+              ("ケース6: ステップ2 Go/No-Go判定＋確定条件根拠＋合意済み -> ステップ2 OK", base_s1_ok + s2_ok, 2, True),
+              ("ケース7: ステップ3〜6 小規模単体MVP（展開不要＋ブラウザ非該当理由＋重いマニュアルなしでMVP完了） -> ステップ6 OK", base_s1_to_s6, 6, True),
+              ("ケース8: ステップ7 本運用ゲート判定欠落 -> ステップ7 NG", base_for_s7 + case8_s7_no_gate, 7, False),
+              ("ケース9: ステップ7 本運用ゲート判定: 合格 完備 -> ステップ7 OK", base_for_s7 + s7_ok, 7, True),
+              ("ケース10: テンプレート括弧注記付き Go/No-Go判定・MVP区切り判定 -> ステップ6 OK", case10_template_parens, 6, True),
+              ("ケース11: 括弧内のみ選択肢あり・値自体は保留 -> ステップ2 NG", case11_parens_only_ng, 2, False),
+          ]
+
+          failures = []
+          for label, doc, step, expect_ok in tests:
+              rc, out = run_gate(doc, step)
+              actual_ok = (rc == 0)
+              if actual_ok != expect_ok:
+                  failures.append(f"{label} 期待={'OK' if expect_ok else 'NG'} 実際={'OK' if actual_ok else 'NG'}\n  出力: {out.strip()}")
+              else:
+                  print(f"PASS: {label}")
+
+          if failures:
+              for f in failures:
+                  print(f"ERROR: {f}")
+              sys.exit(1)
+
+          print(f"OK: flow_gate.py 新7ステップ・確定条件・合意の機械制御セルフテスト全{len(tests)}ケース合格。")
+          PY
+
+      - name: 14. 教訓DB（lessons_db.py）形式・秘密情報検証＆セルフテスト
+        run: |
+          python3 - <<'PY'
+          import json
+          import re
+          import shutil
+          import subprocess
+          import sys
+          import tempfile
+          from pathlib import Path
+
+          script = Path("skills/lessons-db/scripts/lessons_db.py").resolve()
+          lessons_src = Path("docs/lessons").resolve()
+          context_src = Path("CONTEXT.md").resolve()
+
+          def run_cli(*cli_args: str) -> tuple[int, dict]:
+              res = subprocess.run(
+                  [sys.executable, str(script), *cli_args],
+                  capture_output=True,
+                  text=True,
+              )
+              try:
+                  data = json.loads(res.stdout) if res.stdout.strip() else {}
+              except json.JSONDecodeError as exc:
+                  raise AssertionError(
+                      f"JSON出力パース失敗 ({cli_args}): {exc}\nstdout={res.stdout}\nstderr={res.stderr}"
+                  )
+              return res.returncode, data
+
+          # 0. 実リポジトリ docs/lessons/ の形式・秘密情報・_Avoid_ 検証
+          rc, val = run_cli("validate")
+          assert rc == 0 and val.get("ok") is True, f"validate 失敗: rc={rc}, out={val}"
+          print(
+              f"PASS: docs/lessons/ validate OK (checked={val.get('checked_count')}, "
+              f"active={val.get('active_count')}, deprecated={val.get('deprecated_count')})"
+          )
+
+          # 1〜6. 一時ディレクトリで隔離セルフテスト
+          with tempfile.TemporaryDirectory() as td:
+              tmp_root = Path(td)
+              tmp_lessons = tmp_root / "lessons"
+              shutil.copytree(lessons_src, tmp_lessons)
+              tmp_db = tmp_root / "lessons.sqlite"
+              common = [
+                  "--lessons-dir",
+                  str(tmp_lessons),
+                  "--db",
+                  str(tmp_db),
+                  "--context",
+                  str(context_src),
+              ]
+
+              # 1. build + 2文字日本語検索（認証）+ 3文字以上FTS5検索（trigram）
+              rc, built = run_cli("build", *common)
+              assert rc == 0 and built.get("ok") is True and tmp_db.is_file(), f"build 失敗: {built}"
+
+              rc, s_jp2 = run_cli("search", "--query", "認証", "--layer", "1", *common)
+              assert rc == 0 and s_jp2.get("ok") is True, f"2文字検索失敗: {s_jp2}"
+              assert any(r["id"] == "L-001" for r in s_jp2.get("results", [])), f"認証ヒット漏れ: {s_jp2}"
+
+              rc, s_fts = run_cli("search", "--query", "trigram", "--layer", "1", *common)
+              assert rc == 0 and s_fts.get("ok") is True, f"FTS5検索失敗: {s_fts}"
+              assert any(r["id"] == "L-002" for r in s_fts.get("results", [])), f"trigramヒット漏れ: {s_fts}"
+              print("PASS: 1. build + 2文字日本語検索(認証) + 3文字以上FTS5検索(trigram)")
+
+              # 2. 廃止教訓の通常検索除外と --include-deprecated ヒット
+              rc, s_dep_off = run_cli("search", "--query", "オーバースペック", "--layer", "1", *common)
+              assert rc == 0 and s_dep_off.get("ok") is True and s_dep_off.get("results") == [], (
+                  f"廃止教訓が通常検索に混入: {s_dep_off}"
+              )
+              rc, s_dep_on = run_cli(
+                  "search", "--query", "オーバースペック", "--layer", "1", "--include-deprecated", *common
+              )
+              assert rc == 0 and s_dep_on.get("ok") is True and any(
+                  r["id"] == "L-004" for r in s_dep_on.get("results", [])
+              ), f"--include-deprecated で廃止教訓が取得できず: {s_dep_on}"
+              print("PASS: 2. 廃止教訓の通常除外と --include-deprecated 取得")
+
+              # 3. 未知語句の正直0件([]) + recurring_top (count >= 2)
+              rc, s_zero = run_cli("search", "--query", "存在しない請求書PDF", "--layer", "1", *common)
+              assert rc == 0 and s_zero.get("ok") is True and s_zero.get("results") == [], (
+                  f"0件検索で誤ヒット: {s_zero}"
+              )
+              rec_top = s_zero.get("recurring_top", [])
+              assert rec_top and all(r.get("count", 0) >= 2 for r in rec_top), (
+                  f"recurring_top 不備: {s_zero}"
+              )
+              print("PASS: 3. 正直0件([]) + recurring_top (count >= 2)")
+
+              # 4. 第2層（要約）原文パススルー完全一致（1文字不一致ゼロ）
+              rc, g_l2 = run_cli("get", "--id", "L-001", "--layer", "2", *common)
+              assert rc == 0 and g_l2.get("ok") is True, f"get L-001 失敗: {g_l2}"
+              raw_l1 = (tmp_lessons / "L-001-oauth-test-mode-7day-expiry.md").read_text(encoding="utf-8-sig")
+              m_l2 = re.search(r"(?m)^# 第2層（要約）\s*$\n(.*?)(?=^# 第3層（詳細）\s*$)", raw_l1, re.S)
+              assert m_l2 is not None, "L-001 の第2層抽出失敗"
+              assert g_l2["lesson"]["layer2_summary"] == m_l2.group(1).strip(), (
+                  "第2層原文パススルーが正本と不一致"
+              )
+              print("PASS: 4. 第2層原文パススルー完全一致 (L-001)")
+
+              # 5. add + 重複ID拒否 + bump (promote_candidate: true) + deprecate + 秘密情報ブロック
+              rc, added = run_cli(
+                  "add",
+                  "--id", "L-900",
+                  "--slug", "selftest-sample",
+                  "--title", "セルフテスト用サンプル教訓",
+                  "--conclusion", "テスト用の一言結論",
+                  "--summary", "- 原因: テスト原因\n- 対策: テスト対策",
+                  "--detail", "- 経緯・再現条件: テスト詳細",
+                  "--tags", "selftest",
+                  *common,
+              )
+              assert rc == 0 and added.get("ok") is True and added.get("count") == 1, f"add 失敗: {added}"
+
+              rc, dup = run_cli(
+                  "add",
+                  "--id", "L-900",
+                  "--slug", "selftest-dup",
+                  "--title", "重複テスト",
+                  "--conclusion", "重複結論",
+                  "--summary", "重複要約",
+                  "--detail", "重複詳細",
+                  *common,
+              )
+              assert rc != 0 and dup.get("ok") is False and dup.get("error") == "duplicate_id", (
+                  f"重複IDブロック失敗: {dup}"
+              )
+
+              rc, bumped = run_cli("bump", "--id", "L-900", *common)
+              assert (
+                  rc == 0
+                  and bumped.get("ok") is True
+                  and bumped.get("count") == 2
+                  and bumped.get("promote_candidate") is True
+              ), f"bump 失敗: {bumped}"
+
+              rc, dep = run_cli("deprecate", "--id", "L-900", "--reason", "機械検査へ昇格済み", *common)
+              assert rc == 0 and dep.get("ok") is True and dep.get("status") == "deprecated", (
+                  f"deprecate 失敗: {dep}"
+              )
+
+              fake_token = "sk-" + "a" * 24
+              rc, sec = run_cli(
+                  "add",
+                  "--id", "L-901",
+                  "--slug", "selftest-secret",
+                  "--title", "秘密情報テスト",
+                  "--conclusion", "秘密情報を含めてはいけない",
+                  "--summary", f"テスト値 {fake_token}",
+                  "--detail", "詳細",
+                  *common,
+              )
+              assert rc != 0 and sec.get("ok") is False and sec.get("error") == "safety_blocked", (
+                  f"秘密情報ブロック失敗: {sec}"
+              )
+              print("PASS: 5. add / 重複ID拒否 / bump(promote_candidate) / deprecate / 秘密情報ブロック")
+
+              # 6. FTS5 特殊記号クエリのサニタイズ安全処理
+              rc, s_sym = run_cli("search", "--query", 'AND OR " ( ) : *', "--layer", "1", *common)
+              assert rc == 0 and s_sym.get("ok") is True and s_sym.get("results") == [], (
+                  f"FTS5特殊記号クエリ失敗: {s_sym}"
+              )
+              print("PASS: 6. FTS5 特殊記号クエリ安全処理")
+
+          print("OK: 教訓DB（lessons_db.py）形式・秘密情報検証＆セルフテスト全項目合格。")
+          PY

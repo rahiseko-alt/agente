@@ -15,3 +15,6 @@ Thumbs.db
 # Python キャッシュ
 __pycache__/
 *.pyc
+
+# ローカル自動生成検索DB（Git管理外・テキスト正本から再構築）
+.local/

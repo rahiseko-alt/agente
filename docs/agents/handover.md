@@ -8,6 +8,21 @@
 
 ---
 
+## 2026-12-06 制作フロー6工程MVP化と教訓データベース（教訓DB）MVPの構築完了
+
+- **決めたこと**:
+  - `dev-flow` を中小企業向け **ステップ1〜6（MVP一区切り）＋ステップ7（本運用・本納品昇格）** へ改修し、確定条件10枠の `[本人確認]` 機械検証・ステップ2実物1件スパイク＆`Go/No-Go判定`・小規模/非AI向け軽量例外を `skills/dev-flow/`・`skills/grill-with-docs/`・`AGENTS.md`・`flow_gate.py`・`guardrails.yml`（ステップ13全11ケース）へ反映した。あわせて `CONTEXT.md`・`AGENTS.md` に恒平さんの確認済み制作環境・呼び名統一・迎合禁止を明文化。
+  - `agente` 制作・保守側専用の **教訓データベース（教訓DB）MVP** を `dev-flow` ステップ1〜6全ゲート合格（`MVP完了`）で構築した（詳細・5系統ソース×2回独立再調査・検証根拠は `docs/plans/2026-12-06-lessons-db.md` と `docs/adr/0006-lessons-db-architecture.md` を参照）。
+  - 採用構成は外部追加依存0件・追加費用0円の **Python標準 `sqlite3` FTS5（`trigram` ＋ 2文字以下 `LIKE` 併用）** とし、Git管理テキスト正本（`docs/lessons/`・初期匿名化実教訓4件）から `.local/lessons.sqlite`（`.gitignore` 除外）を自動再構築する。3層取得・固定JSON・読み取り専用の検索特化AI（`skills/lessons-db/`）・再発回数キャップ（`count >= 2` 優先枠＆ルール昇格案内）を `AGENTS.md`・`skills/{f,dev-flow,orchestrate}/`・`guardrails.yml` ステップ14へ統合済み（顧客保護領域は変更0件）。
+  - ステップ5の独立コードレビューで3件の実バグ（本文内 `id:` 誤マッチ、`bump`/`deprecate` ロールバック復元・事前検証欠如、`_Avoid_` 大文字小文字区別）を検出・修正して再レビュー合格、コードのみブラインド検証（8/8）および検索特化AI `pass^3`（15/15）にすべて合格した。
+- **次にやること**（次回最初に開くスキル：案件進行時は `dev-flow`、教訓参照時は `lessons-db`）:
+  1. 後回しにしていた事前ヒアリング表（`skills/dev-flow/references/pre-hearing-form.md` 下部の9枠表記→10枠表記整合）を必要時に調整する。
+  2. 動画編集案件の制作記録（`video-editing-assist-build-records`）の仕上げ（独立再調査・文字起こし追加判断・`gate.py` 通過・過去コミット/ZIP機密確認・実機 MacBook Pro での UAT）を進める。
+  3. 今後の作業・レビュー・終了（`f`）で `skills/lessons-db/SKILL.md` を実運用し、教訓の追加・カウントアップ・ルール昇格を回す。
+- **未解決の問題**（※2026-12-06 時点の記録。次回はブランチ・PR・状態を必ず再確認すること）:
+  - GitHub Actions 側の外部ツール検査（`guardrails.yml` ステップ8〜10：Gitleaks / skill-validator / Cisco skill-scanner）はローカル未確認（push 後に GitHub Actions で自動検証される）。
+  - 動画編集案件の Google 公式リモート Drive MCP の個人アカウント動作、過去コミット履歴の機密確認、`workspace-mcp==2.8.0` の `configure_telemetry()` 挙動は引き続き未確認。
+
 ## 2026-12-06 顧客ひな形・動画編集エージェント v1.1.0 の安全／運用強化と機械検証基盤の整備
 
 - **決めたこと**:
@@ -36,26 +51,3 @@
 - **未解決の問題**（※2026-12-06 時点の記録。次回はブランチ・PR・状態を必ず再確認すること）:
   - ブラウザのみブラインドテストで、`video-editing-assist-agent/docs/manual/manual.html` に「OAuth 7日失効予防・ロールバック・緊急停止/解約オフボーディング・予算アラート・処理途中エラー復帰」が未記載であることを実測確認済み（次回の改修対象）。
   - 動画クリエイター案件の Google 公式リモート Drive MCP の個人アカウント動作、および過去コミット／ZIP 内の機密確認は未実施。
-
-## 2026-12-06 白紙ヒアリング・調査固定手順・段階ゲート方式・agenteから案件を切り離し
-
-- **決めたこと**:
-  - 要望ヒアリングは誘導・実例・おすすめ案なしで白紙、技術・運用の分岐点だけ選択肢と推奨案付き（AGENTS.md・grill-with-docs・1-interview.md・CONTEXT.md を更新済み）。
-  - OSS調査は固定手順（探す場所4つ・検索語3つ・候補3つ・独立再調査・ページ別の取り方）。段階1〜5は1ステップずつ進め、`skills/make-sellable-agent/scripts/gate.py <案件フォルダ> <段階>` でゲート検査。`guardrails.yml` 11番で手順書の消失を検査。案件の依頼は最初に手順書とグリルを読む入口の合図を AGENTS.md に追加済み。
-  - agente は「参考にするひな形と手順書」にとどめ、案件フォルダは agente の外・案件ごとに独立した非公開リポジトリにする。`tailor/` と `.gitignore`・`guardrails.yml` の除外は削除済み。「母艦」という呼称は使わず `agente` と書く（全文書き換え済み）。
-  - 試作品 `studio-haru-video-ops` は破棄済み。
-  - 今回の案件（動画クリエイター向け）:
-    - エージェント本体（v1.0.0・20ファイル・agente 参照ゼロ）: `rahiseko-alt/video-editing-assist-agent`（非公開）。
-    - 制作記録（spec.md・progress.md・acceptance.md・evals・ZIP）: `rahiseko-alt/video-editing-assist-build-records`（非公開）。
-    - 実例テスト3件は独立採点で合格、段階1〜4は実施済みだが新ゲートでは不合格（グリル使用記録・独立再調査・探した場所の記録・独立採点記録が未記載）。
-- **次にやること**（この順を推奨）:
-  1. 独立再調査を別の調査役でやる（未確認だった PyPI の API・awesome-mcp-servers の元ファイル `curl`＋`grep`・公式MCPレジストリ）。結果を制作記録リポジトリの `spec.md` に「探した場所と未確認」「独立再調査」欄として書く。
-  2. 文字起こし（`faster-whisper` MIT・`whisper.cpp` MIT。ローカル完結）を設計に足すか利用者と決める。足す場合は段階2〜4をやり直す。字幕の読み書きは `srt`（MIT）を使い `pysrt`（GPL）は不採用。
-  3. 制作記録の `progress.md` に使用スキル記録（段階・スキル名・事実どおり。グリルは読まずに進めた旨も正直に）を追記し、`gate.py` を通す。
-  4. 失敗の教訓を3段階（索引→要約→詳細）で貯める `docs/lessons/` を作るか決める（Agent Skills の段階的開示に倣い自作、既成OSSは不採用の調査結果）。
-  5. `guardrails.yml` に `gate.py` の存在チェックを足し、文法確認する。
-  6. 実機（MacBook Pro・Premiere Pro）での受入確認は、機材のある顧客本人の環境で行う。
-- **未解決の問題**:
-  - `guardrails.yml` の文法確認（この環境に yaml なし）と、除外削除後の実行結果が未確認。
-  - Google 公式リモート Drive MCP の個人アカウントでの読み取り可否は実機で未確認。
-  - ZIP の中身・過去コミットの履歴の機密確認は未実施。
