@@ -3,7 +3,7 @@
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
-  <title>AGENTE STUDIO // 7-STAGE 3D WORKBENCH</title>
+  <title>Linq</title>
   <script type="importmap">
   {
     "imports": {
@@ -490,7 +490,7 @@
   <header class="topbar">
     <div class="brand-spacer">
       <span class="brand-dot"></span>
-      <span class="brand-name">AGENTE</span>
+      <span class="brand-name">Linq</span>
     </div>
 
     <nav class="pipeline" id="pipelineNav" aria-label="8工程パイプライン">
@@ -1476,7 +1476,7 @@
       "- 探索・計画・構築の返答では、必ず実際に調査・検討した実名パーツで [PARTS:{\"oss\":[{\"name\":\"名称\",\"keep\":true}],\"skill\":[...],\"lib\":[...],\"mcp\":[...]}]（各カテゴリ最大4件）を付けてください。探索前は空っぽで、このタグとGitHub実検索で見つかった名前だけが正立方体ブロックとして奥から入ります。";
 
     function getFullSystemPrompt() {
-      const core = loadedAgenteBrain || "あなたは非エンジニア向けに専用エージェントや業務システムを仕立てる制作AI（agente）です。制作者は「恒平さん」と呼び、迎合せず事実ベースで平易に答えてください。";
+      const core = loadedAgenteBrain || "あなたは非エンジニア向けに専用エージェントや業務システムを仕立てる制作AI（Linq）です。制作者は「恒平さん」と呼び、迎合せず事実ベースで平易に答えてください。";
       return core + STUDIO_DIRECTIVES;
     }
 
@@ -1486,7 +1486,7 @@
       .then((brain) => {
         if (!brain || !brain.brainPrompt) return;
         loadedAgenteBrain = brain.brainPrompt;
-        addMsg("ai", `✓ agente 本体ルール読込完了（${(brain.loadedFiles || []).length}ファイル / ${(brain.skills || []).length}スキル）`, "AGENTS.md・CONTEXT.md・dev-flow・grill-with-docs・code-review が裏側でそのまま稼働しています");
+        addMsg("ai", `✓ Linq 本体ルール読込完了（${(brain.loadedFiles || []).length}ファイル / ${(brain.skills || []).length}スキル）`, "AGENTS.md・CONTEXT.md・dev-flow・grill-with-docs・code-review が裏側でそのまま稼働しています");
       })
       .catch(() => {});
 
