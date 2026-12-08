@@ -110,7 +110,7 @@ def main() -> None:
         return sec
 
     def has_field_value(sec: str, field: str, value: str) -> bool:
-        pat = rf"(?m)^\s*(?:[-*]\s*)?(?:\*\*)?{re.escape(field)}(?:（[^）\n]*）|\([^)\n]*\))?(?:\*\*)?(?:（[^）\n]*）|\([^)\n]*\))?\s*[:：]\s*{re.escape(value)}(?:\b|$|[\s（(])"
+        pat = rf"(?m)^\s*(?:[-*]\s*)?(?:\*\*)?{re.escape(field)}(?:（[^）\n]*）|\([^)\n]*\))?(?:\*\*)?(?:（[^）\n]*）|\([^)\n]*\))?\s*[:：]\s*{re.escape(value)}(?:\s*(?:（[^）\n]*）|\([^)\n]*\)))?\s*$"
         return bool(re.search(pat, sec))
 
     # ステップ1: グリリング（自律要否＋決定木＋確定条件10枠＋用語定義＋最終合意）

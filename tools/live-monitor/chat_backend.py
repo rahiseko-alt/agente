@@ -28,7 +28,7 @@ SYSTEM_PROMPT = (
     "ヒアリングの質問は1回2問まで・1問2行以内で簡潔に聞いてください。"
 )
 
-BUILD_INTENT_RE = re.compile(r"進め|作っ|構築|実装|直し|修正|検証|テスト|おｋ|おk|はい|ご|^go$|^ok$", re.IGNORECASE)
+BUILD_INTENT_RE = re.compile(r"進め|作っ|構築|実装|直し|修正|検証|テスト|^go$|^ok$", re.IGNORECASE)
 CLI_TIMEOUT_SECONDS = 180
 API_TIMEOUT_SECONDS = 90
 
@@ -65,9 +65,12 @@ def _format_prompt_with_history(message: str, history: list[dict[str, str]]) -> 
     return "\n".join(lines)
 
 
-def _call_cli(cmd: list[str], cwd: Path) -> str:
+def _call_cli(cmd: list[str], cwd: Path, stdin_text: str | None = None) -> str:
+    resolved = shutil.which(cmd[0]) or cmd[0]
+    safe_cmd = [resolved, *cmd[1:]]
     proc = subprocess.run(
-        cmd,
+        safe_cmd,
+        input=stdin_text,
         cwd=str(cwd),
         capture_output=True,
         text=True,
@@ -114,7 +117,7 @@ def _call_gemini(message: str, history: list[dict[str, str]]) -> str:
 
 def _call_openai(message: str, history: list[dict[str, str]]) -> str:
     api_key = os.environ["OPENAI_API_KEY"]
-    model = os.environ.get("OPENAI_MODEL", "gpt-4.1-mini")
+    model = os.environ.get("OPENAI_MODEL", "gpt-5.6-terra")
     msgs = [{"role": "system", "content": SYSTEM_PROMPT}]
     for t in history[-10:]:
         msgs.append({"role": "user" if t.get("role") == "user" else "assistant", "content": t.get("text", "")})
@@ -130,7 +133,7 @@ def _call_openai(message: str, history: list[dict[str, str]]) -> str:
 
 def _call_anthropic(message: str, history: list[dict[str, str]]) -> str:
     api_key = os.environ["ANTHROPIC_API_KEY"]
-    model = os.environ.get("ANTHROPIC_MODEL", "claude-3-5-sonnet-latest")
+    model = os.environ.get("ANTHROPIC_MODEL", "claude-sonnet-5-5")
     msgs = []
     for t in history[-10:]:
         msgs.append({"role": "user" if t.get("role") == "user" else "assistant", "content": t.get("text", "")})
@@ -171,16 +174,16 @@ def run_chat_turn(
         "state": "running" if is_build else "thinking",
         "tag": "CONSTRUCTING" if is_build else "EXPLORING",
         "title": "AIが構築・処理を実行中" if is_build else "AIが探索・整理中",
-        "agents": 2 if is_build else 1,
+        "agents": 1,
     })
 
     try:
         if bid == "claude":
             prompt = _format_prompt_with_history(message, history)
-            reply = _call_cli(["claude", "-p", prompt], cwd=repo_root)
+            reply = _call_cli(["claude", "-p"], cwd=repo_root, stdin_text=prompt)
         elif bid == "codex":
             prompt = _format_prompt_with_history(message, history)
-            reply = _call_cli(["codex", "exec", prompt], cwd=repo_root)
+            reply = _call_cli(["codex", "exec", "-"], cwd=repo_root, stdin_text=prompt)
         elif bid == "gemini":
             reply = _call_gemini(message, history)
         elif bid == "openai":

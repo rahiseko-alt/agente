@@ -21,10 +21,11 @@ from pathlib import Path
 
 SECRET_PATTERNS = [
     (re.compile(r"AIza[0-9A-Za-z\-_]{35}"), "Google APIキーらしき文字列"),
-    (re.compile(r"sk-[0-9A-Za-z]{20,}"), "OpenAI/APIシークレットキーらしき文字列"),
-    (re.compile(r"ghp_[0-9A-Za-z]{30,}"), "GitHub個人トークンらしき文字列"),
+    (re.compile(r"sk-[0-9A-Za-z_-]{20,}"), "OpenAI/Anthropic等のAPIシークレットキーらしき文字列"),
+    (re.compile(r"gh[pous]_[0-9A-Za-z]{30,}"), "GitHubトークンらしき文字列"),
+    (re.compile(r"github_pat_[0-9A-Za-z_]{20,}"), "GitHub Fine-grained PATらしき文字列"),
     (re.compile(r"GOCSPX-[0-9A-Za-z\-_]{20,}"), "Google OAuthクライアントシークレットらしき文字列"),
-    (re.compile(r"-----BEGIN (?:RSA |EC |)PRIVATE KEY-----"), "秘密鍵ブロック"),
+    (re.compile(r"-----BEGIN (?:RSA |EC |DSA |OPENSSH |PGP )?PRIVATE KEY-----"), "秘密鍵ブロック"),
 ]
 
 FORBIDDEN_PACKAGES = [
@@ -252,34 +253,42 @@ def verify_zip_archive(zip_path: Path, is_update_zip: bool, errors: list[str]) -
     MAX_UNCOMPRESSED_BYTES = 100 * 1024 * 1024  # 100 MB
     try:
         with zipfile.ZipFile(zip_path, "r") as zf:
+            infos = zf.infolist()
+            names = [info.filename for info in infos]
+            if not names:
+                errors.append(f"{label}が空です。")
+                return
+            if len(infos) > MAX_ZIP_ENTRIES:
+                errors.append(f"{label}: エントリ数が上限（{MAX_ZIP_ENTRIES}件）を超えています（{len(infos)}件）")
+                return
+            total_uncompressed = sum(info.file_size for info in infos)
+            if total_uncompressed > MAX_UNCOMPRESSED_BYTES:
+                errors.append(f"{label}: 展開後サイズが上限（100MB）を超えています（{total_uncompressed} bytes）")
+                return
+            seen_pre: set[str] = set()
+            has_pre_err = False
+            for n in names:
+                norm = n.replace("\\", "/")
+                if norm.startswith("/") or re.match(r"^[A-Za-z]:", norm) or ".." in norm.split("/"):
+                    errors.append(f"{label}: 危険なパス（絶対パスまたはパストラバーサル）が含まれています: {n}")
+                    has_pre_err = True
+                if norm in seen_pre:
+                    errors.append(f"{label}: 重複エントリが含まれています: {n}")
+                    has_pre_err = True
+                seen_pre.add(norm)
+            if has_pre_err:
+                return
             bad = zf.testzip()
             if bad is not None:
                 errors.append(f"{label}が破損しています（不良エントリ: {bad}）")
                 return
-            infos = zf.infolist()
-            names = [info.filename for info in infos]
-            if len(infos) > MAX_ZIP_ENTRIES:
-                errors.append(f"{label}: エントリ数が上限（{MAX_ZIP_ENTRIES}件）を超えています（{len(infos)}件）")
-            total_uncompressed = sum(info.file_size for info in infos)
-            if total_uncompressed > MAX_UNCOMPRESSED_BYTES:
-                errors.append(f"{label}: 展開後サイズが上限（100MB）を超えています（{total_uncompressed} bytes）")
     except (zipfile.BadZipFile, OSError) as exc:
         errors.append(f"{label}を開けません: {exc}")
         return
 
-    if not names:
-        errors.append(f"{label}が空です。")
-        return
-
     normalized = []
-    seen_norms: set[str] = set()
     for n in names:
         norm = n.replace("\\", "/")
-        if norm.startswith("/") or re.match(r"^[A-Za-z]:", norm) or ".." in norm.split("/"):
-            errors.append(f"{label}: 危険なパス（絶対パスまたはパストラバーサル）が含まれています: {n}")
-        if norm in seen_norms:
-            errors.append(f"{label}: 重複エントリが含まれています: {n}")
-        seen_norms.add(norm)
         check_str = "/" + norm.lstrip("/")
         for forbid in FORBIDDEN_ZIP_PARTS:
             if forbid in check_str or check_str.endswith(forbid.rstrip("/")):

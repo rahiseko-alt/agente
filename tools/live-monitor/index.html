@@ -710,13 +710,16 @@
             <option value="gemini-3-flash-preview">Gemini 3 Flash Preview（gemini-3-flash-preview）</option>
           </optgroup>
           <optgroup label="Anthropic Claude">
-            <option value="claude-sonnet-4-20250514">Claude Sonnet 4（claude-sonnet-4-20250514・おすすめ）</option>
-            <option value="claude-opus-4-20250514">Claude Opus 4（claude-opus-4-20250514・最上位推論）</option>
-            <option value="claude-3-5-haiku-latest">Claude 3.5 Haiku（claude-3-5-haiku-latest・高速）</option>
+            <option value="claude-sonnet-5-5">Claude Sonnet 5.5（claude-sonnet-5-5・おすすめ）</option>
+            <option value="claude-opus-5-5">Claude Opus 5.5（claude-opus-5-5・最上位推論）</option>
+            <option value="claude-haiku-5-5">Claude Haiku 5.5（claude-haiku-5-5・高速）</option>
+            <option value="claude-sonnet-4-6">Claude Sonnet 4.6（claude-sonnet-4-6）</option>
           </optgroup>
           <optgroup label="OpenAI">
-            <option value="gpt-4.1-mini">GPT-4.1 mini（gpt-4.1-mini）</option>
-            <option value="gpt-4.1">GPT-4.1（gpt-4.1）</option>
+            <option value="gpt-5.6-terra">GPT-5.6 Terra（gpt-5.6-terra・おすすめ）</option>
+            <option value="gpt-5.6-sol">GPT-5.6 Sol（gpt-5.6-sol）</option>
+            <option value="gpt-6.1-terra">GPT-6.1 Terra（gpt-6.1-terra）</option>
+            <option value="gpt-6.2-astra">GPT-6.2 Astra（gpt-6.2-astra・最上位推論）</option>
           </optgroup>
         </select>
         <button type="button" id="btnFetchModels" style="white-space:nowrap;border:1px solid rgba(148,163,184,0.28);background:rgba(15,23,42,0.85);color:#7dd3fc;border-radius:8px;padding:0 10px;font-size:11.5px;font-weight:700;cursor:pointer;">🔄 最新取得</button>
@@ -729,8 +732,8 @@
       </label>
       <label for="gdriveClientId">Googleドライブ連携用 OAuthクライアントID（任意・読み取り専用）</label>
       <input type="text" id="gdriveClientId" placeholder="xxxx.apps.googleusercontent.com" autocomplete="off">
-      <label for="gdriveFolderId">Googleドライブ許可フォルダID（推奨・指定フォルダ外を検索遮断）</label>
-      <input type="text" id="gdriveFolderId" placeholder="例: 1AbCdEfGhIjKlMnOpQrStUvWxYz（空欄なら全体検索）" autocomplete="off">
+      <label for="gdriveFolderId">Googleドライブ許可フォルダID（Drive連携時は必須・未設定は安全遮断）</label>
+      <input type="text" id="gdriveFolderId" placeholder="例: 1AbCdEfGhIjKlMnOpQrStUvWxYz（未設定時は検索不可）" autocomplete="off">
       <div class="key-hint">※ 承認済みJavaScript生成元：<code>https://linq.rahiseko.workers.dev</code></div>
       <div class="modal-actions">
         <button type="button" class="del-btn" id="btnResetChat">会話リセット</button>
@@ -1662,7 +1665,8 @@
     const chatHistory = [];
     let liveBackendAvailable = false;
 
-    let loadedAgenteBrain = "";
+    let loadedBrainCore = "";
+    let loadedStageSkills = {};
     const STUDIO_DIRECTIVES =
       "\n\n=== LinQ ブラウザ自動制作マシン連動タグ（必ず厳守） ===\n" +
       "- 必ず上記の agente 本体ルール（呼び名「恒平さん」・迎合禁止・平易な日本語・1回2問まで・1問2行以内・希望時期を聞かない・白紙ヒアリング→確定条件10枠→実物スパイク→Go/No-Go→既存部品調査→ライセンス基準→独立レビュー→ブラインド検証）をそのまま実行してください。\n" +
@@ -1685,20 +1689,22 @@
       "  [FILE:README.md]\n  ...\n  [/FILE]\n" +
       "  [FILE:main.py]\n  ...\n  [/FILE]";
 
-    function getFullSystemPrompt() {
-      const core = loadedAgenteBrain
-        ? loadedAgenteBrain.slice(0, 4200)
+    function getFullSystemPrompt(stageKey = currentStage) {
+      const core = loadedBrainCore
+        ? loadedBrainCore
         : "あなたは非エンジニア向けに専用エージェントや業務システムを仕立てる制作AI（LinQ）です。制作者は「恒平さん」と呼び、迎合せず事実ベースで平易に答えてください。";
-      return core + STUDIO_DIRECTIVES;
+      const stageSkill = (loadedStageSkills && loadedStageSkills[stageKey]) ? `\n\n=== 現在工程（${stageKey}）の専門スキル ===\n${loadedStageSkills[stageKey]}` : "";
+      return core + stageSkill + STUDIO_DIRECTIVES;
     }
 
     // Load the real compiled agente repository brain (AGENTS.md, CONTEXT.md, skills/*)
     const brainReady = fetch("./agente-brain.json")
       .then((r) => (r.ok ? r.json() : null))
       .then((brain) => {
-        if (!brain || !brain.brainPrompt) return;
-        loadedAgenteBrain = brain.brainPrompt;
-        addMsg("ai", `✓ LinQ 本体ルール読込完了（${(brain.loadedFiles || []).length}ファイル / ${(brain.skills || []).length}スキル）`, "ゲート強制・別AI独立レビュー・ZIP自動生成が有効です");
+        if (!brain || (!brain.corePrompt && !brain.brainPrompt)) return;
+        loadedBrainCore = brain.corePrompt || brain.brainPrompt || "";
+        loadedStageSkills = (brain.stageSkills && typeof brain.stageSkills === "object") ? brain.stageSkills : {};
+        addMsg("ai", `✓ LinQ 本体ルール読込完了（${(brain.loadedFiles || []).length}ファイル / ${(brain.skills || []).length}スキル・工程別全文連動）`, "ゲート強制・別AI独立レビュー・ZIP自動生成が有効です");
       })
       .catch(() => {});
 
@@ -1708,11 +1714,48 @@
     const generatedFiles = new Map(); // path -> string content
     const flowState = {
       requirementsLocked: false,
+      requirementsApprovedAt: "",
+      requirementsText: "",
+      requirementsHash: "",
       reviewPassed: false,
+      reviewedDigest: "",
       reviewRunning: false,
       lastReviewReport: "",
       lastReviewStatus: "idle", // idle | pass | fail
     };
+
+    // Deterministic 64-bit FNV-1a dual-lane hex digest (synchronous, zero external deps)
+    function computeTextHash(str) {
+      const s = String(str || "");
+      let h1 = 0x811c9dc5;
+      let h2 = 0x01000193;
+      for (let i = 0; i < s.length; i++) {
+        const ch = s.charCodeAt(i);
+        h1 ^= ch & 0xff;
+        h1 = Math.imul(h1, 0x01000193) >>> 0;
+        h2 ^= (ch >>> 8) ^ (ch & 0xff);
+        h2 = Math.imul(h2, 0x85ebca6b) >>> 0;
+      }
+      return h1.toString(16).padStart(8, "0") + h2.toString(16).padStart(8, "0");
+    }
+
+    function computeFilesDigest(filesMap) {
+      if (!filesMap || filesMap.size === 0) return "";
+      const canonical = [...filesMap.entries()]
+        .sort(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0))
+        .map(([p, c]) => `${p}\0${String(c || "")}`)
+        .join("\0\0");
+      return `v1:${filesMap.size}:${computeTextHash(canonical)}`;
+    }
+
+    function arePreBuildGatesSatisfied() {
+      return Boolean(flowState.requirementsLocked && flowState.requirementsHash && hasRealDiscoveredParts);
+    }
+
+    function isReviewDigestValid() {
+      if (!flowState.reviewPassed || generatedFiles.size === 0 || !flowState.reviewedDigest) return false;
+      return flowState.reviewedDigest === computeFilesDigest(generatedFiles);
+    }
 
     function sanitizeFilePath(rawPath) {
       const cleaned = String(rawPath || "")
@@ -1732,23 +1775,28 @@
       const btnRunReview = document.getElementById("btnRunReview");
       const btnDownloadZip = document.getElementById("btnDownloadZip");
 
-      gateReq.className = "gate-chip" + (flowState.requirementsLocked ? " pass" : "");
+      const reqOk = Boolean(flowState.requirementsLocked && flowState.requirementsHash);
+      const reviewValid = isReviewDigestValid();
+      const preBuildOk = arePreBuildGatesSatisfied();
+
+      gateReq.className = "gate-chip" + (reqOk ? " pass" : "");
       gateParts.className = "gate-chip" + (hasRealDiscoveredParts ? " pass" : "");
       gateFiles.textContent = `生成${generatedFiles.size}`;
       gateFiles.className = "gate-chip" + (generatedFiles.size > 0 ? " pass" : "");
-      gateReview.textContent = flowState.reviewRunning ? "検証中…" : flowState.reviewPassed ? "独立検証✓" : flowState.lastReviewStatus === "fail" ? "要修正" : "独立検証";
-      gateReview.className = "gate-chip" + (flowState.reviewPassed ? " pass" : flowState.lastReviewStatus === "fail" || flowState.reviewRunning ? " warn" : "");
+      gateReview.textContent = flowState.reviewRunning ? "検証中…" : reviewValid ? "独立検証✓" : flowState.lastReviewStatus === "fail" ? "要修正" : "独立検証";
+      gateReview.className = "gate-chip" + (reviewValid ? " pass" : flowState.lastReviewStatus === "fail" || flowState.reviewRunning ? " warn" : "");
 
-      btnRunReview.disabled = generatedFiles.size === 0 || flowState.reviewRunning;
-      btnDownloadZip.disabled = generatedFiles.size === 0 || !flowState.reviewPassed;
-      btnDownloadZip.classList.toggle("ready", generatedFiles.size > 0 && flowState.reviewPassed);
+      btnRunReview.disabled = !preBuildOk || generatedFiles.size === 0 || flowState.reviewRunning;
+      const zipUnlocked = preBuildOk && reviewValid;
+      btnDownloadZip.disabled = !zipUnlocked;
+      btnDownloadZip.classList.toggle("ready", zipUnlocked);
     }
 
     function enforceStageGate(requestedStage) {
       const target = STAGE_META[requestedStage] ? requestedStage : currentStage;
       const idx = STAGE_META[target].idx;
 
-      if (idx >= 2 && !flowState.requirementsLocked) {
+      if (idx >= 2 && !(flowState.requirementsLocked && flowState.requirementsHash)) {
         return { allowedStage: "requirements", blockedReason: "要件定義の利用者本人承認（「✅ この要件で承認して次へ進む」ボタン）が未完了のため、探索以降へ進めません。" };
       }
       if (idx >= 4 && !hasRealDiscoveredParts) {
@@ -1757,8 +1805,8 @@
       if (idx >= 5 && generatedFiles.size === 0) {
         return { allowedStage: "build", blockedReason: "成果物ファイル（[FILE:...]）がまだ1件も生成されていないため、レビューへ進めません。" };
       }
-      if (idx === 7 && (!flowState.reviewPassed || generatedFiles.size === 0)) {
-        return { allowedStage: "review", blockedReason: "別AIによる独立レビューに合格するまで「8. 完成」へ進めません。" };
+      if (idx === 7 && (!arePreBuildGatesSatisfied() || !isReviewDigestValid())) {
+        return { allowedStage: "review", blockedReason: "別AIによる独立レビュー合格（成果物ダイジェスト一致）まで「8. 完成」へ進めません。" };
       }
       return { allowedStage: target, blockedReason: null };
     }
@@ -1834,12 +1882,26 @@
     }
 
     function downloadProjectZip() {
+      if (!(flowState.requirementsLocked && flowState.requirementsHash)) {
+        addMsg("ai", "🔒 要件定義の利用者本人承認が完了していないため、ZIP 出力はロックされています。");
+        return;
+      }
+      if (!hasRealDiscoveredParts) {
+        addMsg("ai", "🔒 既存部品・OSS探索が完了していないため、ZIP 出力はロックされています。");
+        return;
+      }
       if (generatedFiles.size === 0) {
         addMsg("ai", "🔒 出力対象のファイルがまだ生成されていません。先に構築工程を完了してください。");
         return;
       }
-      if (!flowState.reviewPassed) {
-        addMsg("ai", "🔒 独立AIレビューに合格するまで ZIP 出力はロックされています。先に「🔍 独立レビュー」を実行してください。");
+      if (!isReviewDigestValid()) {
+        const msg = flowState.reviewPassed
+          ? "🔒 独立レビュー後にファイルが変更または不整合になったため、ZIP 出力を再ロックしました。「🔍 独立レビュー」を再実行してください。"
+          : "🔒 独立AIレビューに合格するまで ZIP 出力はロックされています。先に「🔍 独立レビュー」を実行してください。";
+        flowState.reviewPassed = false;
+        flowState.reviewedDigest = "";
+        updateMachineBar();
+        addMsg("ai", msg);
         return;
       }
       const entries = [];
@@ -1860,7 +1922,7 @@
       a.click();
       a.remove();
       setTimeout(() => URL.revokeObjectURL(url), 4000);
-      addMsg("ai", `📦 納品ZIP（linq-deliverable.zip / ${entries.length}ファイル同梱）をダウンロードしました。`);
+      addMsg("ai", `📦 納品ZIP（linq-deliverable.zip / ${entries.length}ファイル同梱 / 検証ダイジェスト一致）をダウンロードしました。`);
     }
 
     async function callStatelessAI(systemPrompt, userPrompt) {
@@ -1877,7 +1939,7 @@
             "anthropic-dangerous-direct-browser-access": "true",
           },
           body: JSON.stringify({
-            model: model || "claude-sonnet-4-20250514",
+            model: model || "claude-sonnet-5-5",
             max_tokens: 4096,
             system: systemPrompt,
             messages: [{ role: "user", content: userPrompt }],
@@ -1897,7 +1959,7 @@
           method: "POST",
           headers: { "Content-Type": "application/json", Authorization: `Bearer ${key}` },
           body: JSON.stringify({
-            model: model || "gpt-4.1-mini",
+            model: model || "gpt-5.6-terra",
             messages: [
               { role: "system", content: systemPrompt },
               { role: "user", content: userPrompt },
@@ -1962,12 +2024,17 @@
     }
 
     async function runIndependentReview(autoFixDepth = 0) {
+      if (!arePreBuildGatesSatisfied()) {
+        addMsg("ai", "🔒 要件定義の利用者本人承認と既存部品・OSS探索が完了していないため、独立レビューを実行できません。");
+        return;
+      }
       if (generatedFiles.size === 0) {
         addMsg("ai", "🔒 検査対象の生成ファイルがありません。構築工程で [FILE:...] を生成してから実行してください。");
         return;
       }
       if (flowState.reviewRunning) return;
       flowState.reviewRunning = true;
+      const snapshotDigest = computeFilesDigest(generatedFiles);
       updateMachineBar();
       setStage("review", "機械的静的検査＋別セッションの独立レビュアーAIで全ファイルを検査中...");
 
@@ -1975,10 +2042,12 @@
       const staticIssues = runMechanicalStaticChecks(generatedFiles);
       if (staticIssues.length > 0) {
         flowState.reviewPassed = false;
+        flowState.reviewedDigest = "";
         flowState.lastReviewStatus = "fail";
         flowState.reviewRunning = false;
         flowState.lastReviewReport = "【機械静的検査NG】\n" + staticIssues.map((i) => `- ${i}`).join("\n");
         updateMachineBar();
+        saveSessionState();
         setStage("debug", "機械静的検査で違反を検知しました。修復工程へ移行します...");
         addMsg("ai", `⛔ 機械静的検査で違反 ${staticIssues.length} 件を検知（AI判定前に自動ブロック）\n${staticIssues.map((i) => `・${i}`).join("\n")}`);
         return;
@@ -2005,12 +2074,24 @@
         flowState.lastReviewReport = cleanReport;
 
         if (passed) {
+          if (computeFilesDigest(generatedFiles) !== snapshotDigest) {
+            flowState.reviewPassed = false;
+            flowState.reviewedDigest = "";
+            flowState.lastReviewStatus = "idle";
+            flowState.reviewRunning = false;
+            updateMachineBar();
+            saveSessionState();
+            addMsg("ai", "⚠ レビュー実行中に成果物ファイルが変更されたため、合格判定を無効化しました。再度「🔍 独立レビュー」を実行してください。");
+            return;
+          }
           flowState.reviewPassed = true;
+          flowState.reviewedDigest = snapshotDigest;
           flowState.lastReviewStatus = "pass";
           flowState.reviewRunning = false;
           updateMachineBar();
+          saveSessionState();
           setStage("done", "静的機械検査＋別AIレビューを通過しました（納品ZIP出力可能）");
-          addMsg("ai", `✅ 静的機械検査（全${generatedFiles.size}ファイル全文）＋別AI独立レビュー通過\n${cleanReport}\n\n※ ブラウザ上での静的検証のため、最終的な実行動作確認は導入先環境で行ってください。`);
+          addMsg("ai", `✅ 静的機械検査（全${generatedFiles.size}ファイル全文）＋別AI独立レビュー通過（ダイジェスト: ${snapshotDigest}）\n${cleanReport}\n\n※ ブラウザ上での静的検証のため、最終的な実行動作確認は導入先環境で行ってください。`);
           const dlWrap = document.createElement("div");
           dlWrap.style.marginTop = "4px";
           const dlBtn = document.createElement("button");
@@ -2027,9 +2108,11 @@
         }
 
         flowState.reviewPassed = false;
+        flowState.reviewedDigest = "";
         flowState.lastReviewStatus = "fail";
         flowState.reviewRunning = false;
         updateMachineBar();
+        saveSessionState();
         setStage("debug", "独立レビュー指摘を検知しました。修復工程へ移行します...");
         addMsg("ai", `⚠ 独立AIレビュー指摘あり（自動修復 ${autoFixDepth + 1}/2）\n${cleanReport}`);
 
@@ -2042,6 +2125,8 @@
             const parsed = parseAiDirectives(fixReply);
             if (parsed.files.length > 0) {
               parsed.files.forEach((f) => generatedFiles.set(f.path, f.content));
+              flowState.reviewPassed = false;
+              flowState.reviewedDigest = "";
               updateMachineBar();
               addMsg("ai", `🔧 自動修復を適用しました（${parsed.files.map((f) => f.path).join(", ")}）。再レビューを実行します...`);
               await runIndependentReview(autoFixDepth + 1);
@@ -2170,7 +2255,7 @@
     function getSavedKey() {
       try {
         const provider = localStorage.getItem("agente_ai_provider") || "gemini";
-        const defaultModel = provider === "openai" ? "gpt-4.1-mini" : provider === "claude" ? "claude-sonnet-4-20250514" : "gemini-4-neon";
+        const defaultModel = provider === "openai" ? "gpt-5.6-terra" : provider === "claude" ? "claude-sonnet-5-5" : "gemini-4-neon";
         const persistedKey = (localStorage.getItem("agente_ai_key") || "").trim();
         const sessionKey = (sessionStorage.getItem("agente_ai_key") || "").trim();
         return {
@@ -2346,7 +2431,7 @@
             "anthropic-dangerous-direct-browser-access": "true",
           };
           const baseBody = {
-            model: model || "claude-sonnet-4-20250514",
+            model: model || "claude-sonnet-5-5",
             max_tokens: 4096,
             system: getFullSystemPrompt(),
             messages: claudeMsgs,
@@ -2430,7 +2515,7 @@
             method: "POST",
             headers: { "Content-Type": "application/json", Authorization: `Bearer ${apiKey}` },
             signal,
-            body: JSON.stringify({ model: model || "gpt-4.1-mini", messages: msgs }),
+            body: JSON.stringify({ model: model || "gpt-5.6-terra", messages: msgs }),
           });
           const d = await r.json();
           if (!r.ok) throw new Error((d.error && d.error.message) || `API HTTP ${r.status}`);
@@ -2567,13 +2652,37 @@
         currentPartsData = { ...currentPartsData, ...parsed.parts };
         rebuildPartModules(currentPartsData);
       }
-      if (parsed.files && parsed.files.length > 0) {
-        parsed.files.forEach((f) => generatedFiles.set(f.path, f.content));
-        flowState.reviewPassed = false;
-        flowState.lastReviewStatus = "idle";
-      }
       if (parsed.searchQuery) {
         await applyRealOssSearch(parsed.searchQuery);
+      }
+
+      let acceptedFiles = [];
+      let fileGateBlockedReason = "";
+      if (parsed.files && parsed.files.length > 0) {
+        if (!arePreBuildGatesSatisfied()) {
+          fileGateBlockedReason = !(flowState.requirementsLocked && flowState.requirementsHash)
+            ? "要件定義の利用者本人承認が未完了のため、出力された [FILE:...] を受け入れず遮断しました。"
+            : "既存部品・OSS探索（[SEARCH:] / [PARTS:]）が未完了のため、出力された [FILE:...] を受け入れず遮断しました。";
+        } else {
+          acceptedFiles = parsed.files;
+          acceptedFiles.forEach((f) => generatedFiles.set(f.path, f.content));
+          flowState.reviewPassed = false;
+          flowState.reviewedDigest = "";
+          flowState.lastReviewStatus = "idle";
+        }
+      }
+
+      // N-05: If a new requirements proposal arrives after a previous approval, require re-approval
+      if (parsed.gateReqOk && flowState.requirementsLocked) {
+        const proposalHash = computeTextHash(String(parsed.cleanText || "").trim());
+        if (proposalHash !== flowState.requirementsHash) {
+          flowState.requirementsLocked = false;
+          flowState.requirementsApprovedAt = "";
+          flowState.requirementsText = "";
+          flowState.requirementsHash = "";
+          flowState.reviewPassed = false;
+          flowState.reviewedDigest = "";
+        }
       }
 
       const { allowedStage, blockedReason } = enforceStageGate(parsed.stage || currentStage);
@@ -2586,8 +2695,10 @@
       } else {
         addMsg("ai", parsed.cleanText);
       }
-      // C-02: Require explicit human approval button instead of letting AI self-approve requirements
-      if (!flowState.requirementsLocked && (parsed.gateReqOk || allowedStage === "requirements")) {
+      // C-02 / N-05: Require explicit human approval button and persist approved content + hash + timestamp
+      if (!(flowState.requirementsLocked && flowState.requirementsHash) && (parsed.gateReqOk || allowedStage === "requirements")) {
+        const approvedSnapshotText = String(parsed.cleanText || "").trim();
+        const approvedSnapshotHash = computeTextHash(approvedSnapshotText);
         const approveWrap = document.createElement("div");
         approveWrap.style.marginTop = "4px";
         const approveBtn = document.createElement("button");
@@ -2599,11 +2710,13 @@
         approveBtn.addEventListener("click", () => {
           flowState.requirementsLocked = true;
           flowState.requirementsApprovedAt = new Date().toISOString();
+          flowState.requirementsText = approvedSnapshotText.slice(0, 4000);
+          flowState.requirementsHash = approvedSnapshotHash;
           approveBtn.disabled = true;
           approveBtn.textContent = "✓ 要件承認済み（ロック完了）";
           updateMachineBar();
           saveSessionState();
-          addMsg("ai", `✓ 利用者本人の承認を記録しました（${flowState.requirementsApprovedAt}）。次の工程（探索・提案）へ進めます。`);
+          addMsg("ai", `✓ 利用者本人の承認を記録しました（${flowState.requirementsApprovedAt} / 要件ハッシュ: ${approvedSnapshotHash}）。次の工程（探索・提案）へ進めます。`);
         });
         approveWrap.appendChild(approveBtn);
         document.getElementById("chatLog").appendChild(approveWrap);
@@ -2627,16 +2740,18 @@
           );
         }
       }
-      if (parsed.files && parsed.files.length > 0) {
-        const fileList = parsed.files
+      if (acceptedFiles.length > 0) {
+        const fileList = acceptedFiles
           .map((f) => `・${f.path}（${f.content.split("\n").length}行）`)
           .join("\n");
         addMsg("ai", `🛠 構築ファイル生成完了（計${generatedFiles.size}件）\n${fileList}`);
       }
-      if (blockedReason) {
+      if (fileGateBlockedReason) {
+        addMsg("ai", `🔒 機械出口ゲート: ${fileGateBlockedReason}`);
+      } else if (blockedReason) {
         addMsg("ai", `🔒 機械出口ゲート: ${blockedReason}`);
       }
-      if (allowAutoReview && parsed.files && parsed.files.length > 0 && (allowedStage === "build" || allowedStage === "review" || allowedStage === "debug")) {
+      if (allowAutoReview && acceptedFiles.length > 0 && (allowedStage === "build" || allowedStage === "review" || allowedStage === "debug")) {
         await runIndependentReview(0);
       }
     }
@@ -2743,27 +2858,66 @@
       customUrlWrap.style.display = aiProviderEl.value === "custom" ? "block" : "none";
     }
 
-    async function fetchGeminiModels(apiKey, silent = false) {
-      if (!apiKey || aiProviderEl.value !== "gemini") return;
+    async function fetchProviderModels(apiKey, silent = false) {
+      const provider = aiProviderEl.value;
+      if (!apiKey) return;
       try {
-        const r = await fetch("https://generativelanguage.googleapis.com/v1beta/models?pageSize=100", {
-          headers: { "x-goog-api-key": apiKey },
-        });
-        const d = await r.json();
-        if (!r.ok) throw new Error((d.error && d.error.message) || `HTTP ${r.status}`);
-        const list = (d.models || []).filter((m) => (m.supportedGenerationMethods || []).includes("generateContent"));
-        if (!list.length) return;
+        let items = [];
+        let providerLabel = "";
+        if (provider === "gemini") {
+          providerLabel = "Google Gemini API";
+          const r = await fetch("https://generativelanguage.googleapis.com/v1beta/models?pageSize=100", {
+            headers: { "x-goog-api-key": apiKey },
+          });
+          const d = await r.json();
+          if (!r.ok) throw new Error((d.error && d.error.message) || `HTTP ${r.status}`);
+          items = (d.models || [])
+            .filter((m) => (m.supportedGenerationMethods || []).includes("generateContent"))
+            .map((m) => {
+              const id = String(m.name || "").replace(/^models\//, "");
+              return { id, label: `${m.displayName || id}（${id}）` };
+            });
+        } else if (provider === "claude") {
+          providerLabel = "Anthropic API";
+          const r = await fetch("https://api.anthropic.com/v1/models", {
+            headers: {
+              "x-api-key": apiKey,
+              "anthropic-version": "2023-06-01",
+              "anthropic-dangerous-direct-browser-access": "true",
+            },
+          });
+          const d = await r.json();
+          if (!r.ok) throw new Error((d.error && d.error.message) || `HTTP ${r.status}`);
+          items = (d.data || []).map((m) => ({
+            id: m.id,
+            label: `${m.display_name || m.id}（${m.id}）`,
+          }));
+        } else if (provider === "openai") {
+          providerLabel = "OpenAI API";
+          const r = await fetch("https://api.openai.com/v1/models", {
+            headers: { Authorization: `Bearer ${apiKey}` },
+          });
+          const d = await r.json();
+          if (!r.ok) throw new Error((d.error && d.error.message) || `HTTP ${r.status}`);
+          items = (d.data || [])
+            .filter((m) => /^(gpt-|o[134]-|chatgpt-)/i.test(String(m.id || "")))
+            .sort((a, b) => (b.created || 0) - (a.created || 0))
+            .map((m) => ({ id: m.id, label: m.id }));
+        } else {
+          if (!silent) alert("カスタム互換APIではモデルIDを手動選択または入力してください。");
+          return;
+        }
+        if (!items.length) return;
         const prev = aiModelEl.value || getSavedKey().model;
         aiModelEl.innerHTML = "";
-        list.forEach((m) => {
-          const id = String(m.name || "").replace(/^models\//, "");
+        items.forEach(({ id, label }) => {
           const opt = document.createElement("option");
           opt.value = id;
-          opt.textContent = `${m.displayName || id}（${id}）`;
+          opt.textContent = label;
           aiModelEl.appendChild(opt);
         });
         if ([...aiModelEl.options].some((o) => o.value === prev)) aiModelEl.value = prev;
-        if (!silent) addMsg("ai", `Google API から最新モデル ${list.length} 件をプルダウンへ読み込みました。`);
+        if (!silent) addMsg("ai", `${providerLabel} から最新モデル ${items.length} 件をプルダウンへ読み込みました。`);
       } catch (err) {
         if (!silent) alert(`モデル一覧の取得に失敗しました: ${err.message}`);
       }
@@ -2771,19 +2925,30 @@
 
     aiProviderEl.addEventListener("change", () => {
       syncCustomUrlVisibility();
-      if (aiProviderEl.value === "openai" && !aiModelEl.value.startsWith("gpt-")) {
-        if (![...aiModelEl.options].some((o) => o.value === "gpt-4.1-mini")) {
-          const opt = document.createElement("option");
-          opt.value = "gpt-4.1-mini"; opt.textContent = "GPT-4.1 mini（gpt-4.1-mini）";
-          aiModelEl.appendChild(opt);
-        }
-        aiModelEl.value = "gpt-4.1-mini";
+      const apiKeyNow = document.getElementById("aiApiKey").value.trim();
+      if (aiProviderEl.value === "openai") {
+        const openaiPresets = [
+          ["gpt-5.6-terra", "GPT-5.6 Terra（gpt-5.6-terra・おすすめ）"],
+          ["gpt-5.6-sol", "GPT-5.6 Sol（gpt-5.6-sol）"],
+          ["gpt-6.1-terra", "GPT-6.1 Terra（gpt-6.1-terra）"],
+          ["gpt-6.2-astra", "GPT-6.2 Astra（gpt-6.2-astra・最上位推論）"],
+        ];
+        openaiPresets.forEach(([val, label]) => {
+          if (![...aiModelEl.options].some((o) => o.value === val)) {
+            const opt = document.createElement("option");
+            opt.value = val; opt.textContent = label;
+            aiModelEl.appendChild(opt);
+          }
+        });
+        if (!aiModelEl.value.startsWith("gpt-")) aiModelEl.value = "gpt-5.6-terra";
+        if (apiKeyNow) fetchProviderModels(apiKeyNow, true);
       }
       if (aiProviderEl.value === "claude") {
         const claudePresets = [
-          ["claude-sonnet-4-20250514", "Claude Sonnet 4（claude-sonnet-4-20250514・おすすめ）"],
-          ["claude-opus-4-20250514", "Claude Opus 4（claude-opus-4-20250514・最上位推論）"],
-          ["claude-3-5-haiku-latest", "Claude 3.5 Haiku（claude-3-5-haiku-latest・高速）"],
+          ["claude-sonnet-5-5", "Claude Sonnet 5.5（claude-sonnet-5-5・おすすめ）"],
+          ["claude-opus-5-5", "Claude Opus 5.5（claude-opus-5-5・最上位推論）"],
+          ["claude-haiku-5-5", "Claude Haiku 5.5（claude-haiku-5-5・高速）"],
+          ["claude-sonnet-4-6", "Claude Sonnet 4.6（claude-sonnet-4-6）"],
         ];
         claudePresets.forEach(([val, label]) => {
           if (![...aiModelEl.options].some((o) => o.value === val)) {
@@ -2792,18 +2957,19 @@
             aiModelEl.appendChild(opt);
           }
         });
-        if (!aiModelEl.value.startsWith("claude-")) aiModelEl.value = "claude-sonnet-4-20250514";
+        if (!aiModelEl.value.startsWith("claude-")) aiModelEl.value = "claude-sonnet-5-5";
+        if (apiKeyNow) fetchProviderModels(apiKeyNow, true);
       }
       if (aiProviderEl.value === "gemini") {
         if (!aiModelEl.value.startsWith("gemini-")) aiModelEl.value = "gemini-4-neon";
-        fetchGeminiModels(document.getElementById("aiApiKey").value.trim(), true);
+        if (apiKeyNow) fetchProviderModels(apiKeyNow, true);
       }
     });
-    document.getElementById("aiApiKey").addEventListener("change", (ev) => fetchGeminiModels(ev.target.value.trim(), true));
+    document.getElementById("aiApiKey").addEventListener("change", (ev) => fetchProviderModels(ev.target.value.trim(), true));
     document.getElementById("btnFetchModels").addEventListener("click", () => {
       const apiKey = document.getElementById("aiApiKey").value.trim();
       if (!apiKey) { alert("先に API キーを入力してください。"); return; }
-      fetchGeminiModels(apiKey, false);
+      fetchProviderModels(apiKey, false);
     });
 
     function openKeyModal(focusDrive = false) {
@@ -2817,7 +2983,7 @@
       document.getElementById("gdriveFolderId").value = gdriveFolderId;
       syncCustomUrlVisibility();
       keyModal.classList.add("open");
-      if (provider === "gemini" && key) fetchGeminiModels(key, true);
+      if (key && (provider === "gemini" || provider === "claude" || provider === "openai")) fetchProviderModels(key, true);
       if (focusDrive) setTimeout(() => gdriveClientIdEl.focus(), 60);
     }
 
@@ -2853,7 +3019,11 @@
       currentPartsData = { oss: [], skill: [], lib: [], mcp: [] };
       rebuildPartModules(currentPartsData);
       flowState.requirementsLocked = false;
+      flowState.requirementsApprovedAt = "";
+      flowState.requirementsText = "";
+      flowState.requirementsHash = "";
       flowState.reviewPassed = false;
+      flowState.reviewedDigest = "";
       flowState.lastReviewReport = "";
       flowState.lastReviewStatus = "idle";
       document.getElementById("chatLog").innerHTML = "";
@@ -2881,7 +3051,9 @@
     refreshKeyBadge();
     {
       const saved = getSavedKey();
-      if (saved.provider === "gemini" && saved.key) fetchGeminiModels(saved.key, true);
+      if (saved.key && (saved.provider === "gemini" || saved.provider === "claude" || saved.provider === "openai")) {
+        fetchProviderModels(saved.key, true);
+      }
     }
 
     // Google Drive OAuth Picker
@@ -2930,16 +3102,25 @@
       return "ファイル";
     }
 
+    function getSanitizedDriveFolderId() {
+      const { gdriveFolderId } = getSavedKey();
+      return String(gdriveFolderId || "").replace(/[^A-Za-z0-9_-]/g, "");
+    }
+
     async function loadDriveFiles(query = "") {
-      driveStatusEl.textContent = "Googleドライブから一覧を読み込み中...";
       driveListEl.innerHTML = "";
+      const safeFolder = getSanitizedDriveFolderId();
+      if (!safeFolder) {
+        driveStatusEl.textContent = "🔒 安全のため検索を遮断しました。「⚙ AI・Drive設定」で Googleドライブ許可フォルダID（英数字・ハイフン・アンダースコア）を設定してください。";
+        return;
+      }
+      driveStatusEl.textContent = "Googleドライブから一覧を読み込み中...";
       try {
-        const { gdriveFolderId } = getSavedKey();
-        const qParts = ["trashed = false", "mimeType != 'application/vnd.google-apps.folder'"];
-        if (gdriveFolderId) {
-          const safeFolder = gdriveFolderId.replace(/[^A-Za-z0-9_-]/g, "");
-          if (safeFolder) qParts.push(`'${safeFolder}' in parents`);
-        }
+        const qParts = [
+          "trashed = false",
+          "mimeType != 'application/vnd.google-apps.folder'",
+          `'${safeFolder}' in parents`,
+        ];
         if (query.trim()) {
           const escaped = query.trim().replace(/\\/g, "\\\\").replace(/'/g, "\\'");
           qParts.push(`name contains '${escaped}'`);
@@ -2947,7 +3128,7 @@
         const params = new URLSearchParams({
           pageSize: "20",
           orderBy: "modifiedTime desc",
-          fields: "files(id,name,mimeType,modifiedTime,size)",
+          fields: "files(id,name,mimeType,modifiedTime,size,parents)",
           q: qParts.join(" and "),
         });
         const r = await fetch(`https://www.googleapis.com/drive/v3/files?${params.toString()}`, {
@@ -2961,9 +3142,8 @@
         }
         const d = await r.json();
         if (!r.ok) throw new Error((d.error && d.error.message) || `Drive HTTP ${r.status}`);
-        const files = d.files || [];
-        const scopeLabel = gdriveFolderId ? "（指定フォルダ限定）" : "（⚠ フォルダ未指定：全体検索）";
-        driveStatusEl.textContent = files.length ? `${files.length} 件表示${scopeLabel}・クリックで添付` : `該当するファイルが見つかりませんでした${scopeLabel}。`;
+        const files = (d.files || []).filter((f) => Array.isArray(f.parents) && f.parents.includes(safeFolder));
+        driveStatusEl.textContent = files.length ? `${files.length} 件表示（許可フォルダ限定）・クリックで添付` : "該当するファイルが見つかりませんでした（許可フォルダ限定）。";
         files.forEach((f) => {
           const item = document.createElement("button");
           item.type = "button";
@@ -2985,6 +3165,11 @@
     }
 
     async function importDriveFile(f) {
+      const safeFolder = getSanitizedDriveFolderId();
+      if (!safeFolder || !Array.isArray(f.parents) || !f.parents.includes(safeFolder)) {
+        driveStatusEl.textContent = "🔒 許可フォルダ外のファイルのため読み込みを遮断しました。";
+        return;
+      }
       driveStatusEl.textContent = `「${f.name}」を読み込み中...`;
       try {
         const headers = { Authorization: `Bearer ${driveAccessToken}` };
@@ -3186,14 +3371,18 @@
       try {
         if (!chatHistory.length) return;
         const snapshot = {
-          v: 1,
+          v: 2,
           savedAt: Date.now(),
           stage: currentStage,
           hasRealDiscoveredParts,
           parts: currentPartsData,
           flowState: {
             requirementsLocked: flowState.requirementsLocked,
+            requirementsApprovedAt: flowState.requirementsApprovedAt || "",
+            requirementsText: String(flowState.requirementsText || "").slice(0, 4000),
+            requirementsHash: flowState.requirementsHash || "",
             reviewPassed: flowState.reviewPassed,
+            reviewedDigest: flowState.reviewedDigest || "",
             lastReviewReport: String(flowState.lastReviewReport || "").slice(0, 2000),
             lastReviewStatus: flowState.lastReviewStatus,
           },
@@ -3231,15 +3420,32 @@
           s.files.forEach(([p, c]) => { if (p && typeof c === "string") generatedFiles.set(p, c); });
         }
         const filesIntact = typeof s.filesCount !== "number" || generatedFiles.size === s.filesCount;
+        const currentDigest = computeFilesDigest(generatedFiles);
         if (s.flowState) {
-          flowState.requirementsLocked = Boolean(s.flowState.requirementsLocked);
-          flowState.reviewPassed = filesIntact ? Boolean(s.flowState.reviewPassed) : false;
+          const reqHash = String(s.flowState.requirementsHash || "");
+          const reqValid = Boolean(s.flowState.requirementsLocked && reqHash);
+          flowState.requirementsLocked = reqValid;
+          flowState.requirementsApprovedAt = reqValid ? String(s.flowState.requirementsApprovedAt || "") : "";
+          flowState.requirementsText = reqValid ? String(s.flowState.requirementsText || "") : "";
+          flowState.requirementsHash = reqValid ? reqHash : "";
+
+          const savedDigest = String(s.flowState.reviewedDigest || "");
+          const reviewValid = Boolean(
+            filesIntact &&
+            s.flowState.reviewPassed &&
+            savedDigest &&
+            currentDigest &&
+            savedDigest === currentDigest
+          );
+          flowState.reviewPassed = reviewValid;
+          flowState.reviewedDigest = reviewValid ? savedDigest : "";
           flowState.lastReviewReport = String(s.flowState.lastReviewReport || "");
-          flowState.lastReviewStatus = filesIntact ? (s.flowState.lastReviewStatus || "idle") : "idle";
+          flowState.lastReviewStatus = reviewValid ? "pass" : (filesIntact && s.flowState.lastReviewStatus === "fail" ? "fail" : "idle");
         }
-        setStage(s.stage || "hearing");
+        const { allowedStage } = enforceStageGate(s.stage || "hearing");
+        setStage(allowedStage);
         updateMachineBar();
-        if (flowState.reviewPassed && generatedFiles.size > 0) {
+        if (arePreBuildGatesSatisfied() && isReviewDigestValid()) {
           const dlBtn = document.createElement("button");
           dlBtn.type = "button";
           dlBtn.className = "m-btn ready";

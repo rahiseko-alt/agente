@@ -54,14 +54,14 @@ def sanitize_context_avoid(text: str) -> str:
     return text[:m.start()].rstrip() + safe_block + tail.lstrip()
 
 
-def read_if_exists(rel: str, limit: int = 12000) -> str:
+def read_if_exists(rel: str) -> str:
     p = ROOT / rel
     if not p.is_file():
         return ""
     text = p.read_text(encoding="utf-8", errors="replace").strip()
     if rel == "CONTEXT.md":
         text = sanitize_context_avoid(text)
-    return text[:limit]
+    return text
 
 
 def main() -> None:
@@ -70,7 +70,7 @@ def main() -> None:
     loaded_files = []
 
     for rel, title in CORE_FILES:
-        body = read_if_exists(rel, limit=12000)
+        body = read_if_exists(rel)
         if body:
             sec = f"=== {title} ({rel}) ===\n{body}"
             core_sections.append(sec)
@@ -79,17 +79,17 @@ def main() -> None:
 
     skill_bodies: dict[str, str] = {}
     for key, (rel, title) in SKILL_FILES.items():
-        body = read_if_exists(rel, limit=8000)
+        body = read_if_exists(rel)
         if body:
             sec = f"=== {title} ({rel}) ===\n{body}"
             skill_bodies[key] = sec
             all_sections.append(sec)
             loaded_files.append(rel)
 
-    lessons_idx = read_if_exists("docs/lessons/index.json", limit=4000)
-    if lessons_idx:
-        all_sections.append(f"=== 教訓DB索引 (docs/lessons/index.json) ===\n{lessons_idx}")
-        loaded_files.append("docs/lessons/index.json")
+    lessons_doc = read_if_exists("docs/lessons/README.md")
+    if lessons_doc:
+        all_sections.append(f"=== 教訓DB運用ルール (docs/lessons/README.md) ===\n{lessons_doc}")
+        loaded_files.append("docs/lessons/README.md")
 
     stage_skills: dict[str, str] = {}
     for stage, keys in STAGE_SKILL_MAP.items():

@@ -4,12 +4,24 @@ import sys, re
 from pathlib import Path
 
 def main():
-    d = Path(sys.argv[1]); n = int(sys.argv[2]); err = []
+    if len(sys.argv) < 3:
+        print("NG: 使い方: python3 gate.py <案件フォルダ> <段階番号1-5>")
+        sys.exit(1)
+    d = Path(sys.argv[1])
+    try:
+        n = int(sys.argv[2])
+    except ValueError:
+        print("NG: 段階番号は 1〜5 の整数で指定してください")
+        sys.exit(1)
+    if not (1 <= n <= 5):
+        print(f"NG: 段階番号は 1〜5 の範囲で指定してください（指定値: {n}）")
+        sys.exit(1)
+    err = []
     def read(p):
         f = d / p
         if not f.is_file():
             err.append(f"{p} がありません"); return ""
-        return f.read_text(encoding="utf-8")
+        return f.read_text(encoding="utf-8-sig")
     spec, prog = read("spec.md"), read("progress.md")
     skills = prog.split("使用スキル記録")[-1].split("\n## ")[0] if "使用スキル記録" in prog else ""
     def need_skill(name, stage):
@@ -26,12 +38,14 @@ def main():
             for f in ["customer/settings.md", "mcp-config.json", "AGENTS.md"]:
                 if not (a / f).is_file(): err.append(f"{a.name}/{f} がありません")
             s = (a / "customer/settings.md")
-            if s.is_file() and re.search(r"<[^>\n]{1,40}>", s.read_text(encoding="utf-8")): err.append("customer/settings.md に <...> の未記入があります")
+            if s.is_file() and re.search(r"<[^>\n]{1,40}>", s.read_text(encoding="utf-8-sig")): err.append("customer/settings.md に <...> の未記入があります")
     if n >= 3:
         need_skill("独立採点", 3)
         sm = read("evals/summary.md")
-        if sm and ("不合格" in sm or not re.search(r"(?<!不)合格", sm)):
-            err.append("evals/summary.md に明確な合格の記録がありません（不合格が含まれるか、合格判定がありません）")
+        has_fail = bool(re.search(r"不合格(?!\s*(?:0件|なし|ゼロ|0\b))", sm))
+        has_pass = bool(re.search(r"(?<!不)合格", sm))
+        if not sm.strip() or has_fail or not has_pass:
+            err.append("evals/summary.md が空、または明確な合格の記録がありません（不合格が含まれるか、合格判定がありません）")
         cases = [p for p in (d / "evals").glob("*/") if p.is_dir()] if (d / "evals").exists() else []
         if len(cases) < 3: err.append("evals/ の実例が3件未満です")
     if n >= 4:
@@ -46,4 +60,5 @@ def main():
     print("\n".join("NG: " + e for e in err) or f"OK: 段階{n}のゲート合格")
     sys.exit(1 if err else 0)
 
-main()
+if __name__ == "__main__":
+    main()
