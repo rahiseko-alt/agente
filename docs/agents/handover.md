@@ -8,6 +8,21 @@
 
 ---
 
+## 2026-12-08 第3回総合監査・再レビュー全件改修（Link原則・SHA-256完全性・単一正本化）と致命的バッドシナリオ10本全合格
+
+- **決めたこと**:
+  - LinQ の中核思想 **「Link（自作コード肥大化を避け、既存SaaS・公式MCP/API・安全な実績OSSをリンクし、コードは薄いツナギ・クッション・安全ガードに徹する）」** を `docs/adr/0007-linq-link-philosophy-and-gate-integrity.md`・`README.md`・`tools/live-monitor/` に明文化し、単一設定正本 `docs/security/shared-config.json` と純粋 ES Module コア `tools/live-monitor/linq-core.js` へ責務を分離した。
+  - 第3回総合監査（`R3-01〜R3-07`・`H-08`・`P1` Fail-Closed・Host検証・Drive添付直前再照会・異種プロバイダキー漏洩遮断・教訓DB排他ロック）および再レビュー2回目（`R1〜R4`・`M2〜M11`・`D4`・必須58件同期・CSP/SRI・独立レビュアーモデル/プロバイダ分離・プロンプト費用試算とAnthropicキャッシュ）を全件実装した。
+  - 致命的バッドシナリオ10本（`BS-01〜BS-10`）を作成し、独立サブエージェント3体で2巡のブラインド検証を実施。途中で検出した抜け道（重複判定行、正規表＋不合格本文、入れ子 `shell=True`、`ZipExtFile._left` 切り詰めを悪用した6バイト＋CRC偽装105MB DEFLATE ZIP爆弾、Drive許可フォルダ空欄時のOAuth起動、インラインJS重複 `let`、Cisco `skill-scanner` の上限なし `while` 検知）をすべて塞ぎ、**敵対的シナリオ `10/10 PASS`・実ブラウザUI `6/6 PASS`・独立コードレビュー `合格（違反0件）`・GitHub Actions Guardrails 全15検査合格（コミット `4045775` / Run `48069734908`）** を確認した。
+- **次にやること**（次回最初に開くスキル：案件進行時は `dev-flow`、本番デプロイ確認または教訓整理時は `lessons-db`）:
+  1. 恒平さんのタイミングで Cloudflare Workers 本番環境（`https://linq.rahiseko.workers.dev/`）へ最新静的アセット（`index.html` / `linq-core.js` / `about.html` / `agente-brain.json` / `_headers`）を再デプロイし、実 API キーと Google Drive 許可フォルダでの本番疎通を確認する。
+  2. 今回機械検査（`guardrails.yml` ステップ13〜15）へ直接昇格した再発防止策を踏まえ、既存の `L-003` 卒業（`deprecate`）や「Python `ZipExtFile` の `file_size` 切り詰め罠」等の教訓DB登録要否を事前確認のうえ判断する。
+  3. 動画編集案件の制作記録（`video-editing-assist-build-records`）の独立再調査追記・新 `gate.py` 通過・実機 MacBook Pro 受入確認を進める。
+- **未解決の問題**（※2026-12-08 時点の記録。次回はブランチ・PR・状態を必ず再確認すること）:
+  - Cloudflare Workers 本番 URL（`https://linq.rahiseko.workers.dev/`）への今回コミット分の再デプロイと、実 API キー・実 Google Drive フォルダでの本番疎通は未実施（ローカルサーバー＋実ブラウザ検証は完了）。
+  - `main` ブランチ保護の `enforce_admins` は単独運用の便宜上 `false`、また `guardrails.yml` の `actions/checkout`（v4 SHA固定）に対する GitHub Actions Runner 側の Node 20 廃止予定警告（動作影響なし）が出ており、将来 v5 以降のコミット SHA への更新余地がある。
+  - 動画編集案件の Google 公式リモート Drive MCP 個人アカウント動作および過去コミット機密確認は引き続き未実施。
+
 ## 2026-12-08 LinQ 本番公開（Cloudflare Workers＋Access）と第2回総合監査・独立レビュー統合修正パック完了
 
 - **決めたこと**:
@@ -39,17 +54,3 @@
   - `tools/live-monitor/chat_backend.py` の手元 Windows PC での実 `claude`/`codex` CLI 応答確認は未実施（`monitor_server.py` の `/api/backend`・`/api/chat`・SSE E2E は確認済み）。
   - GitHub Actions 側の外部ツール検査（`guardrails.yml` ステップ8〜10）は push 後に自動検証される。
 
-## 2026-12-06 制作フロー6工程MVP化と教訓データベース（教訓DB）MVPの構築完了
-
-- **決めたこと**:
-  - `dev-flow` を中小企業向け **ステップ1〜6（MVP一区切り）＋ステップ7（本運用・本納品昇格）** へ改修し、確定条件10枠の `[本人確認]` 機械検証・ステップ2実物1件スパイク＆`Go/No-Go判定`・小規模/非AI向け軽量例外を `skills/dev-flow/`・`skills/grill-with-docs/`・`AGENTS.md`・`flow_gate.py`・`guardrails.yml`（ステップ13全11ケース）へ反映した。あわせて `CONTEXT.md`・`AGENTS.md` に恒平さんの確認済み制作環境・呼び名統一・迎合禁止を明文化。
-  - `agente` 制作・保守側専用の **教訓データベース（教訓DB）MVP** を `dev-flow` ステップ1〜6全ゲート合格（`MVP完了`）で構築した（詳細・5系統ソース×2回独立再調査・検証根拠は `docs/plans/2026-12-06-lessons-db.md` と `docs/adr/0006-lessons-db-architecture.md` を参照）。
-  - 採用構成は外部追加依存0件・追加費用0円の **Python標準 `sqlite3` FTS5（`trigram` ＋ 2文字以下 `LIKE` 併用）** とし、Git管理テキスト正本（`docs/lessons/`・初期匿名化実教訓4件）から `.local/lessons.sqlite`（`.gitignore` 除外）を自動再構築する。3層取得・固定JSON・読み取り専用の検索特化AI（`skills/lessons-db/`）・再発回数キャップ（`count >= 2` 優先枠＆ルール昇格案内）を `AGENTS.md`・`skills/{f,dev-flow,orchestrate}/`・`guardrails.yml` ステップ14へ統合済み（顧客保護領域は変更0件）。
-  - ステップ5の独立コードレビューで3件の実バグ（本文内 `id:` 誤マッチ、`bump`/`deprecate` ロールバック復元・事前検証欠如、`_Avoid_` 大文字小文字区別）を検出・修正して再レビュー合格、コードのみブラインド検証（8/8）および検索特化AI `pass^3`（15/15）にすべて合格した。
-- **次にやること**（次回最初に開くスキル：案件進行時は `dev-flow`、教訓参照時は `lessons-db`）:
-  1. 後回しにしていた事前ヒアリング表（`skills/dev-flow/references/pre-hearing-form.md` 下部の9枠表記→10枠表記整合）を必要時に調整する。
-  2. 動画編集案件の制作記録（`video-editing-assist-build-records`）の仕上げ（独立再調査・文字起こし追加判断・`gate.py` 通過・過去コミット/ZIP機密確認・実機 MacBook Pro での UAT）を進める。
-  3. 今後の作業・レビュー・終了（`f`）で `skills/lessons-db/SKILL.md` を実運用し、教訓の追加・カウントアップ・ルール昇格を回す。
-- **未解決の問題**（※2026-12-06 時点の記録。次回はブランチ・PR・状態を必ず再確認すること）:
-  - GitHub Actions 側の外部ツール検査（`guardrails.yml` ステップ8〜10：Gitleaks / skill-validator / Cisco skill-scanner）はローカル未確認（push 後に GitHub Actions で自動検証される）。
-  - 動画編集案件の Google 公式リモート Drive MCP の個人アカウント動作、過去コミット履歴の機密確認、`workspace-mcp==2.8.0` の `configure_telemetry()` 挙動は引き続き未確認。
