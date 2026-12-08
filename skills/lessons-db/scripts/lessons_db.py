@@ -38,34 +38,58 @@ SLUG_RE = re.compile(r"^[a-z0-9]+(?:-[a-z0-9]+)*$")
 DATE_RE = re.compile(r"^\d{4}-\d{2}-\d{2}$")
 VALID_STATUSES = {"active", "deprecated"}
 
-SECRET_PATTERNS: list[tuple[re.Pattern[str], str]] = [
-    (re.compile(r"sk-[A-Za-z0-9_-]{20,}"), "OpenAI等のシークレットキー形式"),
-    (re.compile(r"sk-ant-[A-Za-z0-9_-]{20,}"), "Anthropic APIキー形式"),
-    (re.compile(r"sk_live_[A-Za-z0-9]{16,}"), "決済本番シークレットキー形式"),
-    (re.compile(r"rk_live_[A-Za-z0-9]{16,}"), "決済制限付きキー形式"),
-    (re.compile(r"AKIA[0-9A-Z]{16}"), "AWSアクセスキーID形式"),
-    (re.compile(r"gh[pous]_[A-Za-z0-9]{30,}"), "GitHubトークン形式"),
-    (re.compile(r"github_pat_[A-Za-z0-9_]{20,}"), "GitHub Fine-grained PAT形式"),
-    (re.compile(r"AIza[0-9A-Za-z\-_]{35}"), "Google APIキー形式"),
-    (re.compile(r"xox[baprs]-[0-9A-Za-z-]{10,}"), "Slackトークン形式"),
-    (
-        re.compile(r"-----BEGIN (?:RSA |EC |DSA |OPENSSH |PGP )?PRIVATE KEY-----"),
-        "秘密鍵ブロック",
-    ),
-]
-ASSIGN_SECRET_RE = re.compile(
-    r"""(?i)\b[A-Z0-9_]*(?:API_KEY|SECRET_KEY|ACCESS_TOKEN|CLIENT_SECRET|REFRESH_TOKEN|PRIVATE_KEY|PASSWORD)\b\s*[:=]\s*["']?([A-Za-z0-9/+_.-]{16,})["']?"""
-)
-PLACEHOLDER_HINTS = (
-    "example",
-    "sample",
-    "dummy",
-    "placeholder",
-    "your_",
-    "change_me",
-    "xxxx",
-    "test_",
-)
+from contextlib import contextmanager
+import time
+
+
+def _load_shared_secrets() -> tuple[list[tuple[re.Pattern[str], str]], re.Pattern[str], tuple[str, ...]]:
+    cfg_path = REPO_ROOT / "docs" / "security" / "shared-config.json"
+    data = json.loads(cfg_path.read_text(encoding="utf-8"))
+    sec = data["secrets"]
+    patterns = [(re.compile(item["regex"]), item["label"]) for item in sec["patterns"]]
+    assign_re = re.compile(sec["assignRegex"], re.IGNORECASE)
+    hints = tuple(sec["placeholderHints"])
+    return patterns, assign_re, hints
+
+
+SECRET_PATTERNS, ASSIGN_SECRET_RE, PLACEHOLDER_HINTS = _load_shared_secrets()
+
+
+@contextmanager
+def lessons_write_lock(lessons_dir: Path, timeout_sec: float = 10.0):
+    """OS非依存（Windows/macOS/Linux対応）の排他ロック（並行更新によるカウント消失・破損を防止）。"""
+    lessons_dir.mkdir(parents=True, exist_ok=True)
+    lock_path = lessons_dir / ".lessons.lock"
+    deadline = time.monotonic() + timeout_sec
+    fd: int | None = None
+    while True:
+        try:
+            fd = os.open(str(lock_path), os.O_CREAT | os.O_EXCL | os.O_WRONLY, 0o600)
+            os.write(fd, f"{os.getpid()}\n".encode("ascii"))
+            break
+        except FileExistsError:
+            # 古い孤立ロック（60秒超）は自動回収
+            try:
+                if time.time() - lock_path.stat().st_mtime > 60.0:
+                    lock_path.unlink(missing_ok=True)
+                    continue
+            except OSError:
+                pass
+            if time.monotonic() >= deadline:
+                emit({"ok": False, "error": "lock_timeout", "detail": "教訓DBの排他ロック取得がタイムアウトしました。"}, 1)
+            time.sleep(0.05)
+    try:
+        yield
+    finally:
+        if fd is not None:
+            try:
+                os.close(fd)
+            except OSError:
+                pass
+        try:
+            lock_path.unlink(missing_ok=True)
+        except OSError:
+            pass
 
 
 def emit(payload: dict[str, Any], exit_code: int = 0) -> None:
@@ -962,7 +986,11 @@ def main() -> None:
     check_runtime_environment()
     parser = build_parser()
     args = parser.parse_args()
-    args.func(args)
+    if args.command in ("add", "bump", "deprecate", "build"):
+        with lessons_write_lock(args.lessons_dir):
+            args.func(args)
+    else:
+        args.func(args)
 
 
 if __name__ == "__main__":

@@ -16,5 +16,8 @@ Thumbs.db
 __pycache__/
 *.pyc
 
-# ローカル自動生成検索DB（Git管理外・テキスト正本から再構築）
+# ローカル自動生成検索DB・排他ロック（Git管理外・テキスト正本から再構築）
 .local/
+docs/lessons/.lessons.lock
+.lessons.lock
+

@@ -13,24 +13,52 @@ import argparse
 import html as html_lib
 import json
 import re
+import struct
 import sys
 import zipfile
+import zlib
 from html.parser import HTMLParser
 from pathlib import Path
 
 
-SECRET_PATTERNS = [
-    (re.compile(r"AIza[0-9A-Za-z\-_]{35}"), "Google APIキーらしき文字列"),
-    (re.compile(r"sk-[0-9A-Za-z_-]{20,}"), "OpenAI/Anthropic等のAPIシークレットキーらしき文字列"),
-    (re.compile(r"gh[pous]_[0-9A-Za-z]{30,}"), "GitHubトークンらしき文字列"),
-    (re.compile(r"github_pat_[0-9A-Za-z_]{20,}"), "GitHub Fine-grained PATらしき文字列"),
-    (re.compile(r"GOCSPX-[0-9A-Za-z\-_]{20,}"), "Google OAuthクライアントシークレットらしき文字列"),
-    (re.compile(r"-----BEGIN (?:RSA |EC |DSA |OPENSSH |PGP )?PRIVATE KEY-----"), "秘密鍵ブロック"),
-]
+def _load_shared_secrets() -> tuple[list[tuple[re.Pattern[str], str]], re.Pattern[str], tuple[str, ...]]:
+    cfg_path = Path(__file__).resolve().parents[3] / "docs" / "security" / "shared-config.json"
+    if cfg_path.is_file():
+        data = json.loads(cfg_path.read_text(encoding="utf-8"))
+        sec = data["secrets"]
+        patterns = [(re.compile(item["regex"]), item["label"]) for item in sec["patterns"]]
+        assign_re = re.compile(sec["assignRegex"], re.IGNORECASE)
+        hints = tuple(sec["placeholderHints"])
+        return patterns, assign_re, hints
+    raise RuntimeError(f"共通セキュリティ定義が見つかりません: {cfg_path}")
+
+
+SECRET_PATTERNS, ASSIGN_SECRET_RE, PLACEHOLDER_HINTS = _load_shared_secrets()
+PY_DANGEROUS_SHELL_RE = re.compile(r"\bos\.(?:system|popen)\s*\(|\bshell\s*=\s*True\b")
 
 FORBIDDEN_PACKAGES = [
     "@modelcontextprotocol/" + "server-gdrive",
 ]
+
+
+def scan_text_content_safety(rel_str: str, body: str, errors: list[str]) -> None:
+    for pkg in FORBIDDEN_PACKAGES:
+        if pkg in body:
+            errors.append(f"{rel_str}: 禁止パッケージ '{pkg}' が含まれています。")
+    for pat, desc in SECRET_PATTERNS:
+        if pat.search(body):
+            errors.append(f"{rel_str}: {desc} が混入している可能性があります。")
+    for m in ASSIGN_SECRET_RE.finditer(body):
+        val = m.group(1)
+        low = val.lower()
+        if any(h in low for h in PLACEHOLDER_HINTS) or len(set(val)) <= 2:
+            continue
+        errors.append(f"{rel_str}: 秘密情報らしい生値の代入が検出されました。")
+        break
+    if rel_str.lower().endswith(".py"):
+        code_lines = [ln.split("#", 1)[0] for ln in body.splitlines()]
+        if PY_DANGEROUS_SHELL_RE.search("\n".join(code_lines)):
+            errors.append(f"{rel_str}: 危険なシェル実行（os.system / os.popen / shell=True）が含まれています。")
 
 PROTECTED_PREFIXES = (
     "customer/",
@@ -262,8 +290,9 @@ def verify_zip_archive(zip_path: Path, is_update_zip: bool, errors: list[str]) -
                 errors.append(f"{label}: エントリ数が上限（{MAX_ZIP_ENTRIES}件）を超えています（{len(infos)}件）")
                 return
             total_uncompressed = sum(info.file_size for info in infos)
-            if total_uncompressed > MAX_UNCOMPRESSED_BYTES:
-                errors.append(f"{label}: 展開後サイズが上限（100MB）を超えています（{total_uncompressed} bytes）")
+            total_compressed = sum(info.compress_size for info in infos)
+            if total_uncompressed > MAX_UNCOMPRESSED_BYTES or total_compressed > MAX_UNCOMPRESSED_BYTES:
+                errors.append(f"{label}: 展開後または圧縮サイズが上限（100MB）を超えています（{total_uncompressed} bytes）")
                 return
             seen_pre: set[str] = set()
             has_pre_err = False
@@ -278,12 +307,114 @@ def verify_zip_archive(zip_path: Path, is_update_zip: bool, errors: list[str]) -
                 seen_pre.add(norm)
             if has_pre_err:
                 return
-            bad = zf.testzip()
-            if bad is not None:
-                errors.append(f"{label}が破損しています（不良エントリ: {bad}）")
-                return
-    except (zipfile.BadZipFile, OSError) as exc:
-        errors.append(f"{label}を開けません: {exc}")
+
+            # Bypass Python ZipExtFile._left truncation by decompressing the raw compressed stream directly
+            actual_total = 0
+            with zip_path.open("rb") as raw_fp:
+                for info in infos:
+                    if info.flag_bits & 0x1:
+                        errors.append(f"{label}: 暗号化エントリは許可されていません: {info.filename}")
+                        return
+                    if info.compress_type not in (zipfile.ZIP_STORED, zipfile.ZIP_DEFLATED):
+                        errors.append(f"{label}: 非標準の圧縮方式（type={info.compress_type}）は安全のため許可されていません: {info.filename}")
+                        return
+                    raw_fp.seek(info.header_offset)
+                    lhdr = raw_fp.read(30)
+                    if len(lhdr) != 30:
+                        errors.append(f"{label}: ローカルヘッダが破損しています: {info.filename}")
+                        return
+                    sig, _ver, l_flags, l_method, _t, _d, l_crc, l_csize, l_usize, fname_len, extra_len = struct.unpack(
+                        "<4sHHHHHLLLHH", lhdr
+                    )
+                    if sig != b"PK\x03\x04" or l_method != info.compress_type:
+                        errors.append(f"{label}: ローカルヘッダ署名または圧縮方式が不正です: {info.filename}")
+                        return
+                    if not (l_flags & 0x8):
+                        if (l_usize not in (info.file_size, 0xFFFFFFFF)) or (l_csize not in (info.compress_size, 0xFFFFFFFF)) or l_crc != info.CRC:
+                            errors.append(f"{label}: ローカルヘッダとセントラルディレクトリのサイズ/CRCが不一致です（偽装疑い: {info.filename}）")
+                            return
+                    raw_fp.seek(fname_len + extra_len, 1)
+
+                    if info.is_dir():
+                        if info.compress_size != 0 or info.file_size != 0:
+                            errors.append(f"{label}: ディレクトリエントリにデータが含まれています: {info.filename}")
+                            return
+                        continue
+
+                    entry_chunks: list[bytes] = []
+                    entry_len = 0
+                    crc = 0
+                    is_binary = False
+                    remaining_comp = info.compress_size
+                    decomp = zlib.decompressobj(-15) if info.compress_type == zipfile.ZIP_DEFLATED else None
+
+                    def _consume_out(data: bytes) -> bool:
+                        nonlocal actual_total, entry_len, crc, is_binary
+                        if not data:
+                            return True
+                        actual_total += len(data)
+                        entry_len += len(data)
+                        if actual_total > MAX_UNCOMPRESSED_BYTES:
+                            errors.append(
+                                f"{label}: 実展開ストリームサイズが上限（100MB）を超えています（ヘッダ偽装・ZIP爆弾検出: {info.filename}）"
+                            )
+                            return False
+                        crc = zlib.crc32(data, crc)
+                        if not is_binary:
+                            if b"\x00" in data or entry_len > 5 * 1024 * 1024:
+                                is_binary = True
+                                entry_chunks.clear()
+                            else:
+                                entry_chunks.append(data)
+                        return True
+
+                    while remaining_comp > 0:
+                        to_read = min(65536, remaining_comp)
+                        comp_chunk = raw_fp.read(to_read)
+                        if not comp_chunk:
+                            errors.append(f"{label}: 圧縮ストリームが途中で切断されています: {info.filename}")
+                            return
+                        remaining_comp -= len(comp_chunk)
+                        if decomp is None:
+                            if not _consume_out(comp_chunk):
+                                return
+                        else:
+                            budget = (MAX_UNCOMPRESSED_BYTES - actual_total) + 1
+                            out_chunk = decomp.decompress(comp_chunk, max(1, budget))
+                            if not _consume_out(out_chunk):
+                                return
+                            while decomp.unconsumed_tail:
+                                budget = (MAX_UNCOMPRESSED_BYTES - actual_total) + 1
+                                out_chunk = decomp.decompress(decomp.unconsumed_tail, max(1, budget))
+                                if not _consume_out(out_chunk):
+                                    return
+
+                    if decomp is not None:
+                        budget = (MAX_UNCOMPRESSED_BYTES - actual_total) + 1
+                        tail_out = decomp.flush(max(1, budget))
+                        if not _consume_out(tail_out):
+                            return
+                        if not decomp.eof or decomp.unused_data or decomp.unconsumed_tail:
+                            errors.append(f"{label}: 圧縮ストリーム末尾に未消費の隠しデータまたは不完全ブロックがあります（偽装疑い: {info.filename}）")
+                            return
+
+                    if entry_len != info.file_size:
+                        errors.append(
+                            f"{label}: 実展開サイズ（{entry_len} bytes）とヘッダ申告サイズ（{info.file_size} bytes）が一致しません（ヘッダ偽装検出: {info.filename}）"
+                        )
+                        return
+                    if (crc & 0xFFFFFFFF) != (info.CRC & 0xFFFFFFFF):
+                        errors.append(f"{label}: CRC-32 が一致しません（破損または改ざん検出: {info.filename}）")
+                        return
+
+                    if not is_binary and entry_chunks:
+                        try:
+                            text_body = b"".join(entry_chunks).decode("utf-8-sig")
+                            scan_text_content_safety(f"{label}:{info.filename}", text_body, errors)
+                        except UnicodeDecodeError:
+                            pass
+    except Exception as exc:
+        errors.append(f"{label}を開けないか破損しています: {exc}")
         return
 
     normalized = []
@@ -538,12 +669,7 @@ def verify_repo(repo_dir: Path, mode: str, zip_path: Path | None, update_zip_pat
         except UnicodeDecodeError:
             continue
         rel_str = str(p.relative_to(repo_dir))
-        for pkg in FORBIDDEN_PACKAGES:
-            if pkg in body:
-                errors.append(f"{rel_str}: 禁止パッケージ '{pkg}' が含まれています。")
-        for pat, desc in SECRET_PATTERNS:
-            if pat.search(body):
-                errors.append(f"{rel_str}: {desc} が混入している可能性があります。")
+        scan_text_content_safety(rel_str, body, errors)
 
     # 任意: ZIP 検証
     if zip_path is not None:

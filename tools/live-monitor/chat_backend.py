@@ -7,7 +7,7 @@ Auto-detects available local CLI or API key in priority order:
   4. `OPENAI_API_KEY`           -> OpenAI Chat Completions API via urllib.request
   5. `ANTHROPIC_API_KEY`        -> Anthropic Messages API via urllib.request
 
-Never logs or returns secret keys.
+Never logs or returns secret keys. Model defaults are loaded from docs/security/shared-config.json.
 """
 
 from __future__ import annotations
@@ -18,6 +18,7 @@ from pathlib import Path
 import re
 import shutil
 import subprocess
+import threading
 from typing import Any
 import urllib.error
 import urllib.request
@@ -25,12 +26,49 @@ import urllib.request
 SYSTEM_PROMPT = (
     "あなたは非エンジニア向けに専用エージェントや業務システムを仕立てる制作AIです。"
     "専門用語を避け、平易な日本語で結論から短く答えてください。"
+    "ゼロからコードを自作するのではなく、既存SaaS・公式MCP・公式API・安全な実績OSS（MIT/Apache-2.0等）をリンクし、"
+    "コードは最小のツナギ・クッション・安全ガードとして構成してください。"
     "ヒアリングの質問は1回2問まで・1問2行以内で簡潔に聞いてください。"
 )
 
 BUILD_INTENT_RE = re.compile(r"進め|作っ|構築|実装|直し|修正|検証|テスト|^go$|^ok$", re.IGNORECASE)
 CLI_TIMEOUT_SECONDS = 180
 API_TIMEOUT_SECONDS = 90
+
+_SHARED_CFG_PATH = Path(__file__).resolve().parents[2] / "docs" / "security" / "shared-config.json"
+_PROC_LOCK = threading.Lock()
+_ACTIVE_PROCS: set[subprocess.Popen[str]] = set()
+_CANCEL_EPOCH = 0
+
+
+def _load_default_models() -> dict[str, str]:
+    data = json.loads(_SHARED_CFG_PATH.read_text(encoding="utf-8"))
+    return dict(data["models"]["defaults"])
+
+
+DEFAULT_MODELS = _load_default_models()
+
+
+def cancel_active_turn() -> int:
+    """Terminate all active CLI subprocesses and invalidate in-flight turns (H-08 / R3-07)."""
+    global _CANCEL_EPOCH
+    with _PROC_LOCK:
+        _CANCEL_EPOCH += 1
+        procs = list(_ACTIVE_PROCS)
+        _ACTIVE_PROCS.clear()
+    stopped = 0
+    for proc in procs:
+        if proc.poll() is None:
+            stopped += 1
+            try:
+                proc.terminate()
+                proc.wait(timeout=2)
+            except Exception:
+                try:
+                    proc.kill()
+                except Exception:
+                    pass
+    return stopped
 
 
 def detect_backend(preferred: str = "auto") -> dict[str, str]:
@@ -65,21 +103,41 @@ def _format_prompt_with_history(message: str, history: list[dict[str, str]]) -> 
     return "\n".join(lines)
 
 
-def _call_cli(cmd: list[str], cwd: Path, stdin_text: str | None = None) -> str:
+def _call_cli(cmd: list[str], cwd: Path, stdin_text: str | None = None, expected_epoch: int | None = None) -> str:
     resolved = shutil.which(cmd[0]) or cmd[0]
     safe_cmd = [resolved, *cmd[1:]]
-    proc = subprocess.run(
+    proc = subprocess.Popen(
         safe_cmd,
-        input=stdin_text,
+        stdin=subprocess.PIPE if stdin_text is not None else subprocess.DEVNULL,
+        stdout=subprocess.PIPE,
+        stderr=subprocess.PIPE,
         cwd=str(cwd),
-        capture_output=True,
         text=True,
         encoding="utf-8",
         errors="replace",
-        timeout=CLI_TIMEOUT_SECONDS,
     )
-    out = (proc.stdout or "").strip()
-    err = (proc.stderr or "").strip()
+    cancelled_at_spawn = False
+    with _PROC_LOCK:
+        if expected_epoch is not None and _CANCEL_EPOCH != expected_epoch:
+            cancelled_at_spawn = True
+        else:
+            _ACTIVE_PROCS.add(proc)
+    if cancelled_at_spawn:
+        proc.kill()
+        proc.communicate()
+        raise RuntimeError("CLI実行がキャンセルされました")
+    try:
+        stdout_s, stderr_s = proc.communicate(input=stdin_text, timeout=CLI_TIMEOUT_SECONDS)
+    except subprocess.TimeoutExpired as exc:
+        proc.kill()
+        proc.communicate()
+        raise RuntimeError(f"CLI実行タイムアウト（{CLI_TIMEOUT_SECONDS}秒）") from exc
+    finally:
+        with _PROC_LOCK:
+            _ACTIVE_PROCS.discard(proc)
+
+    out = (stdout_s or "").strip()
+    err = (stderr_s or "").strip()
     if proc.returncode != 0:
         raise RuntimeError(err or out or f"CLI終了コード {proc.returncode}")
     return out or "（応答が空でした）"
@@ -99,7 +157,7 @@ def _http_post_json(url: str, headers: dict[str, str], payload: dict[str, Any]) 
 
 def _call_gemini(message: str, history: list[dict[str, str]]) -> str:
     api_key = os.environ["GEMINI_API_KEY"]
-    model = os.environ.get("GEMINI_MODEL", "gemini-4-neon")
+    model = os.environ.get("GEMINI_MODEL", DEFAULT_MODELS["gemini"])
     url = f"https://generativelanguage.googleapis.com/v1beta/models/{model}:generateContent"
     contents = []
     for t in history[-10:]:
@@ -117,7 +175,7 @@ def _call_gemini(message: str, history: list[dict[str, str]]) -> str:
 
 def _call_openai(message: str, history: list[dict[str, str]]) -> str:
     api_key = os.environ["OPENAI_API_KEY"]
-    model = os.environ.get("OPENAI_MODEL", "gpt-5.6-terra")
+    model = os.environ.get("OPENAI_MODEL", DEFAULT_MODELS["openai"])
     msgs = [{"role": "system", "content": SYSTEM_PROMPT}]
     for t in history[-10:]:
         msgs.append({"role": "user" if t.get("role") == "user" else "assistant", "content": t.get("text", "")})
@@ -133,7 +191,7 @@ def _call_openai(message: str, history: list[dict[str, str]]) -> str:
 
 def _call_anthropic(message: str, history: list[dict[str, str]]) -> str:
     api_key = os.environ["ANTHROPIC_API_KEY"]
-    model = os.environ.get("ANTHROPIC_MODEL", "claude-sonnet-5-5")
+    model = os.environ.get("ANTHROPIC_MODEL", DEFAULT_MODELS["claude"])
     msgs = []
     for t in history[-10:]:
         msgs.append({"role": "user" if t.get("role") == "user" else "assistant", "content": t.get("text", "")})
@@ -154,6 +212,9 @@ def run_chat_turn(
     repo_root: Path,
     preferred_backend: str = "auto",
 ) -> dict[str, Any]:
+    with _PROC_LOCK:
+        start_epoch = _CANCEL_EPOCH
+
     backend = detect_backend(preferred_backend)
     bid = backend["id"]
     if bid == "none":
@@ -180,10 +241,10 @@ def run_chat_turn(
     try:
         if bid == "claude":
             prompt = _format_prompt_with_history(message, history)
-            reply = _call_cli(["claude", "-p"], cwd=repo_root, stdin_text=prompt)
+            reply = _call_cli(["claude", "-p"], cwd=repo_root, stdin_text=prompt, expected_epoch=start_epoch)
         elif bid == "codex":
             prompt = _format_prompt_with_history(message, history)
-            reply = _call_cli(["codex", "exec", "-"], cwd=repo_root, stdin_text=prompt)
+            reply = _call_cli(["codex", "exec", "-"], cwd=repo_root, stdin_text=prompt, expected_epoch=start_epoch)
         elif bid == "gemini":
             reply = _call_gemini(message, history)
         elif bid == "openai":
@@ -191,13 +252,20 @@ def run_chat_turn(
         else:
             reply = _call_anthropic(message, history)
     except Exception as exc:
-        broker.update({"state": "idle", "tag": "ERROR", "title": "エラーで安全停止しました"})
+        with _PROC_LOCK:
+            cancelled = _CANCEL_EPOCH != start_epoch
+        broker.update({"state": "idle", "tag": "CANCELLED" if cancelled else "ERROR", "title": "処理を停止しました" if cancelled else "エラーで安全停止しました"})
         return {
             "ok": False,
+            "cancelled": cancelled,
             "backend": backend,
-            "reply": f"AI呼び出し中にエラーが発生しました: {exc}",
+            "reply": "（処理を停止しました）" if cancelled else f"AI呼び出し中にエラーが発生しました: {exc}",
             "final_state": "idle",
         }
+
+    with _PROC_LOCK:
+        if _CANCEL_EPOCH != start_epoch:
+            return {"ok": False, "cancelled": True, "backend": backend, "reply": "（処理を停止しました）", "final_state": "idle"}
 
     final_state = "done" if is_build else "idle"
     broker.update({

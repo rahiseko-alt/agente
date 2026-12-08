@@ -110,8 +110,9 @@ def main() -> None:
         return sec
 
     def has_field_value(sec: str, field: str, value: str) -> bool:
-        pat = rf"(?m)^\s*(?:[-*]\s*)?(?:\*\*)?{re.escape(field)}(?:（[^）\n]*）|\([^)\n]*\))?(?:\*\*)?(?:（[^）\n]*）|\([^)\n]*\))?\s*[:：]\s*{re.escape(value)}(?:\s*(?:（[^）\n]*）|\([^)\n]*\)))?\s*$"
-        return bool(re.search(pat, sec))
+        field_pat = rf"(?m)^\s*(?:[-*]\s*)?(?:\*\*)?{re.escape(field)}(?:（[^）\n]*）|\([^)\n]*\))?(?:\*\*)?(?:（[^）\n]*）|\([^)\n]*\))?\s*[:：]\s*(.*?)\s*$"
+        vals = [m.group(1).strip() for m in re.finditer(field_pat, sec)]
+        return len(vals) == 1 and vals[0] == value
 
     # ステップ1: グリリング（自律要否＋決定木＋確定条件10枠＋用語定義＋最終合意）
     if step >= 1:

@@ -197,6 +197,9 @@ class MonitorHandler(BaseHTTPRequestHandler):
         self.send_header("Content-Type", content_type)
         self.send_header("Content-Length", str(len(body)))
         self.send_header("Cache-Control", "no-store")
+        self.send_header("X-Frame-Options", "DENY")
+        self.send_header("X-Content-Type-Options", "nosniff")
+        self.send_header("Referrer-Policy", "no-referrer")
         if extra_headers:
             for k, v in extra_headers.items():
                 self.send_header(k, v)
@@ -206,6 +209,19 @@ class MonitorHandler(BaseHTTPRequestHandler):
     def _send_json(self, status: int, data: dict[str, Any]) -> None:
         body = json.dumps(data, ensure_ascii=False).encode("utf-8")
         self._send_bytes(status, "application/json; charset=utf-8", body)
+
+    def _is_allowed_host(self) -> bool:
+        host = (self.headers.get("Host") or "").strip().lower()
+        if not host:
+            return False
+        port = self.server.server_address[1]
+        allowed = {
+            f"127.0.0.1:{port}",
+            f"localhost:{port}",
+            "127.0.0.1",
+            "localhost",
+        }
+        return host in allowed
 
     def _is_allowed_origin(self) -> bool:
         origin = self.headers.get("Origin")
@@ -226,6 +242,10 @@ class MonitorHandler(BaseHTTPRequestHandler):
         return hmac.compare_digest(token, expected)
 
     def do_GET(self) -> None:
+        if not self._is_allowed_host():
+            self._send_json(HTTPStatus.FORBIDDEN, {"error": "Forbidden Host header"})
+            return
+
         path = self.path.split("?", 1)[0]
 
         if path in ("/", "/index.html"):
@@ -246,6 +266,14 @@ class MonitorHandler(BaseHTTPRequestHandler):
                 self._send_json(HTTPStatus.NOT_FOUND, {"error": "about.html not found"})
                 return
             self._send_bytes(HTTPStatus.OK, "text/html; charset=utf-8", about_file.read_bytes())
+            return
+
+        if path == "/linq-core.js":
+            core_file = BASE_DIR / "linq-core.js"
+            if not core_file.is_file():
+                self._send_json(HTTPStatus.NOT_FOUND, {"error": "linq-core.js not found"})
+                return
+            self._send_bytes(HTTPStatus.OK, "application/javascript; charset=utf-8", core_file.read_bytes())
             return
 
         if path == "/agente-brain.json":
@@ -272,8 +300,12 @@ class MonitorHandler(BaseHTTPRequestHandler):
         self._send_json(HTTPStatus.NOT_FOUND, {"error": "Not found"})
 
     def do_POST(self) -> None:
+        if not self._is_allowed_host():
+            self._send_json(HTTPStatus.FORBIDDEN, {"error": "Forbidden Host header"})
+            return
+
         path = self.path.split("?", 1)[0]
-        if path not in ("/api/event", "/api/chat"):
+        if path not in ("/api/event", "/api/chat", "/api/cancel"):
             self._send_json(HTTPStatus.NOT_FOUND, {"error": "Not found"})
             return
 
@@ -281,13 +313,20 @@ class MonitorHandler(BaseHTTPRequestHandler):
             self._send_json(HTTPStatus.FORBIDDEN, {"error": "Forbidden origin"})
             return
 
-        if path == "/api/chat":
+        if path in ("/api/chat", "/api/cancel"):
             if not self._is_authenticated():
                 self._send_json(HTTPStatus.UNAUTHORIZED, {"error": "Unauthorized: missing or invalid X-LinQ-Token"})
                 return
-            if not self.server.allow_chat_request():
+            if path == "/api/chat" and not self.server.allow_chat_request():
                 self._send_json(HTTPStatus.TOO_MANY_REQUESTS, {"error": "Rate limit exceeded (max 20/min)"})
                 return
+
+        if path == "/api/cancel":
+            from chat_backend import cancel_active_turn
+            stopped = cancel_active_turn()
+            self.server.broker.update({"state": "idle", "tag": "CANCELLED", "title": "処理を停止しました", "agents": 1})
+            self._send_json(HTTPStatus.OK, {"ok": True, "stopped": stopped})
+            return
 
         raw_len = self.headers.get("Content-Length")
         if raw_len is None:

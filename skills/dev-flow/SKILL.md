@@ -31,8 +31,8 @@ description: 悩みと確定条件10枠の把握→実物1件スパイク＆Go/N
 ```text
 python3 skills/dev-flow/scripts/flow_gate.py <記録ファイル> <ステップ番号1-7>
 ```
-
-※各ステップの開始・並列検証・完了の節目では、`python3 tools/live-monitor/emit_status.py --state <thinking|running|verifying|done> --title "<現在地>" --agents <数>` を自動実行し、横画面のWebGLライブモニターへリアルタイムに状態を流します（モニター未起動時も安全に無視されます）。
+※ Windows 環境（PowerShell / コマンドプロンプト）で `python3` コマンドが無い場合は、`python` または `py -3` に読み替えて実行します。
+※ 各ステップの開始・並列検証・完了の節目では、`python3 tools/live-monitor/emit_status.py --state <thinking|running|verifying|done> --title "<現在地>" --agents <数>` を自動実行し、横画面のWebGLライブモニターへリアルタイムに状態を流します（モニター未起動時も安全に無視されます）。
 
 ---
 

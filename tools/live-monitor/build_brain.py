@@ -1,15 +1,23 @@
 #!/usr/bin/env python3
-"""Compile the real agente repository rules, skills, and lessons into agente-brain.json
-so the browser studio (Cloudflare Pages / GitHub Pages / local server) runs the exact same agente brain
-without leaking forbidden _Avoid_ terms into generated files or truncating stage skills.
+"""Compile the real agente repository rules, skills, lessons, and shared config into agente-brain.json
+so the browser studio runs the exact same agente brain without leaking forbidden _Avoid_ terms
+or drifting from source rules.
+
+Usage:
+    python3 tools/live-monitor/build_brain.py          # rebuild agente-brain.json
+    python3 tools/live-monitor/build_brain.py --check  # exit 1 if agente-brain.json is out of sync
 """
+import argparse
+import hashlib
 import json
 import re
+import sys
 from datetime import datetime, timezone
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[2]
 OUT = Path(__file__).resolve().parent / "agente-brain.json"
+SHARED_CONFIG_PATH = ROOT / "docs" / "security" / "shared-config.json"
 
 CORE_FILES = [
     ("AGENTS.md", "運用ルール（AGENTS.md）"),
@@ -64,7 +72,7 @@ def read_if_exists(rel: str) -> str:
     return text
 
 
-def main() -> None:
+def build_payload() -> dict:
     core_sections = []
     all_sections = []
     loaded_files = []
@@ -101,17 +109,62 @@ def main() -> None:
         if d.is_dir() and (d / "SKILL.md").is_file()
     ) if skills_dir.is_dir() else []
 
+    shared_cfg = json.loads(SHARED_CONFIG_PATH.read_text(encoding="utf-8"))
+    loaded_files.append("docs/security/shared-config.json")
+
     core_prompt = "\n\n".join(core_sections)
-    payload = {
+    brain_prompt = "\n\n".join(all_sections)
+    canonical = json.dumps(
+        {
+            "loadedFiles": loaded_files,
+            "skills": skill_names,
+            "corePrompt": core_prompt,
+            "stageSkills": stage_skills,
+            "brainPrompt": brain_prompt,
+            "sharedConfig": shared_cfg,
+        },
+        ensure_ascii=False,
+        sort_keys=True,
+    )
+    source_hash = hashlib.sha256(canonical.encode("utf-8")).hexdigest()
+
+    return {
         "builtAt": datetime.now(timezone.utc).isoformat(),
+        "sourceHash": source_hash,
         "loadedFiles": loaded_files,
         "skills": skill_names,
         "corePrompt": core_prompt,
         "stageSkills": stage_skills,
-        "brainPrompt": "\n\n".join(all_sections),
+        "brainPrompt": brain_prompt,
+        "sharedConfig": shared_cfg,
     }
+
+
+def main() -> None:
+    parser = argparse.ArgumentParser(description="Build or verify agente-brain.json")
+    parser.add_argument("--check", action="store_true", help="Verify agente-brain.json is up to date")
+    args = parser.parse_args()
+
+    payload = build_payload()
+    if args.check:
+        if not OUT.is_file():
+            print(f"ERROR: {OUT} が存在しません。build_brain.py を実行してください。")
+            sys.exit(1)
+        current = json.loads(OUT.read_text(encoding="utf-8"))
+        if current.get("sourceHash") != payload["sourceHash"]:
+            print(
+                "ERROR: tools/live-monitor/agente-brain.json が最新のルール・設定と一致していません。"
+                "`python3 tools/live-monitor/build_brain.py` を再実行してください。"
+            )
+            sys.exit(1)
+        print(f"OK: agente-brain.json は正本ルール・共通設定と完全一致しています (sha256={payload['sourceHash'][:16]}...)")
+        return
+
     OUT.write_text(json.dumps(payload, ensure_ascii=False, indent=2), encoding="utf-8")
-    print(f"Built {OUT} ({len(loaded_files)} files, core={len(core_prompt)} chars, {len(skill_names)} skills)")
+    print(
+        f"Built {OUT} ({len(payload['loadedFiles'])} files, core={len(payload['corePrompt'])} chars, "
+        f"{len(payload['skills'])} skills, sha256={payload['sourceHash'][:16]}...)"
+    )
 
 
 if __name__ == "__main__":

@@ -43,6 +43,6 @@ ADR-0001〜0004 でツール・モデル・OS非依存のagente構成と CI ガ�
 ## トレードオフと対策
 
 - **テンプレートファイル数の増加（6 件 → 15 件）**: 構成が増えた分、複製・検査時の漏れやスキル管理の煩雑さが起きやすい。
-  - **対策**: `.github/workflows/guardrails.yml` の必須ファイルチェック（38 件）と `skill-validator` の孤立ファイル検査（全 15 ファイルを `references/2-build.md` に明記して警告 0 件を維持）で機械的に防ぐ。
+  - **対策**: `.github/workflows/guardrails.yml` の必須ファイルチェック（ADR-0005 制定時点 38 件、以降 ADR-0006・ADR-0007 の機能追加に連動して拡張）と `skill-validator` の孤立ファイル検査（全 15 ファイルを `references/2-build.md` に明記して警告 0 件を維持）で機械的に防ぐ。
 - **差分アップデート展開時の手動操作リスク**: 非エンジニアが誤って顧客保護領域を消す恐れがある。
   - **対策**: 差分 ZIP 自体から `customer/`・`mcp-config.json`・`docs/agent/` を物理除外する標準コマンドを `6-maintenance-and-updates.md` に固定し、`04-update-guide.md` にバックアップ→展開→`点検` の手順を明記する。

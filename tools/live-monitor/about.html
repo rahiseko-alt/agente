@@ -3,6 +3,7 @@
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self' 'unsafe-inline'; style-src 'self' 'unsafe-inline'; img-src 'self' data:; connect-src 'self'; object-src 'none'; base-uri 'self';">
   <title>LinQ の仕組み — 内部解説スライド</title>
   <style>
     :root {
@@ -567,17 +568,17 @@
             <div class="card highlight">
               <div class="card-title">🔐 外部サーバへ一切保存しない</div>
               <ul>
-                <li>APIキー・会話の自動保存は<strong>お使いのブラウザ内（localStorage）だけ</strong>に保存</li>
+                <li>APIキーは既定で<strong>このタブ内（sessionStorage）だけ</strong>に保持し、閉じると自動消去（任意でブラウザ記憶も選択可）</li>
                 <li>GitHub や中継サーバにはキーも会話も一切送信しません</li>
-                <li>Googleドライブ連携も「読み取り専用」で、資料本文を複製しません</li>
+                <li>Googleドライブ連携も「読み取り専用（指定フォルダ限定）」で、資料本文を複製しません</li>
               </ul>
             </div>
             <div class="card green">
               <div class="card-title">⚡ 好きなAIモデルで今すぐ動く</div>
               <ul>
-                <li><strong>Google Gemini API</strong>（Gemini 4 Neon 等・SSE高速ストリーミング）</li>
-                <li><strong>Anthropic Claude API</strong>（Claude Sonnet 4 / Opus 4 等）</li>
-                <li><strong>OpenAI / OpenAI互換</strong>（GPT-4.1 / OpenRouter 等）</li>
+                <li><strong>Google Gemini API</strong>（Gemini 4 Neon / Carbon 等・SSE高速ストリーミング）</li>
+                <li><strong>Anthropic Claude API</strong>（Claude Sonnet 5.5 / Opus 5.5 等）</li>
+                <li><strong>OpenAI / OpenAI互換</strong>（GPT-5.6 / GPT-6.2 / OpenRouter 等）</li>
               </ul>
             </div>
           </div>

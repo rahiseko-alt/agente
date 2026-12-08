@@ -1,0 +1,89 @@
+{
+  "schemaVersion": 1,
+  "description": "agente / LinQ 共通のモデル定義および秘密情報検査パターンの単一正本（R2・D4対応）",
+  "models": {
+    "defaults": {
+      "gemini": "gemini-4-neon",
+      "claude": "claude-sonnet-5-5",
+      "openai": "gpt-5.6-terra"
+    },
+    "reviewerDefaults": {
+      "gemini": "gemini-4-carbon",
+      "claude": "claude-opus-5-5",
+      "openai": "gpt-6.2-astra"
+    },
+    "keyPrefixes": {
+      "gemini": "AIza",
+      "claude": "sk-ant-",
+      "openai": "sk-"
+    },
+    "groups": [
+      {
+        "provider": "gemini",
+        "groupLabel": "Google Gemini 4（最新）",
+        "options": [
+          { "id": "gemini-4-neon", "label": "Gemini 4 Neon（gemini-4-neon・高速/開発おすすめ）" },
+          { "id": "gemini-4-carbon", "label": "Gemini 4 Carbon（gemini-4-carbon・最上位推論/レビュー推奨）" },
+          { "id": "gemini-4-hydrogen", "label": "Gemini 4 Hydrogen（gemini-4-hydrogen・高速/日常向け）" }
+        ]
+      },
+      {
+        "provider": "gemini",
+        "groupLabel": "Google Gemini 3",
+        "options": [
+          { "id": "gemini-3.8-flash", "label": "Gemini 3.8 Flash（gemini-3.8-flash）" },
+          { "id": "gemini-3.5-flash-lite", "label": "Gemini 3.5 Flash-Lite（gemini-3.5-flash-lite）" },
+          { "id": "gemini-3.1-pro-preview", "label": "Gemini 3.1 Pro Preview（gemini-3.1-pro-preview）" },
+          { "id": "gemini-3-flash-preview", "label": "Gemini 3 Flash Preview（gemini-3-flash-preview）" }
+        ]
+      },
+      {
+        "provider": "claude",
+        "groupLabel": "Anthropic Claude",
+        "options": [
+          { "id": "claude-sonnet-5-5", "label": "Claude Sonnet 5.5（claude-sonnet-5-5・おすすめ）" },
+          { "id": "claude-opus-5-5", "label": "Claude Opus 5.5（claude-opus-5-5・最上位推論/レビュー推奨）" },
+          { "id": "claude-haiku-5-5", "label": "Claude Haiku 5.5（claude-haiku-5-5・高速）" },
+          { "id": "claude-sonnet-4-6", "label": "Claude Sonnet 4.6（claude-sonnet-4-6）" }
+        ]
+      },
+      {
+        "provider": "openai",
+        "groupLabel": "OpenAI",
+        "options": [
+          { "id": "gpt-5.6-terra", "label": "GPT-5.6 Terra（gpt-5.6-terra・おすすめ）" },
+          { "id": "gpt-5.6-sol", "label": "GPT-5.6 Sol（gpt-5.6-sol）" },
+          { "id": "gpt-6.1-terra", "label": "GPT-6.1 Terra（gpt-6.1-terra）" },
+          { "id": "gpt-6.2-astra", "label": "GPT-6.2 Astra（gpt-6.2-astra・最上位推論/レビュー推奨）" }
+        ]
+      }
+    ]
+  },
+  "secrets": {
+    "patterns": [
+      { "regex": "sk-ant-[A-Za-z0-9_-]{20,}", "label": "Anthropic APIキー形式" },
+      { "regex": "sk-proj-[A-Za-z0-9_-]{20,}", "label": "OpenAI Project APIキー形式" },
+      { "regex": "sk-[A-Za-z0-9_-]{20,}", "label": "OpenAI等のシークレットキー形式" },
+      { "regex": "sk_live_[A-Za-z0-9]{16,}", "label": "決済本番シークレットキー形式" },
+      { "regex": "rk_live_[A-Za-z0-9]{16,}", "label": "決済制限付きキー形式" },
+      { "regex": "AKIA[0-9A-Z]{16}", "label": "AWSアクセスキーID形式" },
+      { "regex": "gh[pous]_[A-Za-z0-9]{30,}", "label": "GitHubトークン形式" },
+      { "regex": "github_pat_[A-Za-z0-9_]{20,}", "label": "GitHub Fine-grained PAT形式" },
+      { "regex": "AIza[0-9A-Za-z\\-_]{35}", "label": "Google APIキー形式" },
+      { "regex": "GOCSPX-[0-9A-Za-z\\-_]{20,}", "label": "Google OAuthクライアントシークレット形式" },
+      { "regex": "xox[baprs]-[0-9A-Za-z-]{10,}", "label": "Slackトークン形式" },
+      { "regex": "-----BEGIN (?:RSA |EC |DSA |OPENSSH |PGP )?PRIVATE KEY-----", "label": "秘密鍵ブロック" }
+    ],
+    "assignRegex": "\\b[A-Z0-9_]*(?:API_KEY|SECRET_KEY|ACCESS_TOKEN|CLIENT_SECRET|REFRESH_TOKEN|PRIVATE_KEY|PASSWORD)\\b\\s*[:=]\\s*[\"']?([A-Za-z0-9/+_.-]{16,})[\"']?",
+    "placeholderHints": [
+      "example",
+      "sample",
+      "dummy",
+      "placeholder",
+      "your_",
+      "change_me",
+      "xxxx",
+      "test_"
+    ]
+  }
+}

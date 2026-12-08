@@ -13,11 +13,11 @@ jobs:
 
     steps:
       - name: チェックアウト
-        uses: actions/checkout@v4
+        uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
         with:
           fetch-depth: 0
 
-      - name: 1. 必須ファイル存在チェック
+      - name: 1. 必須ファイル存在・README件数整合チェック
         run: |
           python3 - <<'PY'
           import sys
@@ -36,6 +36,9 @@ jobs:
               "docs/adr/0003-low-latency-operations.md",
               "docs/adr/0004-oss-guardrails-and-drive-mcp.md",
               "docs/adr/0005-delivery-lifecycle-and-orchestration.md",
+              "docs/adr/0006-lessons-db-architecture.md",
+              "docs/adr/0007-linq-link-philosophy-and-gate-integrity.md",
+              "docs/security/shared-config.json",
               "stock/README.md",
               "skills/s/SKILL.md",
               "skills/pause/SKILL.md",
@@ -71,11 +74,14 @@ jobs:
               "skills/make-sellable-agent/assets/agent-repo/skills/s/SKILL.md",
               "skills/make-sellable-agent/assets/agent-repo/skills/f/SKILL.md",
               "skills/make-sellable-agent/assets/agent-repo/skills/doctor/SKILL.md",
-              "docs/adr/0006-lessons-db-architecture.md",
               "docs/lessons/README.md",
               "skills/lessons-db/SKILL.md",
               "skills/lessons-db/references/search-agent-prompt.md",
               "skills/lessons-db/scripts/lessons_db.py",
+              "tools/live-monitor/index.html",
+              "tools/live-monitor/linq-core.js",
+              "tools/live-monitor/build_brain.py",
+              "tools/live-monitor/agente-brain.json",
           ]
 
           errors = []
@@ -86,17 +92,23 @@ jobs:
               elif not p.read_text(encoding="utf-8", errors="ignore").strip():
                   errors.append(f"必須ファイルが空です: {rel}")
 
+          readme_text = Path("README.md").read_text(encoding="utf-8", errors="ignore")
+          expected_badge = f"（{len(required_files)}件）"
+          if expected_badge not in readme_text:
+              errors.append(f"README.md の必須ファイル件数表記が CI 実数 {expected_badge} と一致していません。")
+
           if errors:
               for e in errors:
                   print(f"ERROR: {e}")
               sys.exit(1)
 
-          print(f"OK: 必須ファイル {len(required_files)} 件の存在と内容を確認しました。")
+          print(f"OK: 必須ファイル {len(required_files)} 件の存在・内容および README.md 件数表記の一致を確認しました。")
           PY
 
       - name: 2. 秘密情報（APIキー・トークン・.env等）混入チェック
         run: |
           python3 - <<'PY'
+          import json
           import os
           import re
           import sys
@@ -107,23 +119,10 @@ jobs:
           exclude_files = {".github/workflows/guardrails.yml"}
           allowed_env_names = {".env.example", ".env.sample", ".env.template"}
 
-          secret_patterns = [
-              (re.compile(r"sk-[A-Za-z0-9_-]{20,}"), "OpenAI等のシークレットキー形式"),
-              (re.compile(r"sk-ant-[A-Za-z0-9_-]{20,}"), "Anthropic APIキー形式"),
-              (re.compile(r"sk_live_[A-Za-z0-9]{16,}"), "決済本番シークレットキー形式"),
-              (re.compile(r"rk_live_[A-Za-z0-9]{16,}"), "決済制限付きキー形式"),
-              (re.compile(r"AKIA[0-9A-Z]{16}"), "AWSアクセスキーID形式"),
-              (re.compile(r"gh[pous]_[A-Za-z0-9]{30,}"), "GitHubトークン形式"),
-              (re.compile(r"github_pat_[A-Za-z0-9_]{20,}"), "GitHub Fine-grained PAT形式"),
-              (re.compile(r"AIza[0-9A-Za-z\-_]{35}"), "Google APIキー形式"),
-              (re.compile(r"xox[baprs]-[0-9A-Za-z-]{10,}"), "Slackトークン形式"),
-              (re.compile(r"-----BEGIN (?:RSA |EC |DSA |OPENSSH |PGP )?PRIVATE KEY-----"), "秘密鍵ブロック"),
-          ]
-
-          assign_pattern = re.compile(
-              r"""(?i)\b[A-Z0-9_]*(?:API_KEY|SECRET_KEY|ACCESS_TOKEN|CLIENT_SECRET|REFRESH_TOKEN|PRIVATE_KEY|PASSWORD)\b\s*[:=]\s*["']?([A-Za-z0-9/+_.-]{16,})["']?"""
-          )
-          placeholder_hints = ("example", "sample", "dummy", "placeholder", "your_", "change_me", "xxxx", "test_")
+          shared_cfg = json.loads(Path("docs/security/shared-config.json").read_text(encoding="utf-8"))["secrets"]
+          secret_patterns = [(re.compile(p["regex"]), p["label"]) for p in shared_cfg["patterns"]]
+          assign_pattern = re.compile(shared_cfg["assignRegex"], re.IGNORECASE)
+          placeholder_hints = tuple(shared_cfg["placeholderHints"])
 
           errors = []
 
@@ -171,7 +170,7 @@ jobs:
                   print(f"ERROR: {e}")
               sys.exit(1)
 
-          print("OK: 秘密情報の混入は検出されませんでした。")
+          print("OK: 秘密情報の混入は検出されませんでした（共通パターン定義単一参照）。")
           PY
 
       - name: 3. ツール固有の禁止記述チェック（stock/ は除外）
@@ -711,7 +710,7 @@ jobs:
               ## 2. スパイク・Go/No-Go・MVP要件定義
 
               - **実物スパイク結果**: 実物見本3件で入力から出力まで通し動作確認済み
-              - **Go/No-Go判定**: Go（最小MVPで実装へ進む）
+              - **Go/No-Go判定**: Go
               - **目的・ゴール**: 教訓の高速検索を実現する
               - **対象範囲・非対象範囲**:
                 - 対象（MVPで確実に解決する範囲）: 最小構成で主要課題を解決する
@@ -728,7 +727,7 @@ jobs:
               - **要件定義の利用者合意**: 合意済み
           """)
           case5_missing_gonogo = s2_ok.replace(
-              "- **Go/No-Go判定**: Go（最小MVPで実装へ進む）",
+              "- **Go/No-Go判定**: Go",
               "- **Go/No-Go判定**: 保留",
           )
 
@@ -793,8 +792,8 @@ jobs:
           case10_template_parens = (
               base_s1_to_s6
               .replace(
-                  "- **Go/No-Go判定**: Go（最小MVPで実装へ進む）",
-                  "- **Go/No-Go判定**（Go ／ 縮小Go ／ 既存ツール採用 ／ 撤退）: Go（最小MVPで実装へ進む）",
+                  "- **Go/No-Go判定**: Go",
+                  "- **Go/No-Go判定**（Go ／ 縮小Go ／ 既存ツール採用 ／ 撤退）: Go",
               )
               .replace(
                   "- **MVP区切り判定**: MVP完了",
@@ -802,8 +801,24 @@ jobs:
               )
           )
           case11_parens_only_ng = (base_s1_ok + s2_ok).replace(
-              "- **Go/No-Go判定**: Go（最小MVPで実装へ進む）",
+              "- **Go/No-Go判定**: Go",
               "- **Go/No-Go判定**（Go ／ 縮小Go ／ 既存ツール採用 ／ 撤退）: 保留",
+          )
+          case12_review_paren_negation_ng = base_s1_to_s6.replace(
+              "- **レビュー判定**: 合格",
+              "- **レビュー判定**: 合格（重大指摘2件未修正）",
+          )
+          case13_gonogo_paren_negation_ng = (base_s1_ok + s2_ok).replace(
+              "- **Go/No-Go判定**: Go",
+              "- **Go/No-Go判定**: Go（ただし撤退も検討）",
+          )
+          case14_gonogo_slash_ng = (base_s1_ok + s2_ok).replace(
+              "- **Go/No-Go判定**: Go",
+              "- **Go/No-Go判定**: Go/撤退で検討中",
+          )
+          case15_dup_verdict_ng = base_s1_to_s6.replace(
+              "- **レビュー判定**: 合格",
+              "- **レビュー判定**: 合格\n- **レビュー判定**: 不合格（重大指摘2件未修正）",
           )
 
           tests = [
@@ -816,8 +831,12 @@ jobs:
               ("ケース7: ステップ3〜6 小規模単体MVP（展開不要＋ブラウザ非該当理由＋重いマニュアルなしでMVP完了） -> ステップ6 OK", base_s1_to_s6, 6, True),
               ("ケース8: ステップ7 本運用ゲート判定欠落 -> ステップ7 NG", base_for_s7 + case8_s7_no_gate, 7, False),
               ("ケース9: ステップ7 本運用ゲート判定: 合格 完備 -> ステップ7 OK", base_for_s7 + s7_ok, 7, True),
-              ("ケース10: テンプレート括弧注記付き Go/No-Go判定・MVP区切り判定 -> ステップ6 OK", case10_template_parens, 6, True),
+              ("ケース10: テンプレート見出し側括弧注記付き Go/No-Go判定・MVP区切り判定 -> ステップ6 OK", case10_template_parens, 6, True),
               ("ケース11: 括弧内のみ選択肢あり・値自体は保留 -> ステップ2 NG", case11_parens_only_ng, 2, False),
+              ("ケース12(R1): レビュー判定: 合格（重大指摘2件未修正）［括弧打ち消し］ -> ステップ5 NG", case12_review_paren_negation_ng, 5, False),
+              ("ケース13(R1): Go/No-Go判定: Go（ただし撤退も検討）［括弧打ち消し］ -> ステップ2 NG", case13_gonogo_paren_negation_ng, 2, False),
+              ("ケース14(H3): Go/No-Go判定: Go/撤退で検討中 -> ステップ2 NG", case14_gonogo_slash_ng, 2, False),
+              ("ケース15(BS-06): 同一セクション重複判定行（合格＋不合格併記） -> ステップ5 NG", case15_dup_verdict_ng, 5, False),
           ]
 
           failures = []
@@ -834,12 +853,13 @@ jobs:
                   print(f"ERROR: {f}")
               sys.exit(1)
 
-          print(f"OK: flow_gate.py 新7ステップ・確定条件・合意の機械制御セルフテスト全{len(tests)}ケース合格。")
+          print(f"OK: flow_gate.py 新7ステップ・確定条件・R1括弧すり抜け防止セルフテスト全{len(tests)}ケース合格。")
           PY
 
-      - name: 14. 教訓DB（lessons_db.py）形式・秘密情報検証＆セルフテスト
+      - name: 14. 教訓DB（lessons_db.py）形式・排他制御・秘密情報検証＆セルフテスト
         run: |
           python3 - <<'PY'
+          import concurrent.futures
           import json
           import re
           import shutil
@@ -874,7 +894,7 @@ jobs:
               f"active={val.get('active_count')}, deprecated={val.get('deprecated_count')})"
           )
 
-          # 1〜6. 一時ディレクトリで隔離セルフテスト
+          # 1〜7. 一時ディレクトリで隔離セルフテスト
           with tempfile.TemporaryDirectory() as td:
               tmp_root = Path(td)
               tmp_lessons = tmp_root / "lessons"
@@ -937,7 +957,7 @@ jobs:
               )
               print("PASS: 4. 第2層原文パススルー完全一致 (L-001)")
 
-              # 5. add + 重複ID拒否 + bump (promote_candidate: true) + deprecate + 秘密情報ブロック
+              # 5. add + 重複ID拒否 + 並列bump排他制御 + deprecate + sk-proj- 秘密情報ブロック
               rc, added = run_cli(
                   "add",
                   "--id", "L-900",
@@ -965,34 +985,34 @@ jobs:
                   f"重複IDブロック失敗: {dup}"
               )
 
-              rc, bumped = run_cli("bump", "--id", "L-900", *common)
-              assert (
-                  rc == 0
-                  and bumped.get("ok") is True
-                  and bumped.get("count") == 2
-                  and bumped.get("promote_candidate") is True
-              ), f"bump 失敗: {bumped}"
+              with concurrent.futures.ThreadPoolExecutor(max_workers=4) as pool:
+                  futs = [pool.submit(run_cli, "bump", "--id", "L-900", *common) for _ in range(4)]
+                  results = [f.result() for f in futs]
+              assert all(r[0] == 0 and r[1].get("ok") is True for r in results), f"並列bump失敗: {results}"
+              rc, g_after = run_cli("get", "--id", "L-900", "--layer", "1", *common)
+              assert rc == 0 and g_after["lesson"]["count"] == 5, f"並列排他ロックによるカウント整合失敗: {g_after}"
 
               rc, dep = run_cli("deprecate", "--id", "L-900", "--reason", "機械検査へ昇格済み", *common)
               assert rc == 0 and dep.get("ok") is True and dep.get("status") == "deprecated", (
                   f"deprecate 失敗: {dep}"
               )
 
-              fake_token = "sk-" + "a" * 24
-              rc, sec = run_cli(
-                  "add",
-                  "--id", "L-901",
-                  "--slug", "selftest-secret",
-                  "--title", "秘密情報テスト",
-                  "--conclusion", "秘密情報を含めてはいけない",
-                  "--summary", f"テスト値 {fake_token}",
-                  "--detail", "詳細",
-                  *common,
-              )
-              assert rc != 0 and sec.get("ok") is False and sec.get("error") == "safety_blocked", (
-                  f"秘密情報ブロック失敗: {sec}"
-              )
-              print("PASS: 5. add / 重複ID拒否 / bump(promote_candidate) / deprecate / 秘密情報ブロック")
+              for prefix in ("sk-", "sk-proj-"):
+                  fake_token = prefix + "A9_b-" * 6
+                  rc, sec = run_cli(
+                      "add",
+                      "--id", "L-901",
+                      "--slug", "selftest-secret",
+                      "--title", "秘密情報テスト",
+                      "--conclusion", "秘密情報を含めてはいけない",
+                      "--summary", f"テスト値 {fake_token}",
+                      "--detail", "詳細",
+                      *common,
+                  )
+                  assert rc != 0 and sec.get("ok") is False and sec.get("error") == "safety_blocked", (
+                      f"秘密情報ブロック失敗 ({prefix}): {sec}"
+                  )
+              print("PASS: 5. add / 重複ID拒否 / 4並列bump排他ロック / deprecate / sk-proj- 秘密情報ブロック")
 
               # 6. FTS5 特殊記号クエリのサニタイズ安全処理
               rc, s_sym = run_cli("search", "--query", 'AND OR " ( ) : *', "--layer", "1", *common)
@@ -1001,5 +1021,273 @@ jobs:
               )
               print("PASS: 6. FTS5 特殊記号クエリ安全処理")
 
-          print("OK: 教訓DB（lessons_db.py）形式・秘密情報検証＆セルフテスト全項目合格。")
+          print("OK: 教訓DB（lessons_db.py）形式・排他制御・秘密情報検証＆セルフテスト全項目合格。")
           PY
+
+      - name: 15. LinQ 脳同期（build_brain.py --check）・gate.py・コアゲート＆ローカルAPI回帰テスト
+        run: |
+          set -euo pipefail
+          # 1) R4-2: agente-brain.json と正本ルールの完全一致検査
+          python3 tools/live-monitor/build_brain.py --check
+
+          # 2) R2: index.html と chat_backend.py にモデルIDが直書き分散していないこと
+          python3 - <<'PY'
+          import json, re, sys
+          from pathlib import Path
+
+          cfg = json.loads(Path("docs/security/shared-config.json").read_text(encoding="utf-8"))
+          model_ids = [
+              opt["id"]
+              for grp in cfg["models"]["groups"]
+              for opt in grp["options"]
+          ]
+          targets = [
+              Path("tools/live-monitor/chat_backend.py"),
+              Path("tools/live-monitor/index.html"),
+              Path("tools/live-monitor/linq-core.js"),
+          ]
+          leaks = []
+          for t in targets:
+              lines = t.read_text(encoding="utf-8").splitlines()
+              for idx, line in enumerate(lines, start=1):
+                  if "placeholder=" in line:
+                      continue
+                  for mid in model_ids:
+                      if mid in line:
+                          leaks.append(f"{t}:{idx}: モデルID '{mid}' が直書きされています（shared-config.json 参照に統一してください）")
+          if leaks:
+              print("\n".join("ERROR: " + e for e in leaks))
+              sys.exit(1)
+          print("PASS: R2 モデルID単一管理チェック（index.html / linq-core.js / chat_backend.py 直書き0件）")
+
+          # 2.5) HTML インライン <script> / <script type="module"> の Node 構文解析チェック（重複 let 等の SyntaxError 防止）
+          import subprocess, tempfile
+          idx_html = Path("tools/live-monitor/index.html").read_text(encoding="utf-8")
+          mod_blocks = re.findall(r'<script\s+type="module">([\s\S]*?)</script>', idx_html)
+          assert len(mod_blocks) >= 1, "index.html に <script type='module'> が見つかりません"
+          for bi, blk in enumerate(mod_blocks, start=1):
+              chk_res = subprocess.run(["node", "--input-type=module", "--check"], input=blk, capture_output=True, text=True)
+              assert chk_res.returncode == 0, f"index.html module script #{bi} SyntaxError:\n{chk_res.stderr}"
+          abt_html = Path("tools/live-monitor/about.html").read_text(encoding="utf-8")
+          plain_blocks = re.findall(r"<script>([\s\S]*?)</script>", abt_html)
+          for bi, blk in enumerate(plain_blocks, start=1):
+              with tempfile.NamedTemporaryFile("w", suffix=".js", encoding="utf-8", delete=True) as tf:
+                  tf.write(blk); tf.flush()
+                  chk_res = subprocess.run(["node", "--check", tf.name], capture_output=True, text=True)
+                  assert chk_res.returncode == 0, f"about.html script #{bi} SyntaxError:\n{chk_res.stderr}"
+          print("PASS: index.html / about.html インラインJS構文検査（SyntaxError 0件）")
+          PY
+
+          # 3) R3-02 & R4-1 & BS-07: gate.py 構造化検証セルフテスト & monitor_server.py Host/Auth/Cancel 検査
+          python3 - <<'PY'
+          import http.client, json, socket, subprocess, sys, tempfile, threading
+          from pathlib import Path
+
+          gate_py = Path("skills/make-sellable-agent/scripts/gate.py").resolve()
+
+          def make_base_project(root: Path, summary_body: str, with_outputs: bool = True) -> None:
+              (root / "spec.md").write_text(
+                  "## 3. 連携する道具\n- **独立再調査**: 実施済み\n- **探した場所と未確認**: GitHub確認済み\n",
+                  encoding="utf-8",
+              )
+              (root / "progress.md").write_text(
+                  "## 使用スキル記録\n- 段階1: grill-with-docs\n- 段階3: 独立採点\n",
+                  encoding="utf-8",
+              )
+              ag = root / "sample-agent"
+              (ag / "customer").mkdir(parents=True)
+              (ag / "VERSION").write_text("1.0.0\n", encoding="utf-8")
+              (ag / "AGENTS.md").write_text("# rules\n", encoding="utf-8")
+              (ag / "mcp-config.json").write_text('{"mcpServers":{}}\n', encoding="utf-8")
+              (ag / "customer/settings.md").write_text("# 設定\n参照フォルダ: folder123\n", encoding="utf-8")
+              ev = root / "evals"
+              for i in range(1, 4):
+                  cd = ev / f"case{i}"
+                  cd.mkdir(parents=True)
+                  (cd / "prompt.md").write_text("依頼テスト\n", encoding="utf-8")
+                  (cd / "criteria.md").write_text("基準テスト\n", encoding="utf-8")
+                  if with_outputs:
+                      (cd / "output-with-agent.md").write_text("実出力あり\n", encoding="utf-8")
+                      (cd / "output-without-agent.md").write_text("比較出力あり\n", encoding="utf-8")
+              (ev / "summary.md").write_text(summary_body, encoding="utf-8")
+
+          valid_hdr_tbl = "| ケース | エージェントあり | エージェントなし |\n|---|---|---|\n| case1 | 6/6 合格 | 4/6 不合格 |\n| case2 | 6/6 合格 | 3/6 不合格 |\n| case3 | 6/6 合格 | 2/6 不合格 |\n"
+          cases = [
+              ("合格基準：未実施（R3-02）", "合格基準：未実施\n", True, False),
+              ("最終判定に括弧打ち消し", "- **最終判定**: 合格（未修正1件）\n", True, False),
+              ("正規ヘッダ付き3ケース合格表＋改善履歴（正当ケース）", valid_hdr_tbl + "- 1回目: ケース2が不合格。\n- 2回目: 3件とも合格。即不合格の該当なし。\n", True, True),
+              ("正規ヘッダ表＋括弧付き仮合格の抜け道遮断（BS-07）", valid_hdr_tbl + "- **最終判定**: 合格（仮・2件未修正）\n", True, False),
+              ("正規ヘッダ表＋日本語助詞つき不合格ですの遮断（BS-07）", valid_hdr_tbl + "全体として不合格です。\n", True, False),
+              ("ケースフォルダに実出力ファイル無し", "- **最終判定**: 合格\n", False, False),
+              ("不合格: 0件・不合格はありません＋最終判定: 合格（R4-1）", "- 不合格: 0件（不合格はありません）\n- **最終判定**: 合格\n", True, True),
+          ]
+          for label, sm_text, with_out, expect_ok in cases:
+              with tempfile.TemporaryDirectory() as td:
+                  p = Path(td)
+                  make_base_project(p, sm_text, with_outputs=with_out)
+                  res = subprocess.run([sys.executable, str(gate_py), str(p), "3"], capture_output=True, text=True)
+                  assert (res.returncode == 0) == expect_ok, f"gate.py 失敗 [{label}]: rc={res.returncode}, out={res.stdout}"
+                  print(f"PASS: gate.py [{label}]")
+
+          # BS-08: verify_agent_repo.py 正常ZIP合格 ＋ ヘッダ file_size=6 + CRC整合偽装 + 105MB DEFLATE 隠しストリーム遮断テスト
+          import struct, zipfile, zlib
+          verify_py = Path("skills/make-sellable-agent/scripts/verify_agent_repo.py").resolve()
+          tpl_dir = Path("skills/make-sellable-agent/assets/agent-repo").resolve()
+          with tempfile.TemporaryDirectory() as td:
+              good_zip = Path(td) / "good.zip"
+              with zipfile.ZipFile(good_zip, "w", compression=zipfile.ZIP_DEFLATED) as zf:
+                  for fp in sorted(tpl_dir.rglob("*")):
+                      if fp.is_file():
+                          zf.write(fp, f"agent-repo/{fp.relative_to(tpl_dir).as_posix()}")
+              sys.path.insert(0, str(verify_py.parent))
+              import verify_agent_repo as var_mod
+              good_errs = []
+              var_mod.verify_zip_archive(good_zip, is_update_zip=False, errors=good_errs)
+              assert good_errs == [], f"正常ZIPが誤検知されました: {good_errs}"
+
+              bomb_zip = Path(td) / "spoof6b_crc_105mb.zip"
+              prefix = b"# safe"
+              hidden_payload = prefix + b"\nKEY = '" + (b"sk-proj-" + b"A9_b-" * 6) + b"'\n" + (b"A" * (105 * 1024 * 1024))
+              with zipfile.ZipFile(bomb_zip, "w", compression=zipfile.ZIP_DEFLATED) as zf:
+                  zf.writestr("agent-repo/README.md", hidden_payload)
+              raw = bytearray(bomb_zip.read_bytes())
+              fake_crc = zlib.crc32(prefix) & 0xFFFFFFFF
+              struct.pack_into("<L", raw, 14, fake_crc)
+              struct.pack_into("<L", raw, 22, len(prefix))
+              cd_idx = raw.index(b"PK\x01\x02")
+              struct.pack_into("<L", raw, cd_idx + 16, fake_crc)
+              struct.pack_into("<L", raw, cd_idx + 24, len(prefix))
+              bomb_zip.write_bytes(bytes(raw))
+              r_bomb = subprocess.run(
+                  [sys.executable, str(verify_py), str(tpl_dir), "--mode", "template", "--zip", str(bomb_zip)],
+                  capture_output=True,
+                  text=True,
+              )
+              assert r_bomb.returncode != 0 and ("100MB" in r_bomb.stdout or "偽装" in r_bomb.stdout), (
+                  f"偽装ZIP爆弾が突破しました: rc={r_bomb.returncode}, out={r_bomb.stdout}"
+              )
+              print("PASS: verify_agent_repo.py 正常ZIP合格＆6バイトヘッダ＋CRC整合偽装 105MB DEFLATE ZIP爆弾の遮断（BS-08）")
+
+          # monitor_server.py Host validation + X-LinQ-Token + /api/cancel
+          sys.path.insert(0, str(Path("tools/live-monitor").resolve()))
+          import monitor_server
+
+          broker = monitor_server.EventBroker()
+          srv = monitor_server.MonitorHTTPServer(("127.0.0.1", 0), monitor_server.MonitorHandler, broker=broker)
+          port = srv.server_address[1]
+          th = threading.Thread(target=srv.serve_forever, kwargs={"poll_interval": 0.05}, daemon=True)
+          th.start()
+          try:
+              # DNS Rebinding Host attack -> 403
+              c = http.client.HTTPConnection("127.0.0.1", port, timeout=5)
+              c.request("GET", "/api/state", headers={"Host": "evil.attacker.invalid"})
+              r = c.getresponse(); r.read(); c.close()
+              assert r.status == 403, f"不正Hostが遮断されていません: {r.status}"
+
+              # Unauthenticated POST /api/cancel -> 401
+              c = http.client.HTTPConnection("127.0.0.1", port, timeout=5)
+              c.request("POST", "/api/cancel", body="{}", headers={"Host": f"127.0.0.1:{port}", "Content-Type": "application/json", "Content-Length": "2"})
+              r = c.getresponse(); r.read(); c.close()
+              assert r.status == 401, f"トークン無し/api/cancelが遮断されていません: {r.status}"
+
+              # Authenticated POST /api/cancel -> 200
+              c = http.client.HTTPConnection("127.0.0.1", port, timeout=5)
+              c.request(
+                  "POST",
+                  "/api/cancel",
+                  body="{}",
+                  headers={
+                      "Host": f"127.0.0.1:{port}",
+                      "Content-Type": "application/json",
+                      "Content-Length": "2",
+                      "X-LinQ-Token": srv.session_token,
+                  },
+              )
+              r = c.getresponse()
+              payload = json.loads(r.read().decode("utf-8"))
+              c.close()
+              assert r.status == 200 and payload.get("ok") is True, f"正規/api/cancel失敗: {r.status} {payload}"
+              print("PASS: monitor_server.py Host検証・トークン認証・/api/cancel 停止API")
+          finally:
+              srv.shutdown()
+              srv.server_close()
+          PY
+
+          # 4) linq-core.js ES Module 決定論ゲート＆SHA-256回帰テスト
+          node --input-type=module - <<'JS'
+          import assert from "node:assert/strict";
+          import fs from "node:fs";
+          import {
+            sha256Hex,
+            computeFilesDigestSha256,
+            validateRequirementsCandidate,
+            isRequirementChangeMessage,
+            isExplorationEvidenceValid,
+            ensureDeliverableReadme,
+            sanitizeFilePath,
+            runMechanicalStaticChecks,
+            doesApiKeyMatchProvider,
+            resolveReviewerConfig,
+            buildStandardZipBytes,
+          } from "./tools/live-monitor/linq-core.js";
+
+          const shared = JSON.parse(fs.readFileSync("./docs/security/shared-config.json", "utf8"));
+
+          // R3-03 & BS-03: Empty or incomplete requirements rejected; natural change phrasing detected without false trigger on "次へ進んでください"
+          assert.equal(validateRequirementsCandidate("").ok, false);
+          assert.equal(validateRequirementsCandidate("使う人: 1名 / Windows / 完了条件: [未確定] / 費用: 無料 / 安全: 削除確認").ok, false);
+          const validReq = "使う人: 営業担当3名（決裁者は代表）\n端末・OS: Windows PC（ブラウザChatGPT利用）\n目的と完了条件: 見積CSV整形ツールを単体HTMLで導入\n費用: 追加月額0円（無料範囲）\n安全・禁止事項: 削除や外部送信は一切行わず読み取り専用とする";
+          assert.equal(validateRequirementsCandidate(validReq).ok, true);
+          assert.equal(isRequirementChangeMessage("では次の探索工程へ進んでください", "requirements", true), false);
+          assert.equal(isRequirementChangeMessage("やっぱりユーザー数は50名に変えたいです", "explore", true), true);
+
+          // R3-01: Fake or empty exploration evidence rejected
+          assert.equal(isExplorationEvidenceValid(null), false);
+          assert.equal(isExplorationEvidenceValid({ verified: true, mode: "github_api", query: "test", verifiedAt: "2026-12-08", repos: [] }), false);
+          assert.equal(isExplorationEvidenceValid({ verified: true, mode: "github_api", query: "mcp", verifiedAt: "2026-12-08T00:00:00Z", repos: [{ name: "workspace-mcp" }] }), true);
+
+          // R3-05: SHA-256 deliverable tree & ZIP integrity
+          const files = new Map([["app.js", "const x = 1;\n"]]);
+          ensureDeliverableReadme(files);
+          assert.equal(files.has("README.md"), true);
+          const d1 = await computeFilesDigestSha256(files);
+          assert.ok(d1.startsWith("sha256:2:"));
+          const zip1 = buildStandardZipBytes([...files.entries()].sort().map(([path, content]) => ({ path, content })));
+          const zHash1 = await sha256Hex(zip1);
+          files.set("app.js", "const x = 2;\n");
+          const d2 = await computeFilesDigestSha256(files);
+          assert.notEqual(d1, d2);
+          assert.notEqual(zHash1, await sha256Hex(buildStandardZipBytes([...files.entries()].sort().map(([path, content]) => ({ path, content })))));
+
+          // D4 & BS-08 static checks: sk-proj-, nested shell=True, JS regex quote, .md AGPL prose allowed, missing sharedSecrets Fail-Closed
+          assert.equal(sanitizeFilePath("../../etc/passwd"), "");
+          assert.ok(runMechanicalStaticChecks(new Map([["a.js", "const a = 1;\n"]]), null).some((i) => i.includes("安全停止")));
+          const cleanFiles = new Map([
+            ["escape.js", 'export const esc = (s) => s.replace(/"/g, "&quot;");\n'],
+            ["README.md", "# 概要\nGPL/AGPL は同梱しません（MIT のみ使用）。\n"],
+          ]);
+          assert.deepEqual(runMechanicalStaticChecks(cleanFiles, shared.secrets), []);
+
+          const badFiles = new Map([
+            ["leak.py", "import subprocess\nKEY = '" + "sk-proj-" + "A9_b-".repeat(6) + "'\nsubprocess.run(' '.join(['ls', '-la']), shell=True)\n"],
+            ["broken.py", "def f(:\n    print('unclosed)\n"],
+          ]);
+          const issues = runMechanicalStaticChecks(badFiles, shared.secrets);
+          assert.ok(issues.some((i) => i.includes("OpenAI Project APIキー")));
+          assert.ok(issues.some((i) => i.includes("危険なシェル実行")));
+          assert.ok(issues.some((i) => i.includes("Python構文エラー")));
+
+          // 6.3 & M3: Cross-provider key guard & reviewer separation (no downgrade from carbon, ignore stale reviewKey when same)
+          assert.equal(doesApiKeyMatchProvider("openai", "sk-ant-api03-abcdef", shared.models.keyPrefixes), false);
+          assert.equal(doesApiKeyMatchProvider("gemini", "sk-proj-abcdef", shared.models.keyPrefixes), false);
+          assert.equal(doesApiKeyMatchProvider("claude", "sk-ant-api03-abcdef", shared.models.keyPrefixes), true);
+          const rev = resolveReviewerConfig({ provider: "gemini", model: "gemini-4-neon", key: "AIzaDummy", reviewProvider: "same", reviewKey: "sk-ant-stale" }, shared.models);
+          assert.equal(rev.model, "gemini-4-carbon");
+          assert.equal(rev.key, "AIzaDummy");
+          assert.equal(rev.isDistinctModel, true);
+          const revTop = resolveReviewerConfig({ provider: "gemini", model: "gemini-4-carbon", key: "AIzaDummy", reviewProvider: "same" }, shared.models);
+          assert.equal(revTop.model, "gemini-4-carbon");
+          console.log("PASS: linq-core.js ゲート・SHA-256・静的検査・キー分離セルフテスト全項目合格");
+          JS
+
+
