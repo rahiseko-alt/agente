@@ -723,8 +723,14 @@
       </div>
       <label for="aiApiKey">APIキー</label>
       <input type="password" id="aiApiKey" placeholder="AIza... / sk-ant-... / sk-..." autocomplete="off">
+      <label style="display:flex;align-items:center;gap:6px;margin-top:6px;font-size:11.5px;color:#94a3b8;cursor:pointer;">
+        <input type="checkbox" id="persistApiKey" style="width:auto;margin:0;">
+        APIキーをブラウザに記憶する（OFFならタブを閉じると自動消去・安全）
+      </label>
       <label for="gdriveClientId">Googleドライブ連携用 OAuthクライアントID（任意・読み取り専用）</label>
       <input type="text" id="gdriveClientId" placeholder="xxxx.apps.googleusercontent.com" autocomplete="off">
+      <label for="gdriveFolderId">Googleドライブ許可フォルダID（推奨・指定フォルダ外を検索遮断）</label>
+      <input type="text" id="gdriveFolderId" placeholder="例: 1AbCdEfGhIjKlMnOpQrStUvWxYz（空欄なら全体検索）" autocomplete="off">
       <div class="key-hint">※ 承認済みJavaScript生成元：<code>https://rahiseko-alt.github.io</code></div>
       <div class="modal-actions">
         <button type="button" class="del-btn" id="btnResetChat">会話リセット</button>
@@ -2165,15 +2171,19 @@
       try {
         const provider = localStorage.getItem("agente_ai_provider") || "gemini";
         const defaultModel = provider === "openai" ? "gpt-4.1-mini" : provider === "claude" ? "claude-sonnet-4-20250514" : "gemini-4-neon";
+        const persistedKey = (localStorage.getItem("agente_ai_key") || "").trim();
+        const sessionKey = (sessionStorage.getItem("agente_ai_key") || "").trim();
         return {
           provider,
           baseUrl: (localStorage.getItem("agente_ai_base_url") || "").trim(),
           model: (localStorage.getItem("agente_ai_model") || defaultModel).trim(),
-          key: (localStorage.getItem("agente_ai_key") || "").trim(),
+          key: sessionKey || persistedKey,
+          persistKey: Boolean(persistedKey),
           gdriveClientId: (localStorage.getItem("agente_gdrive_client_id") || "").trim(),
+          gdriveFolderId: (localStorage.getItem("agente_gdrive_folder_id") || "").trim(),
         };
       } catch (_) {
-        return { provider: "gemini", baseUrl: "", model: "gemini-4-neon", key: "", gdriveClientId: "" };
+        return { provider: "gemini", baseUrl: "", model: "gemini-4-neon", key: "", persistKey: false, gdriveClientId: "", gdriveFolderId: "" };
       }
     }
 
@@ -2797,12 +2807,14 @@
     });
 
     function openKeyModal(focusDrive = false) {
-      const { provider, baseUrl, model, key, gdriveClientId } = getSavedKey();
+      const { provider, baseUrl, model, key, persistKey, gdriveClientId, gdriveFolderId } = getSavedKey();
       aiProviderEl.value = provider;
       aiBaseUrlEl.value = baseUrl;
       if ([...aiModelEl.options].some((o) => o.value === model)) aiModelEl.value = model;
       document.getElementById("aiApiKey").value = key;
+      document.getElementById("persistApiKey").checked = persistKey;
       gdriveClientIdEl.value = gdriveClientId;
+      document.getElementById("gdriveFolderId").value = gdriveFolderId;
       syncCustomUrlVisibility();
       keyModal.classList.add("open");
       if (provider === "gemini" && key) fetchGeminiModels(key, true);
@@ -2812,16 +2824,26 @@
     document.getElementById("btnKeySettings").addEventListener("click", () => openKeyModal(false));
     document.getElementById("btnCloseKey").addEventListener("click", () => keyModal.classList.remove("open"));
     document.getElementById("btnSaveKey").addEventListener("click", () => {
+      const apiKeyVal = document.getElementById("aiApiKey").value.trim();
+      const shouldPersist = document.getElementById("persistApiKey").checked;
+      const folderIdVal = document.getElementById("gdriveFolderId").value.trim();
       try {
         localStorage.setItem("agente_ai_provider", aiProviderEl.value);
         localStorage.setItem("agente_ai_base_url", aiBaseUrlEl.value.trim());
         localStorage.setItem("agente_ai_model", aiModelEl.value.trim());
-        localStorage.setItem("agente_ai_key", document.getElementById("aiApiKey").value.trim());
+        sessionStorage.setItem("agente_ai_key", apiKeyVal);
+        if (shouldPersist) {
+          localStorage.setItem("agente_ai_key", apiKeyVal);
+        } else {
+          localStorage.removeItem("agente_ai_key");
+        }
         localStorage.setItem("agente_gdrive_client_id", gdriveClientIdEl.value.trim());
+        localStorage.setItem("agente_gdrive_folder_id", folderIdVal);
       } catch (_) {}
       refreshKeyBadge();
       keyModal.classList.remove("open");
-      addMsg("ai", `${aiModelEl.value.trim() || "モデル"} の設定を保存しました。`);
+      const modeNote = shouldPersist ? "永続保存" : "このタブ限定（閉じると自動消去）";
+      addMsg("ai", `${aiModelEl.value.trim() || "モデル"} の設定を保存しました（APIキー：${modeNote}）。`);
     });
     document.getElementById("btnResetChat").addEventListener("click", () => {
       try { localStorage.removeItem("linq_session_v1"); } catch (_) {}
@@ -2842,11 +2864,15 @@
     });
     document.getElementById("btnClearKey").addEventListener("click", () => {
       try {
+        sessionStorage.removeItem("agente_ai_key");
         localStorage.removeItem("agente_ai_key");
         localStorage.removeItem("agente_gdrive_client_id");
+        localStorage.removeItem("agente_gdrive_folder_id");
       } catch (_) {}
       document.getElementById("aiApiKey").value = "";
+      document.getElementById("persistApiKey").checked = false;
       gdriveClientIdEl.value = "";
+      document.getElementById("gdriveFolderId").value = "";
       refreshKeyBadge();
       keyModal.classList.remove("open");
       addMsg("ai", "保存していたキー設定を削除しました。");
@@ -2908,7 +2934,12 @@
       driveStatusEl.textContent = "Googleドライブから一覧を読み込み中...";
       driveListEl.innerHTML = "";
       try {
+        const { gdriveFolderId } = getSavedKey();
         const qParts = ["trashed = false", "mimeType != 'application/vnd.google-apps.folder'"];
+        if (gdriveFolderId) {
+          const safeFolder = gdriveFolderId.replace(/[^A-Za-z0-9_-]/g, "");
+          if (safeFolder) qParts.push(`'${safeFolder}' in parents`);
+        }
         if (query.trim()) {
           const escaped = query.trim().replace(/\\/g, "\\\\").replace(/'/g, "\\'");
           qParts.push(`name contains '${escaped}'`);
@@ -2931,7 +2962,8 @@
         const d = await r.json();
         if (!r.ok) throw new Error((d.error && d.error.message) || `Drive HTTP ${r.status}`);
         const files = d.files || [];
-        driveStatusEl.textContent = files.length ? `${files.length} 件表示（クリックで添付）` : "該当するファイルが見つかりませんでした。";
+        const scopeLabel = gdriveFolderId ? "（指定フォルダ限定）" : "（⚠ フォルダ未指定：全体検索）";
+        driveStatusEl.textContent = files.length ? `${files.length} 件表示${scopeLabel}・クリックで添付` : `該当するファイルが見つかりませんでした${scopeLabel}。`;
         files.forEach((f) => {
           const item = document.createElement("button");
           item.type = "button";
