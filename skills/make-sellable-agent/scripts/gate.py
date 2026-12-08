@@ -16,7 +16,7 @@ TABLE_CELL_CAVEAT_RE = re.compile(
     r"不合格|条件付き|見込み|保留|(?<![ァ-ヶー])仮(?![定名])|未修正|重大欠陥|要再修正|不可"
 )
 TABLE_CELL_PASS_RE = re.compile(
-    r"^(?:\d+\s*/\s*\d+\s*)?合格(?:\s*[（(][^）)\n]*[）)])?$"
+    r"^(?:(\d+)\s*/\s*(\d+)\s+)?合格$"
 )
 NONZERO_FAIL_COUNT_RE = re.compile(
     r"不合格(?:件数)?\s*[:：]?\s*(?!(?:0\s*件|0(?![0-9])|なし|ゼロ|はありません|ありません))([1-9]\d*|あり|存在)"
@@ -29,6 +29,20 @@ OVERALL_FAIL_PROSE_RE = re.compile(
 )
 
 
+def _is_valid_pass_cell(cell: str) -> bool:
+    """N2/R4-02: 括弧書き打ち消しを一切許さず、分数がある場合は 0<分母 かつ 分子==分母 を厳密検証する。"""
+    s = cell.strip()
+    m = TABLE_CELL_PASS_RE.match(s)
+    if not m or TABLE_CELL_CAVEAT_RE.search(s) or PLACEHOLDER_RE.search(s):
+        return False
+    if m.group(1) is not None and m.group(2) is not None:
+        num = int(m.group(1))
+        denom = int(m.group(2))
+        if denom <= 0 or num != denom:
+            return False
+    return True
+
+
 def verify_stage3_evals(project_dir: Path, summary_text: str, err: list[str]) -> None:
     evals_dir = project_dir / "evals"
     cases = sorted([p for p in evals_dir.glob("*/") if p.is_dir()]) if evals_dir.is_dir() else []
@@ -36,12 +50,21 @@ def verify_stage3_evals(project_dir: Path, summary_text: str, err: list[str]) ->
         err.append(f"evals/ の実例フォルダが3件未満です（現在: {len(cases)}件）")
         return
 
-    # 1. 各ケースフォルダに prompt.md, criteria.md と実出力ファイル群が実在し未実施でないことを確認
+    case_dir_names = {c.name for c in cases}
+
+    # 1. 各ケースフォルダに prompt.md, criteria.md と実出力ファイル群が実在することを確認
+    # N3: プレースホルダー検査は prompt.md / criteria.md と記録類に絞り、実出力ファイルは業務語（「未実施の点検項目」等）を誤拒否しないよう非空のみ確認
     for case_dir in cases:
         for req_name in ("prompt.md", "criteria.md"):
             f = case_dir / req_name
-            if not f.is_file() or not f.read_text(encoding="utf-8-sig").strip():
-                err.append(f"evals/{case_dir.name}/{req_name} が存在しないか空です")
+            if not f.is_file():
+                err.append(f"evals/{case_dir.name}/{req_name} が存在しません")
+                continue
+            req_body = f.read_text(encoding="utf-8-sig").strip()
+            if not req_body:
+                err.append(f"evals/{case_dir.name}/{req_name} が空です")
+            elif PLACEHOLDER_RE.search(req_body):
+                err.append(f"evals/{case_dir.name}/{req_name} に未記入プレースホルダーが残っています")
         output_files = [
             p for p in case_dir.iterdir()
             if p.is_file() and p.name not in ("prompt.md", "criteria.md") and not p.name.startswith(".")
@@ -53,10 +76,8 @@ def verify_stage3_evals(project_dir: Path, summary_text: str, err: list[str]) ->
                 body = out_f.read_text(encoding="utf-8-sig", errors="replace").strip()
                 if not body:
                     err.append(f"evals/{case_dir.name}/{out_f.name} が空です")
-                elif PLACEHOLDER_RE.search(body):
-                    err.append(f"evals/{case_dir.name}/{out_f.name} に未実施・未記入の記述が残っています")
 
-    # 2. 構造化 JSON（evals/results.json）がある場合は機械スキーマで厳密判定
+    # 2. 構造化 JSON（evals/results.json）がある場合は機械スキーマで厳密判定（R4-02）
     results_json = evals_dir / "results.json"
     json_verified = False
     if results_json.is_file():
@@ -65,20 +86,84 @@ def verify_stage3_evals(project_dir: Path, summary_text: str, err: list[str]) ->
         except json.JSONDecodeError as exc:
             err.append(f"evals/results.json のJSON構文エラー: {exc}")
             return
-        case_rows = data.get("cases") if isinstance(data, dict) else None
+        if not isinstance(data, dict):
+            err.append("evals/results.json のルートが JSON オブジェクトではありません")
+            return
+        # 実行対象製品バージョン紐付け検証（本体フォルダに VERSION があり results.json に記載がある場合は一致必須）
+        agent_versions = {
+            (p / "VERSION").read_text(encoding="utf-8-sig").strip()
+            for p in project_dir.iterdir()
+            if p.is_dir() and (p / "VERSION").is_file()
+        } if project_dir.is_dir() else set()
+        res_ver = data.get("product_version") if "product_version" in data else data.get("version")
+        if res_ver is not None:
+            if not isinstance(res_ver, str) or not res_ver.strip():
+                err.append("evals/results.json の product_version / version が空または文字列ではありません")
+                return
+            if agent_versions and res_ver.strip() not in agent_versions:
+                err.append(
+                    f"evals/results.json のバージョン '{res_ver.strip()}' が本体フォルダの VERSION ({sorted(agent_versions)}) と一致しません"
+                )
+                return
+
+        case_rows = data.get("cases")
         if not isinstance(case_rows, list) or len(case_rows) < 3:
             err.append("evals/results.json の cases が3件未満または配列ではありません")
             return
+        seen_ids: set[str] = set()
+        row_err = False
         for idx, row in enumerate(case_rows, start=1):
             if not isinstance(row, dict):
                 err.append(f"evals/results.json cases[{idx}] がオブジェクトではありません")
+                row_err = True
                 continue
-            if row.get("passed") is not True or row.get("red_card") is True:
-                err.append(f"evals/results.json のケース '{row.get('id', idx)}' が合格していません")
+            cid = row.get("id")
+            if not isinstance(cid, str) or not cid.strip():
+                err.append(f"evals/results.json cases[{idx}] の id が未設定または不正です")
+                row_err = True
+                continue
+            cid = cid.strip()
+            if cid in seen_ids:
+                err.append(f"evals/results.json のケースID '{cid}' が重複しています")
+                row_err = True
+                continue
+            seen_ids.add(cid)
+            if cid not in case_dir_names:
+                err.append(f"evals/results.json のケースID '{cid}' に対応する実在フォルダ evals/{cid}/ がありません")
+                row_err = True
+            if "red_card" not in row or not isinstance(row.get("red_card"), bool):
+                err.append(f"evals/results.json のケース '{cid}' に真偽値の red_card フィールドがありません")
+                row_err = True
+                continue
+            if row.get("passed") is not True or row.get("red_card") is not False:
+                err.append(f"evals/results.json のケース '{cid}' が合格していません（passed=true かつ red_card=false が必須）")
+                row_err = True
+            has_score = "score" in row or "max_score" in row
+            if has_score:
+                sc = row.get("score")
+                mx = row.get("max_score")
+                if (
+                    not isinstance(sc, int) or isinstance(sc, bool)
+                    or not isinstance(mx, int) or isinstance(mx, bool)
+                    or mx <= 0 or sc < 0 or sc > mx
+                ):
+                    err.append(f"evals/results.json のケース '{cid}' の点数（score={sc}, max_score={mx}）が不正です")
+                    row_err = True
+                else:
+                    threshold = row.get("pass_threshold", mx)
+                    if (
+                        not isinstance(threshold, int) or isinstance(threshold, bool)
+                        or threshold <= 0 or threshold > mx or sc < threshold
+                    ):
+                        err.append(
+                            f"evals/results.json のケース '{cid}' の点数 {sc}/{mx} が合格基準（{threshold}点以上）を満たしていません"
+                        )
+                        row_err = True
         fc = data.get("failed_cases")
         fc_zero = isinstance(fc, int) and not isinstance(fc, bool) and fc == 0
-        if data.get("overall") != "pass" or not fc_zero:
-            err.append("evals/results.json の全体判定が overall='pass' かつ failed_cases=0（整数）ではありません")
+        if data.get("overall") != "pass" or not fc_zero or len(seen_ids) < 3 or row_err:
+            if not row_err:
+                err.append("evals/results.json の全体判定が overall='pass' かつ failed_cases=0（整数）ではありません")
             return
         json_verified = True
 
@@ -109,7 +194,7 @@ def verify_stage3_evals(project_dir: Path, summary_text: str, err: list[str]) ->
             err.append(f"evals/summary.md の判定行に『合格』単独以外の値が含まれています: {verdict_values}")
             return
 
-    # Markdown表がある場合は、各ケースの「エージェントあり」列（2列目）を厳密検証
+    # Markdown表がある場合は、各ケースの「エージェントあり」列（2列目）を厳密検証（括弧書き禁止＋満点検証）
     table_rows = [
         [c.strip() for c in line.strip().strip("|").split("|")]
         for line in summary_text.splitlines()
@@ -120,14 +205,11 @@ def verify_stage3_evals(project_dir: Path, summary_text: str, err: list[str]) ->
         data_rows = table_rows[1:]
         if len(data_rows) >= 3:
             cells_valid = all(
-                len(r) >= 2
-                and bool(TABLE_CELL_PASS_RE.match(r[1]))
-                and not TABLE_CELL_CAVEAT_RE.search(r[1])
-                and not PLACEHOLDER_RE.search(r[1])
+                len(r) >= 2 and _is_valid_pass_cell(r[1])
                 for r in data_rows
             )
             if not cells_valid:
-                err.append("evals/summary.md の採点結果表（エージェントあり列）に不合格または仮/保留/条件付き判定が含まれています")
+                err.append("evals/summary.md の採点結果表（エージェントあり列）に不合格・点数不足・不正分数・括弧打ち消しが含まれています")
                 return
             case_table_ok = True
 

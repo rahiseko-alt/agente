@@ -181,12 +181,18 @@ def main() -> None:
             display_heading="2. スパイク・Go/No-Go・MVP要件定義",
         )
         if s2:
-            if not any(
-                has_field_value(s2, "Go/No-Go判定", v)
-                for v in ("Go", "縮小Go", "既存ツール採用", "撤退")
-            ):
+            s2_verdict = None
+            for v in ("Go", "縮小Go", "既存ツール採用", "撤退"):
+                if has_field_value(s2, "Go/No-Go判定", v):
+                    s2_verdict = v
+                    break
+            if s2_verdict is None:
                 errors.append(
                     "ステップ2（スパイク・Go/No-Go・MVP要件定義）: 『Go/No-Go判定』は Go / 縮小Go / 既存ツール採用 / 撤退 のいずれかを記録してください。"
+                )
+            elif step >= 3 and s2_verdict not in ("Go", "縮小Go"):
+                errors.append(
+                    f"ステップ{step}: ステップ2の『Go/No-Go判定』が『{s2_verdict}』のため、ステップ3以降（設計・構築・検証・本運用）へ進むことはできません。"
                 )
             if not has_field_value(s2, "要件定義の利用者合意", "合意済み"):
                 errors.append(
@@ -271,13 +277,20 @@ def main() -> None:
             "ステップ6（MVP一区切り・実使用確認）",
             display_heading="6. MVP一区切り・実使用確認記録",
         )
-        if s6 and not any(
-            has_field_value(s6, "MVP区切り判定", v)
-            for v in ("修正ループ", "本運用昇格", "MVP完了", "撤退")
-        ):
-            errors.append(
-                "ステップ6（MVP一区切り・実使用確認）: 『MVP区切り判定』は 修正ループ / 本運用昇格 / MVP完了 / 撤退 のいずれかを記録してください。"
-            )
+        if s6:
+            s6_verdict = None
+            for v in ("修正ループ", "本運用昇格", "MVP完了", "撤退"):
+                if has_field_value(s6, "MVP区切り判定", v):
+                    s6_verdict = v
+                    break
+            if s6_verdict is None:
+                errors.append(
+                    "ステップ6（MVP一区切り・実使用確認）: 『MVP区切り判定』は 修正ループ / 本運用昇格 / MVP完了 / 撤退 のいずれかを記録してください。"
+                )
+            elif step >= 7 and s6_verdict != "本運用昇格":
+                errors.append(
+                    f"ステップ7（本運用・本納品昇格）: ステップ6の『MVP区切り判定』が『{s6_verdict}』のため、ステップ7へ進むことはできません（『本運用昇格』のみ許可）。"
+                )
 
     # ステップ7: 本運用・本納品昇格記録
     if step >= 7:

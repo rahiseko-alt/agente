@@ -820,6 +820,15 @@ jobs:
               "- **レビュー判定**: 合格",
               "- **レビュー判定**: 合格\n- **レビュー判定**: 不合格（重大指摘2件未修正）",
           )
+          case16_retreat_to_s3_ng = base_s1_to_s6.replace(
+              "- **Go/No-Go判定**: Go",
+              "- **Go/No-Go判定**: 撤退",
+          )
+          case17_existing_tool_to_s3_ng = base_s1_to_s6.replace(
+              "- **Go/No-Go判定**: Go",
+              "- **Go/No-Go判定**: 既存ツール採用",
+          )
+          case18_mvp_done_to_s7_ng = base_s1_to_s6 + s7_ok  # base_s1_to_s6 has MVP完了, NOT 本運用昇格
 
           tests = [
               ("ケース1: 端末・OSが[未確定] -> ステップ1 NG", case1_unconfirmed, 1, False),
@@ -837,6 +846,9 @@ jobs:
               ("ケース13(R1): Go/No-Go判定: Go（ただし撤退も検討）［括弧打ち消し］ -> ステップ2 NG", case13_gonogo_paren_negation_ng, 2, False),
               ("ケース14(H3): Go/No-Go判定: Go/撤退で検討中 -> ステップ2 NG", case14_gonogo_slash_ng, 2, False),
               ("ケース15(BS-06): 同一セクション重複判定行（合格＋不合格併記） -> ステップ5 NG", case15_dup_verdict_ng, 5, False),
+              ("ケース16(R4-01): ステップ2 撤退 のままステップ3へ進行 -> NG", case16_retreat_to_s3_ng, 3, False),
+              ("ケース17(R4-01): ステップ2 既存ツール採用 のままステップ3へ進行 -> NG", case17_existing_tool_to_s3_ng, 3, False),
+              ("ケース18(R4-01): ステップ6 MVP完了 のままステップ7本運用昇格へ進行 -> NG", case18_mvp_done_to_s7_ng, 7, False),
           ]
 
           failures = []
@@ -853,7 +865,7 @@ jobs:
                   print(f"ERROR: {f}")
               sys.exit(1)
 
-          print(f"OK: flow_gate.py 新7ステップ・確定条件・R1括弧すり抜け防止セルフテスト全{len(tests)}ケース合格。")
+          print(f"OK: flow_gate.py 新7ステップ・確定条件・R1/R4-01分岐制御セルフテスト全{len(tests)}ケース合格。")
           PY
 
       - name: 14. 教訓DB（lessons_db.py）形式・排他制御・秘密情報検証＆セルフテスト
@@ -1112,24 +1124,53 @@ jobs:
               (ev / "summary.md").write_text(summary_body, encoding="utf-8")
 
           valid_hdr_tbl = "| ケース | エージェントあり | エージェントなし |\n|---|---|---|\n| case1 | 6/6 合格 | 4/6 不合格 |\n| case2 | 6/6 合格 | 3/6 不合格 |\n| case3 | 6/6 合格 | 2/6 不合格 |\n"
+          zero_score_tbl = valid_hdr_tbl.replace("6/6 合格", "0/6 合格", 1)
+          over_score_tbl = valid_hdr_tbl.replace("6/6 合格", "999/1 合格", 1)
+          paren_tbl = valid_hdr_tbl.replace("6/6 合格", "6/6 合格（重大な問題あり）", 1)
           cases = [
-              ("合格基準：未実施（R3-02）", "合格基準：未実施\n", True, False),
-              ("最終判定に括弧打ち消し", "- **最終判定**: 合格（未修正1件）\n", True, False),
-              ("正規ヘッダ付き3ケース合格表＋改善履歴（正当ケース）", valid_hdr_tbl + "- 1回目: ケース2が不合格。\n- 2回目: 3件とも合格。即不合格の該当なし。\n", True, True),
-              ("正規ヘッダ表＋括弧付き仮合格の抜け道遮断（BS-07）", valid_hdr_tbl + "- **最終判定**: 合格（仮・2件未修正）\n", True, False),
-              ("正規ヘッダ表＋日本語助詞つき不合格ですの遮断（BS-07）", valid_hdr_tbl + "全体として不合格です。\n", True, False),
-              ("ケースフォルダに実出力ファイル無し", "- **最終判定**: 合格\n", False, False),
-              ("不合格: 0件・不合格はありません＋最終判定: 合格（R4-1）", "- 不合格: 0件（不合格はありません）\n- **最終判定**: 合格\n", True, True),
+              ("合格基準：未実施（R3-02）", "合格基準：未実施\n", True, False, None),
+              ("最終判定に括弧打ち消し", "- **最終判定**: 合格（未修正1件）\n", True, False, None),
+              ("正規ヘッダ付き3ケース合格表＋改善履歴（正当ケース）", valid_hdr_tbl + "- 1回目: ケース2が不合格。\n- 2回目: 3件とも合格。即不合格の該当なし。\n", True, True, None),
+              ("正規ヘッダ表＋括弧付き仮合格の抜け道遮断（BS-07）", valid_hdr_tbl + "- **最終判定**: 合格（仮・2件未修正）\n", True, False, None),
+              ("正規ヘッダ表＋日本語助詞つき不合格ですの遮断（BS-07）", valid_hdr_tbl + "全体として不合格です。\n", True, False, None),
+              ("ケースフォルダに実出力ファイル無し", "- **最終判定**: 合格\n", False, False, None),
+              ("不合格: 0件・不合格はありません＋最終判定: 合格（R4-1）", "- 不合格: 0件（不合格はありません）\n- **最終判定**: 合格\n", True, True, None),
+              ("0/6 合格の採点表を遮断（R4-02）", zero_score_tbl, True, False, None),
+              ("999/1 合格の不正分数を遮断（R4-02）", over_score_tbl, True, False, None),
+              ("6/6 合格（重大な問題あり）の括弧打ち消しを遮断（N2）", paren_tbl, True, False, None),
+              ("業務出力に『未実施の点検項目は3件です』を含んでも合格（N3）", valid_hdr_tbl, True, True, "未実施の点検項目は3件です。\n"),
           ]
-          for label, sm_text, with_out, expect_ok in cases:
+          for label, sm_text, with_out, expect_ok, custom_out in cases:
               with tempfile.TemporaryDirectory() as td:
                   p = Path(td)
                   make_base_project(p, sm_text, with_outputs=with_out)
+                  if custom_out is not None:
+                      (p / "evals/case1/output-with-agent.md").write_text(custom_out, encoding="utf-8")
                   res = subprocess.run([sys.executable, str(gate_py), str(p), "3"], capture_output=True, text=True)
                   assert (res.returncode == 0) == expect_ok, f"gate.py 失敗 [{label}]: rc={res.returncode}, out={res.stdout}"
                   print(f"PASS: gate.py [{label}]")
 
-          # BS-08: verify_agent_repo.py 正常ZIP合格 ＋ ヘッダ file_size=6 + CRC整合偽装 + 105MB DEFLATE 隠しストリーム遮断テスト
+          # R4-02: results.json strict schema tests (duplicate id / missing folder / wrong score / missing red_card / version mismatch)
+          with tempfile.TemporaryDirectory() as td:
+              p = Path(td)
+              make_base_project(p, valid_hdr_tbl, with_outputs=True)
+              bad_results = [
+                  {"overall": "pass", "failed_cases": 0, "product_version": "9.9.9", "cases": [{"id": "case1", "passed": True, "red_card": False, "score": 6, "max_score": 6}, {"id": "case2", "passed": True, "red_card": False, "score": 6, "max_score": 6}, {"id": "case3", "passed": True, "red_card": False, "score": 6, "max_score": 6}]},
+                  {"overall": "pass", "failed_cases": 0, "cases": [{"id": "case1", "passed": True, "red_card": False}, {"id": "case1", "passed": True, "red_card": False}, {"id": "case3", "passed": True, "red_card": False}]},
+                  {"overall": "pass", "failed_cases": 0, "cases": [{"id": "case1", "passed": True}, {"id": "case2", "passed": True, "red_card": False}, {"id": "case3", "passed": True, "red_card": False}]},
+                  {"overall": "pass", "failed_cases": 0, "cases": [{"id": "case1", "passed": True, "red_card": False, "score": 0, "max_score": 6}, {"id": "case2", "passed": True, "red_card": False, "score": 6, "max_score": 6}, {"id": "case3", "passed": True, "red_card": False, "score": 6, "max_score": 6}]},
+              ]
+              for idx_r, payload in enumerate(bad_results, start=1):
+                  (p / "evals/results.json").write_text(json.dumps(payload), encoding="utf-8")
+                  r_bad = subprocess.run([sys.executable, str(gate_py), str(p), "3"], capture_output=True, text=True)
+                  assert r_bad.returncode != 0, f"不正results.json #{idx_r} が通過しました: {r_bad.stdout}"
+              good_res = {"overall": "pass", "failed_cases": 0, "product_version": "1.0.0", "cases": [{"id": "case1", "passed": True, "red_card": False, "score": 6, "max_score": 6}, {"id": "case2", "passed": True, "red_card": False, "score": 6, "max_score": 6}, {"id": "case3", "passed": True, "red_card": False, "score": 6, "max_score": 6}]}
+              (p / "evals/results.json").write_text(json.dumps(good_res), encoding="utf-8")
+              r_ok = subprocess.run([sys.executable, str(gate_py), str(p), "3"], capture_output=True, text=True)
+              assert r_ok.returncode == 0, f"正当results.json が失敗しました: {r_ok.stdout}"
+              print("PASS: gate.py results.json 厳密スキーマ検査（R4-02）")
+
+          # BS-08 & R4-09 & R4-10: verify_agent_repo.py 正常ZIP / 偽装105MB爆弾 / 6MB大容量テキスト秘密情報 / Windows予約名・大文字小文字衝突
           import struct, zipfile, zlib
           verify_py = Path("skills/make-sellable-agent/scripts/verify_agent_repo.py").resolve()
           tpl_dir = Path("skills/make-sellable-agent/assets/agent-repo").resolve()
@@ -1144,6 +1185,25 @@ jobs:
               good_errs = []
               var_mod.verify_zip_archive(good_zip, is_update_zip=False, errors=good_errs)
               assert good_errs == [], f"正常ZIPが誤検知されました: {good_errs}"
+
+              # R4-10: >5MB text file containing secret at the end must still be caught
+              big_secret_zip = Path(td) / "big_secret.zip"
+              with zipfile.ZipFile(big_secret_zip, "w", compression=zipfile.ZIP_DEFLATED) as zf:
+                  big_text = ("safe log line\n" * 450_000) + "TOKEN=" + ("sk-proj-" + "A9_b-" * 6) + "\n"
+                  zf.writestr("agent-repo/large.log", big_text.encode("utf-8"))
+              big_errs = []
+              var_mod.verify_zip_archive(big_secret_zip, is_update_zip=False, errors=big_errs)
+              assert any("APIキー" in e or "秘密" in e for e in big_errs), f"R4-10: 5MB超テキストの秘密情報がすり抜けました: {big_errs}"
+
+              # R4-09: Windows reserved name & case-insensitive collision
+              win_zip = Path(td) / "win_bad.zip"
+              with zipfile.ZipFile(win_zip, "w", compression=zipfile.ZIP_DEFLATED) as zf:
+                  zf.writestr("agent-repo/CON.txt", "x")
+                  zf.writestr("agent-repo/Readme.md", "a")
+                  zf.writestr("agent-repo/readme.md", "b")
+              win_errs = []
+              var_mod.verify_zip_archive(win_zip, is_update_zip=False, errors=win_errs)
+              assert any("Windows" in e for e in win_errs) and any("衝突" in e for e in win_errs), f"R4-09検証失敗: {win_errs}"
 
               bomb_zip = Path(td) / "spoof6b_crc_105mb.zip"
               prefix = b"# safe"
@@ -1166,7 +1226,7 @@ jobs:
               assert r_bomb.returncode != 0 and ("100MB" in r_bomb.stdout or "偽装" in r_bomb.stdout), (
                   f"偽装ZIP爆弾が突破しました: rc={r_bomb.returncode}, out={r_bomb.stdout}"
               )
-              print("PASS: verify_agent_repo.py 正常ZIP合格＆6バイトヘッダ＋CRC整合偽装 105MB DEFLATE ZIP爆弾の遮断（BS-08）")
+              print("PASS: verify_agent_repo.py 正常ZIP・偽装105MB爆弾・6MB超秘密情報(R4-10)・OS衝突パス(R4-09) 検証合格")
 
           # monitor_server.py Host validation + X-LinQ-Token + /api/cancel
           sys.path.insert(0, str(Path("tools/live-monitor").resolve()))
@@ -1223,6 +1283,9 @@ jobs:
             validateRequirementsCandidate,
             isRequirementChangeMessage,
             isExplorationEvidenceValid,
+            evaluateReviewVerdict,
+            estimateTurnCostUsd,
+            checkProjectBudget,
             ensureDeliverableReadme,
             sanitizeFilePath,
             runMechanicalStaticChecks,
@@ -1233,20 +1296,40 @@ jobs:
 
           const shared = JSON.parse(fs.readFileSync("./docs/security/shared-config.json", "utf8"));
 
-          // R3-03 & BS-03: Empty or incomplete requirements rejected; natural change phrasing detected without false trigger on "次へ進んでください"
+          // R3-03 & R4-03: 10-slot requirements validation (even 1 missing slot fails)
           assert.equal(validateRequirementsCandidate("").ok, false);
           assert.equal(validateRequirementsCandidate("使う人: 1名 / Windows / 完了条件: [未確定] / 費用: 無料 / 安全: 削除確認").ok, false);
-          const validReq = "使う人: 営業担当3名（決裁者は代表）\n端末・OS: Windows PC（ブラウザChatGPT利用）\n目的と完了条件: 見積CSV整形ツールを単体HTMLで導入\n費用: 追加月額0円（無料範囲）\n安全・禁止事項: 削除や外部送信は一切行わず読み取り専用とする";
+          const reqMissing1 = "使う人: 営業担当3名（決裁者は代表）\n端末・OS: Windows PC\n既存ツール: Excel CSV\nAI利用: ブラウザChatGPT\n導入制約: ブラウザのみ\nデータ: 匿名サンプルあり\n頻度: 毎週50件・正確チェック\n費用: 無料0円\n目的と完了条件: 見積整形ツール導入";
+          assert.equal(validateRequirementsCandidate(reqMissing1).ok, false);
+          const validReq = reqMissing1 + "\n安全・禁止事項: 削除や外部送信は一切行わず読み取り専用とする";
           assert.equal(validateRequirementsCandidate(validReq).ok, true);
           assert.equal(isRequirementChangeMessage("では次の探索工程へ進んでください", "requirements", true), false);
           assert.equal(isRequirementChangeMessage("やっぱりユーザー数は50名に変えたいです", "explore", true), true);
 
-          // R3-01: Fake or empty exploration evidence rejected
+          // R3-01 & R4-04: Exploration evidence bound to specHash & specVersion
           assert.equal(isExplorationEvidenceValid(null), false);
           assert.equal(isExplorationEvidenceValid({ verified: true, mode: "github_api", query: "test", verifiedAt: "2026-12-08", repos: [] }), false);
-          assert.equal(isExplorationEvidenceValid({ verified: true, mode: "github_api", query: "mcp", verifiedAt: "2026-12-08T00:00:00Z", repos: [{ name: "workspace-mcp" }] }), true);
+          const evV1 = { verified: true, mode: "github_api", query: "mcp", verifiedAt: "2026-12-08T00:00:00Z", specHash: "hash-v1", specVersion: 1, repos: [{ name: "workspace-mcp", keep: true }] };
+          assert.equal(isExplorationEvidenceValid(evV1, "hash-v1", 1), true);
+          assert.equal(isExplorationEvidenceValid(evV1, "hash-v2", 2), false);
 
-          // R3-05: SHA-256 deliverable tree & ZIP integrity
+          // R4-05: Strict AI review verdict evaluation (including colon zero-count bullet reports)
+          assert.equal(evaluateReviewVerdict("[REVIEW:PASS]\n重大な欠陥なし。違反0件。").passed, true);
+          assert.equal(evaluateReviewVerdict("[REVIEW:PASS]\n- 重大な欠陥: 0件\n- 修正必須: なし").passed, true);
+          assert.equal(evaluateReviewVerdict("[REVIEW:PASS]（重大な欠陥あり）\n修正してください").passed, false);
+          assert.equal(evaluateReviewVerdict("[REVIEW:PASS]\n重大な欠陥が見つかりました。本番投入不可です。").passed, false);
+
+          // P2: Project cost & budget cap check
+          const cost = estimateTurnCostUsd("claude", "claude-opus-5-5", 30000, 6000);
+          assert.ok(cost.costUsd > 0);
+          assert.equal(checkProjectBudget({ estimatedUsd: 1.5 }, 3.0).allowed, true);
+          assert.equal(checkProjectBudget({ estimatedUsd: 3.1 }, 3.0).allowed, false);
+
+          // R3-05 & R4-09: SHA-256 deliverable tree, case-insensitive readme.md dedup & ZIP integrity
+          const lowerReadmeFiles = new Map([["readme.md", "# existing\n"]]);
+          ensureDeliverableReadme(lowerReadmeFiles);
+          assert.equal(lowerReadmeFiles.size, 1);
+          assert.deepEqual(runMechanicalStaticChecks(lowerReadmeFiles, shared.secrets), []);
           const files = new Map([["app.js", "const x = 1;\n"]]);
           ensureDeliverableReadme(files);
           assert.equal(files.has("README.md"), true);
@@ -1259,11 +1342,13 @@ jobs:
           assert.notEqual(d1, d2);
           assert.notEqual(zHash1, await sha256Hex(buildStandardZipBytes([...files.entries()].sort().map(([path, content]) => ({ path, content })))));
 
-          // D4 & BS-08 static checks: sk-proj-, nested shell=True, JS regex quote, .md AGPL prose allowed, missing sharedSecrets Fail-Closed
+          // N1, D4, R4-09, N5: False-positive guard (task-management-dashboard, risk-assessment-template-v2), cross-OS path checks, lexical labels
           assert.equal(sanitizeFilePath("../../etc/passwd"), "");
+          assert.equal(sanitizeFilePath("C:\\Windows\\system32\\cmd.exe"), "");
+          assert.equal(sanitizeFilePath("docs/CON.txt"), "");
           assert.ok(runMechanicalStaticChecks(new Map([["a.js", "const a = 1;\n"]]), null).some((i) => i.includes("安全停止")));
           const cleanFiles = new Map([
-            ["escape.js", 'export const esc = (s) => s.replace(/"/g, "&quot;");\n'],
+            ["escape.js", 'export const slug = "task-management-dashboard";\nexport const tpl = "risk-assessment-template-v2";\nexport const esc = (s) => s.replace(/"/g, "&quot;");\n'],
             ["README.md", "# 概要\nGPL/AGPL は同梱しません（MIT のみ使用）。\n"],
           ]);
           assert.deepEqual(runMechanicalStaticChecks(cleanFiles, shared.secrets), []);
@@ -1271,11 +1356,14 @@ jobs:
           const badFiles = new Map([
             ["leak.py", "import subprocess\nKEY = '" + "sk-proj-" + "A9_b-".repeat(6) + "'\nsubprocess.run(' '.join(['ls', '-la']), shell=True)\n"],
             ["broken.py", "def f(:\n    print('unclosed)\n"],
+            ["Readme.md", "a\n"],
+            ["readme.md", "b\n"],
           ]);
           const issues = runMechanicalStaticChecks(badFiles, shared.secrets);
           assert.ok(issues.some((i) => i.includes("OpenAI Project APIキー")));
           assert.ok(issues.some((i) => i.includes("危険なシェル実行")));
-          assert.ok(issues.some((i) => i.includes("Python構文エラー")));
+          assert.ok(issues.some((i) => i.includes("Python括弧・引用符の不整合")));
+          assert.ok(issues.some((i) => i.includes("衝突するパス")));
 
           // 6.3 & M3: Cross-provider key guard & reviewer separation (no downgrade from carbon, ignore stale reviewKey when same)
           assert.equal(doesApiKeyMatchProvider("openai", "sk-ant-api03-abcdef", shared.models.keyPrefixes), false);
@@ -1287,7 +1375,7 @@ jobs:
           assert.equal(rev.isDistinctModel, true);
           const revTop = resolveReviewerConfig({ provider: "gemini", model: "gemini-4-carbon", key: "AIzaDummy", reviewProvider: "same" }, shared.models);
           assert.equal(revTop.model, "gemini-4-carbon");
-          console.log("PASS: linq-core.js ゲート・SHA-256・静的検査・キー分離セルフテスト全項目合格");
+          console.log("PASS: linq-core.js ゲート・SHA-256・静的検査・N1/R4-03〜R4-09/P2セルフテスト全項目合格");
           JS
 
 

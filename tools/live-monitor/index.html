@@ -672,7 +672,7 @@
       </div>
       <div class="machine-actions">
         <button type="button" class="m-btn" id="btnRunReview" disabled title="別セッションの独立レビュアーAIで全生成ファイルを検査">🔍 独立レビュー</button>
-        <button type="button" class="m-btn" id="btnDownloadZip" disabled title="独立レビュー合格後に完成ZIPを1個ダウンロード">📦 ZIP出力</button>
+        <button type="button" class="m-btn" id="btnDownloadZip" disabled title="独立レビュー合格後に制作物パッケージZIP（実機受入前）を1個ダウンロード">📦 ZIP出力</button>
       </div>
     </div>
     <div class="chat-log" id="chatLog"></div>
@@ -786,6 +786,9 @@
       validateRequirementsCandidate,
       isRequirementChangeMessage,
       isExplorationEvidenceValid,
+      evaluateReviewVerdict,
+      estimateTurnCostUsd,
+      checkProjectBudget,
       ensureDeliverableReadme,
       sanitizeFilePath,
       runMechanicalStaticChecks,
@@ -1748,10 +1751,38 @@
       lastReviewReport: "",
       lastReviewModeLabel: "",
       lastReviewStatus: "idle", // idle | running | pass | fail
+      usage: { turns: 0, inputTokens: 0, outputTokens: 0, estimatedUsd: 0 },
+      budgetUsd: 3.0,
     };
 
+    function isCurrentExplorationValid() {
+      return isExplorationEvidenceValid(
+        flowState.explorationEvidence,
+        flowState.requirementsHash,
+        flowState.approvedSpecVersion
+      );
+    }
+
+    function recordProjectUsage(provider, model, inputChars, outputChars) {
+      const est = estimateTurnCostUsd(provider, model, inputChars, outputChars);
+      flowState.usage.turns += 1;
+      flowState.usage.inputTokens += est.inTokens;
+      flowState.usage.outputTokens += est.outTokens;
+      flowState.usage.estimatedUsd = Number((flowState.usage.estimatedUsd + est.costUsd).toFixed(6));
+      return checkProjectBudget(flowState.usage, flowState.budgetUsd);
+    }
+
+    function ensureProjectBudgetAllowsCall() {
+      const b = checkProjectBudget(flowState.usage, flowState.budgetUsd);
+      if (!b.allowed) {
+        throw new Error(
+          `案件の推定API費用が予算上限（$${b.budgetUsd.toFixed(2)}）に達したため安全停止しました（現在累計: $${b.spentUsd.toFixed(2)} / ${flowState.usage.turns}ターン）。新しい案件を開始するか設定を見直してください。`
+        );
+      }
+    }
+
     function syncDiscoveryMirror() {
-      hasRealDiscoveredParts = isExplorationEvidenceValid(flowState.explorationEvidence);
+      hasRealDiscoveredParts = isCurrentExplorationValid();
     }
 
     async function refreshFilesDigest() {
@@ -1773,7 +1804,7 @@
       return Boolean(
         brainLoadedOk &&
         isRequirementsGateValid() &&
-        isExplorationEvidenceValid(flowState.explorationEvidence)
+        isCurrentExplorationValid()
       );
     }
 
@@ -1865,7 +1896,7 @@
       const btnDownloadZip = document.getElementById("btnDownloadZip");
 
       const reqOk = isRequirementsGateValid();
-      const partsOk = isExplorationEvidenceValid(flowState.explorationEvidence);
+      const partsOk = isCurrentExplorationValid();
       const reviewValid = isReviewDigestValidSync();
       const preBuildOk = arePreBuildGatesSatisfied();
       const revCfg = resolveReviewerConfig(getSavedKey(), sharedModels);
@@ -1883,7 +1914,7 @@
           : flowState.lastReviewStatus === "fail"
             ? "要修正"
             : "独立検証";
-      gateReview.title = revCfg.modeLabel;
+      gateReview.title = `${revCfg.modeLabel} / 累計推定費用 $${flowState.usage.estimatedUsd.toFixed(2)} / 上限 $${flowState.budgetUsd.toFixed(2)}`;
       gateReview.className = "gate-chip" + (reviewValid ? " pass" : flowState.lastReviewStatus === "fail" || flowState.reviewRunning ? " warn" : "");
 
       if (flowState.reviewRunning) {
@@ -1908,8 +1939,8 @@
       if (idx >= 2 && !isRequirementsGateValid()) {
         return { allowedStage: "requirements", blockedReason: "最新仕様に対する利用者本人承認（「✅ この要件で承認して次へ進む」）が未完了のため、探索以降へ進めません。" };
       }
-      if (idx >= 4 && !isExplorationEvidenceValid(flowState.explorationEvidence)) {
-        return { allowedStage: "explore", blockedReason: "実在する外部装備・OSSの探索証跡（GitHub API実検索、または標準機能のみ対象外の確認）が未完了のため、計画・構築へ進めません。" };
+      if (idx >= 4 && !isCurrentExplorationValid()) {
+        return { allowedStage: "explore", blockedReason: "最新仕様に紐付いた実在外部装備・OSSの探索証跡（GitHub API実検索、または標準機能のみ対象外の確認）が未完了のため、計画・構築へ進めません。" };
       }
       if (idx >= 5 && generatedFiles.size === 0) {
         return { allowedStage: "build", blockedReason: "成果物ファイル（[FILE:...]）がまだ1件も受理されていないため、レビューへ進めません。" };
@@ -1927,40 +1958,71 @@
     }
 
     async function downloadProjectZip() {
+      const snapEpoch = sessionEpoch;
+      const snapProjectId = flowState.projectId;
+      const snapSpecVersion = flowState.specVersion;
+      const snapExpectedDigest = flowState.reviewedDigest;
+      const snapExpectedZipSha = flowState.reviewedZipSha256;
+
       if (!isRequirementsGateValid()) {
         addMsg("ai", "🔒 最新仕様の利用者本人承認が完了していないため、ZIP 出力はロックされています。");
         return;
       }
-      if (!isExplorationEvidenceValid(flowState.explorationEvidence)) {
-        addMsg("ai", "🔒 実在OSS・外部装備の探索証跡が確認されていないため、ZIP 出力はロックされています。");
+      if (!isCurrentExplorationValid()) {
+        addMsg("ai", "🔒 最新仕様に紐付いた実在OSS・外部装備の探索証跡が確認されていないため、ZIP 出力はロックされています。");
         return;
       }
       if (generatedFiles.size === 0 || flowState.reviewRunning) {
         addMsg("ai", "🔒 出力対象の検査済みファイルがありません。");
         return;
       }
-      const liveDigest = await refreshFilesDigest();
-      if (!flowState.reviewPassed || !flowState.reviewedDigest || liveDigest !== flowState.reviewedDigest) {
-        flowState.reviewPassed = false;
-        flowState.reviewedDigest = "";
-        flowState.reviewedZipSha256 = "";
-        updateMachineBar();
-        saveSessionState();
-        addMsg("ai", "🔒 レビュー完了時とファイル内容（SHA-256）が一致しないか未検査のため、ZIP 出力をロックしました。「🔍 独立レビュー」を実行してください。");
+      if (!flowState.reviewPassed || !snapExpectedDigest || !snapExpectedZipSha) {
+        addMsg("ai", "🔒 独立レビュー完了時のSHA-256ハッシュが確定していないため、ZIP 出力をロックしました。「🔍 独立レビュー」を実行してください。");
         return;
       }
 
-      // R3-05: Build ZIP strictly from the exact inspected generatedFiles (zero post-review uninspected additions)
+      const liveDigest = await refreshFilesDigest();
+      if (
+        snapEpoch !== sessionEpoch ||
+        snapProjectId !== flowState.projectId ||
+        snapSpecVersion !== flowState.specVersion ||
+        !flowState.reviewPassed ||
+        !flowState.reviewedDigest ||
+        !flowState.reviewedZipSha256 ||
+        liveDigest !== snapExpectedDigest ||
+        flowState.reviewedDigest !== snapExpectedDigest
+      ) {
+        if (snapEpoch === sessionEpoch && snapProjectId === flowState.projectId) {
+          flowState.reviewPassed = false;
+          flowState.reviewedDigest = "";
+          flowState.reviewedZipSha256 = "";
+          updateMachineBar();
+          saveSessionState();
+          addMsg("ai", "🔒 レビュー完了時とファイル内容（SHA-256）または案件状態が一致しないため、ZIP 出力を遮断しました。「🔍 独立レビュー」を再実行してください。");
+        }
+        return;
+      }
+
+      // R3-05 / R4-07: Build ZIP strictly from the exact inspected generatedFiles & re-verify project/spec/hash AFTER async SHA-256
       const entries = getSortedDeliverableEntries(generatedFiles);
       const zipBytes = buildStandardZipBytes(entries);
       const zipSha256 = await sha256Hex(zipBytes);
-      if (flowState.reviewedZipSha256 && zipSha256 !== flowState.reviewedZipSha256) {
-        flowState.reviewPassed = false;
-        flowState.reviewedDigest = "";
-        flowState.reviewedZipSha256 = "";
-        updateMachineBar();
-        saveSessionState();
-        addMsg("ai", "🔒 最終ZIPバイナリのSHA-256照合で不一致を検知したため、出力を遮断しました。再度「🔍 独立レビュー」を実行してください。");
+      if (
+        snapEpoch !== sessionEpoch ||
+        snapProjectId !== flowState.projectId ||
+        snapSpecVersion !== flowState.specVersion ||
+        !flowState.reviewedZipSha256 ||
+        flowState.reviewedZipSha256 !== snapExpectedZipSha ||
+        zipSha256 !== snapExpectedZipSha
+      ) {
+        if (snapEpoch === sessionEpoch && snapProjectId === flowState.projectId) {
+          flowState.reviewPassed = false;
+          flowState.reviewedDigest = "";
+          flowState.reviewedZipSha256 = "";
+          updateMachineBar();
+          saveSessionState();
+          addMsg("ai", "🔒 最終ZIPバイナリのSHA-256再照合または案件状態チェックで不一致を検知したため、出力を遮断しました。再度「🔍 独立レビュー」を実行してください。");
+        }
         return;
       }
 
@@ -1975,7 +2037,7 @@
       setTimeout(() => URL.revokeObjectURL(url), 4000);
       addMsg(
         "ai",
-        `📦 納品ZIP（linq-deliverable.zip / 全${entries.length}件すべて検査済み）を出力しました。\n・ZIP SHA-256: ${zipSha256}`
+        `📦 制作物パッケージZIP（実機受入前 / linq-deliverable.zip / 全${entries.length}件すべて検査済み）を出力しました。\n・ZIP SHA-256: ${zipSha256}\n※ 導入先環境での実行テスト・受入確認を経て本納品完了となります。`
       );
     }
 
@@ -1984,6 +2046,7 @@
     let userCancelledReview = false;
 
     async function callStatelessAI(systemPrompt, userPrompt, revCfg, signal) {
+      ensureProjectBudgetAllowsCall();
       const { provider, baseUrl, model, key } = revCfg;
       if (!key) {
         throw new Error(
@@ -1996,6 +2059,9 @@
       if (provider !== "custom" && !doesApiKeyMatchProvider(provider, key, prefixes)) {
         throw new Error(`選択中のレビュアー接続先（${provider}）とAPIキーの形式が一致しないため、他社への誤送信を安全遮断しました。`);
       }
+
+      const inChars = String(systemPrompt || "").length + String(userPrompt || "").length;
+      let outText = "";
 
       if (provider === "claude") {
         const r = await fetch("https://api.anthropic.com/v1/messages", {
@@ -2016,10 +2082,8 @@
         });
         const d = await r.json();
         if (!r.ok) throw new Error((d.error && d.error.message) || `Claude HTTP ${r.status}`);
-        return (Array.isArray(d.content) ? d.content.filter((b) => b.type === "text").map((b) => b.text).join("") : "").trim();
-      }
-
-      if (provider === "openai" || provider === "custom") {
+        outText = (Array.isArray(d.content) ? d.content.filter((b) => b.type === "text").map((b) => b.text).join("") : "").trim();
+      } else if (provider === "openai" || provider === "custom") {
         const endpoint =
           provider === "custom"
             ? baseUrl || "https://openrouter.ai/api/v1/chat/completions"
@@ -2038,24 +2102,26 @@
         });
         const d = await r.json();
         if (!r.ok) throw new Error((d.error && d.error.message) || `API HTTP ${r.status}`);
-        return ((d.choices && d.choices[0] && d.choices[0].message && d.choices[0].message.content) || "").trim();
+        outText = ((d.choices && d.choices[0] && d.choices[0].message && d.choices[0].message.content) || "").trim();
+      } else {
+        const gemModel = encodeURIComponent(model);
+        const url = `https://generativelanguage.googleapis.com/v1beta/models/${gemModel}:generateContent`;
+        const r = await fetch(url, {
+          method: "POST",
+          signal,
+          headers: { "Content-Type": "application/json", "x-goog-api-key": key },
+          body: JSON.stringify({
+            system_instruction: { parts: [{ text: systemPrompt }] },
+            contents: [{ role: "user", parts: [{ text: userPrompt }] }],
+          }),
+        });
+        const d = await r.json();
+        if (!r.ok) throw new Error((d.error && d.error.message) || `Gemini HTTP ${r.status}`);
+        const parts = (d.candidates && d.candidates[0] && d.candidates[0].content && d.candidates[0].content.parts) || [];
+        outText = parts.map((p) => p.text || "").join("").trim();
       }
-
-      const gemModel = encodeURIComponent(model);
-      const url = `https://generativelanguage.googleapis.com/v1beta/models/${gemModel}:generateContent`;
-      const r = await fetch(url, {
-        method: "POST",
-        signal,
-        headers: { "Content-Type": "application/json", "x-goog-api-key": key },
-        body: JSON.stringify({
-          system_instruction: { parts: [{ text: systemPrompt }] },
-          contents: [{ role: "user", parts: [{ text: userPrompt }] }],
-        }),
-      });
-      const d = await r.json();
-      if (!r.ok) throw new Error((d.error && d.error.message) || `Gemini HTTP ${r.status}`);
-      const parts = (d.candidates && d.candidates[0] && d.candidates[0].content && d.candidates[0].content.parts) || [];
-      return parts.map((p) => p.text || "").join("").trim();
+      recordProjectUsage(provider, model, inChars, outText.length);
+      return outText;
     }
 
     async function runIndependentReview(autoFixDepth = 0, isRecursiveAutoFix = false) {
@@ -2148,9 +2214,10 @@
         );
         if (myEpoch !== sessionEpoch || myProjectId !== flowState.projectId) return;
 
-        const passed = /^\[REVIEW:PASS\]/i.test(reply.trim());
-        const cleanReport = reply.replace(/^\[REVIEW:(PASS|FAIL)\]\s*/i, "").trim();
-        flowState.lastReviewReport = cleanReport;
+        const verdict = evaluateReviewVerdict(reply);
+        const passed = verdict.passed;
+        const cleanReport = verdict.cleanReport || reply;
+        flowState.lastReviewReport = verdict.reason ? `【判定ガード】${verdict.reason}\n\n${cleanReport}` : cleanReport;
 
         if (passed) {
           const postDigest = await refreshFilesDigest();
@@ -2176,10 +2243,10 @@
           flowState.reviewRunning = false;
           updateMachineBar();
           saveSessionState();
-          setStage("done", `静的機械検査＋${revCfg.modeLabel}を通過しました（納品ZIP出力可能）`);
+          setStage("done", `静的機械検査＋${revCfg.modeLabel}を通過しました（制作物パッケージZIP出力可能・実機受入前）`);
           addMsg(
             "ai",
-            `✅ 静的機械検査（全${entries.length}件全文）＋${revCfg.modeLabel} 通過\n・ファイル群ダイジェスト: ${snapshotDigest}\n・最終ZIP SHA-256: ${finalZipSha256}\n\n${cleanReport}\n\n※ ブラウザ上での静的・AI検査のため、最終的な実行動作確認は導入先環境で行ってください。`
+            `✅ 静的機械検査（全${entries.length}件全文）＋${revCfg.modeLabel} 通過\n・ファイル群ダイジェスト: ${snapshotDigest}\n・最終ZIP SHA-256: ${finalZipSha256}\n\n${cleanReport}\n\n※ ブラウザ上での静的・AI検査のため、最終的な実行動作確認・受入確認は導入先環境で行ってください。`
           );
           const dlWrap = document.createElement("div");
           dlWrap.style.marginTop = "4px";
@@ -2188,7 +2255,7 @@
           dlBtn.className = "m-btn ready";
           dlBtn.style.padding = "8px 14px";
           dlBtn.style.fontSize = "12px";
-          dlBtn.textContent = "📦 完成ZIPをダウンロード（linq-deliverable.zip）";
+          dlBtn.textContent = "📦 制作物パッケージZIP（実機受入前）をダウンロード";
           dlBtn.addEventListener("click", () => downloadProjectZip());
           dlWrap.appendChild(dlBtn);
           document.getElementById("chatLog").appendChild(dlWrap);
@@ -2535,6 +2602,14 @@
         .join("");
       const combinedText = (text || "添付ファイルの内容を確認してください。") + textBlocks;
       const recent = getCompactHistory();
+      ensureProjectBudgetAllowsCall();
+      const approxInChars = String(sysPrompt || "").length + combinedText.length + recent.reduce((s, t) => s + String(t.text || "").length, 0);
+      const usedModel = model || defaults[provider] || "";
+      const finishTurn = (replyText) => {
+        const clean = String(replyText || "").trim();
+        recordProjectUsage(provider, usedModel, approxInChars, clean.length);
+        return clean;
+      };
 
       try {
         if (provider === "claude") {
@@ -2611,7 +2686,7 @@
                     } catch (_) {}
                   }
                 }
-                if (full.trim()) return full.trim();
+                if (full.trim()) return finishTurn(full);
               }
             } catch (e) {
               if (e && e.name === "AbortError") throw e;
@@ -2626,7 +2701,7 @@
           });
           const d = await r.json();
           if (!r.ok) throw new Error((d.error && d.error.message) || `Claude HTTP ${r.status}`);
-          return (Array.isArray(d.content) ? d.content.filter((b) => b.type === "text").map((b) => b.text).join("") : "").trim();
+          return finishTurn(Array.isArray(d.content) ? d.content.filter((b) => b.type === "text").map((b) => b.text).join("") : "");
         }
 
         if (provider === "openai" || provider === "custom") {
@@ -2659,7 +2734,7 @@
           });
           const d = await r.json();
           if (!r.ok) throw new Error((d.error && d.error.message) || `API HTTP ${r.status}`);
-          return ((d.choices && d.choices[0] && d.choices[0].message && d.choices[0].message.content) || "").trim();
+          return finishTurn((d.choices && d.choices[0] && d.choices[0].message && d.choices[0].message.content) || "");
         }
 
         const contents = recent.map((t) => ({
@@ -2728,7 +2803,7 @@
                   } catch (_) {}
                 }
               }
-              if (full.trim()) return full.trim();
+              if (full.trim()) return finishTurn(full);
             }
           } catch (e) {
             if (e && e.name === "AbortError") throw e;
@@ -2754,7 +2829,7 @@
         const d = await r.json();
         if (!r.ok) throw new Error((d.error && d.error.message) || `Gemini HTTP ${r.status}`);
         const parts = (d.candidates && d.candidates[0] && d.candidates[0].content && d.candidates[0].content.parts) || [];
-        return parts.map((p) => p.text || "").join("").trim();
+        return finishTurn(parts.map((p) => p.text || "").join(""));
       } finally {
         if (idleTimer) clearTimeout(idleTimer);
         activeAbortController = null;
@@ -2789,6 +2864,8 @@
         mode: "github_api",
         query: searchQuery,
         verifiedAt: new Date().toISOString(),
+        specHash: flowState.requirementsHash,
+        specVersion: flowState.approvedSpecVersion,
         repos,
       };
       syncDiscoveryMirror();
@@ -2804,7 +2881,7 @@
         .join("\n");
       updateMachineBar();
       saveSessionState();
-      addMsg("ai", `🔍 GitHub 実検索証跡を記録しました（${searchQuery}）\n${summary}`, "実在リポジトリの調査証跡で探索ゲートが通過しました");
+      addMsg("ai", `🔍 GitHub 実検索証跡を記録しました（${searchQuery}）\n${summary}`, "最新仕様に紐付いた実在リポジトリの調査証跡で探索ゲートが通過しました");
     }
 
     function disableStaleApproveButtons() {
@@ -2818,10 +2895,12 @@
     }
 
     function renderStandardOnlyAttestationButton() {
-      if (!isRequirementsGateValid() || isExplorationEvidenceValid(flowState.explorationEvidence)) return;
+      if (!isRequirementsGateValid() || isCurrentExplorationValid()) return;
       if (document.querySelector(".std-only-btn:not(:disabled)")) return;
       const exEpoch = sessionEpoch;
       const exProjectId = flowState.projectId;
+      const exSpecHash = flowState.requirementsHash;
+      const exSpecVersion = flowState.approvedSpecVersion;
       const exWrap = document.createElement("div");
       exWrap.style.marginTop = "4px";
       const exBtn = document.createElement("button");
@@ -2831,11 +2910,13 @@
       exBtn.style.fontSize = "11.5px";
       exBtn.textContent = "✓ 既存標準・既存SaaSのみ採用（新規外部OSSなし）として本人確認";
       exBtn.addEventListener("click", () => {
-        if (exEpoch !== sessionEpoch || exProjectId !== flowState.projectId) return;
+        if (exEpoch !== sessionEpoch || exProjectId !== flowState.projectId || exSpecHash !== flowState.requirementsHash) return;
         flowState.explorationEvidence = {
           verified: true,
           mode: "standard_only_confirmed",
           verifiedAt: new Date().toISOString(),
+          specHash: exSpecHash,
+          specVersion: exSpecVersion,
           reason: "既存標準機能・既存SaaSのみ採用のため外部OSS新規追加なし（利用者本人確認済み）",
         };
         exBtn.disabled = true;
@@ -2855,6 +2936,7 @@
       flowState.requirementsApprovedAt = "";
       flowState.requirementsText = "";
       flowState.requirementsHash = "";
+      flowState.explorationEvidence = null;
       flowState.reviewPassed = false;
       flowState.reviewedDigest = "";
       flowState.reviewedZipSha256 = "";
@@ -3423,6 +3505,7 @@
       flowState.lastReviewReport = "";
       flowState.lastReviewModeLabel = "";
       flowState.lastReviewStatus = "idle";
+      flowState.usage = { turns: 0, inputTokens: 0, outputTokens: 0, estimatedUsd: 0 };
       syncDiscoveryMirror();
 
       document.getElementById("chatLog").innerHTML = "";
@@ -3471,6 +3554,8 @@
     refreshKeyBadge();
 
     function requestDriveToken(promptMode = "") {
+      const reqEpoch = sessionEpoch;
+      const reqProjectId = flowState.projectId;
       return new Promise((resolve, reject) => {
         const { gdriveClientId } = getSavedKey();
         if (!gdriveClientId) { reject(new Error("NO_CLIENT_ID")); return; }
@@ -3483,6 +3568,18 @@
           client_id: gdriveClientId,
           scope: "https://www.googleapis.com/auth/drive.readonly",
           callback: (resp) => {
+            // R4-06: Reject & immediately revoke any OAuth token returning after project reset / epoch advance
+            if (reqEpoch !== sessionEpoch || reqProjectId !== flowState.projectId) {
+              if (resp && resp.access_token) {
+                try {
+                  if (window.google && google.accounts && google.accounts.oauth2 && typeof google.accounts.oauth2.revoke === "function") {
+                    google.accounts.oauth2.revoke(resp.access_token, () => {});
+                  }
+                } catch (_) {}
+              }
+              reject(new Error("案件が切り替わったため旧案件のGoogle認証トークンを安全破棄しました。"));
+              return;
+            }
             if (resp && resp.access_token) {
               driveAccessToken = resp.access_token;
               btnDrive.classList.add("connected");
@@ -3767,7 +3864,7 @@
       btn.addEventListener("click", () => {
         clearDemoTimers();
         const st = btn.dataset.stage;
-        if (!isExplorationEvidenceValid(flowState.explorationEvidence)) {
+        if (!isCurrentExplorationValid()) {
           currentPartsData = { oss: [], skill: [], lib: [], mcp: [] };
           rebuildPartModules(currentPartsData);
         }
@@ -3801,7 +3898,7 @@
             currentPartsData = JSON.parse(JSON.stringify(DEFAULT_PARTS));
             rebuildPartModules(currentPartsData);
           }
-          if (idx === schedule.length - 1 && !isExplorationEvidenceValid(flowState.explorationEvidence)) {
+          if (idx === schedule.length - 1 && !isCurrentExplorationValid()) {
             currentPartsData = { oss: [], skill: [], lib: [], mcp: [] };
             rebuildPartModules(currentPartsData);
           }
@@ -3833,6 +3930,13 @@
             reviewedZipSha256: flowState.reviewedZipSha256 || "",
             lastReviewReport: String(flowState.lastReviewReport || "").slice(0, 4000),
             lastReviewStatus: flowState.lastReviewStatus === "running" ? "idle" : flowState.lastReviewStatus,
+            usage: {
+              turns: Number(flowState.usage.turns) || 0,
+              inputTokens: Number(flowState.usage.inputTokens) || 0,
+              outputTokens: Number(flowState.usage.outputTokens) || 0,
+              estimatedUsd: Number(flowState.usage.estimatedUsd) || 0,
+            },
+            budgetUsd: Number(flowState.budgetUsd) || 3.0,
           },
           filesCount: generatedFiles.size,
           files: [...generatedFiles.entries()],
@@ -3872,6 +3976,15 @@
         if (s.flowState) {
           flowState.projectId = String(s.flowState.projectId || createProjectId());
           flowState.specVersion = Number(s.flowState.specVersion) || 1;
+          const u = s.flowState.usage && typeof s.flowState.usage === "object" ? s.flowState.usage : {};
+          flowState.usage = {
+            turns: Math.max(0, Number(u.turns) || 0),
+            inputTokens: Math.max(0, Number(u.inputTokens) || 0),
+            outputTokens: Math.max(0, Number(u.outputTokens) || 0),
+            estimatedUsd: Math.max(0, Number(u.estimatedUsd) || 0),
+          };
+          const bUsd = Number(s.flowState.budgetUsd);
+          flowState.budgetUsd = Number.isFinite(bUsd) && bUsd > 0 ? bUsd : 3.0;
           const savedReqText = String(s.flowState.requirementsText || "");
           const savedReqHash = String(s.flowState.requirementsHash || "");
           const computedReqHash = savedReqText ? await sha256Hex(savedReqText) : "";
@@ -3889,7 +4002,11 @@
           flowState.requirementsText = reqValid ? savedReqText : "";
           flowState.requirementsHash = reqValid ? savedReqHash : "";
 
-          flowState.explorationEvidence = isExplorationEvidenceValid(s.flowState.explorationEvidence)
+          flowState.explorationEvidence = isExplorationEvidenceValid(
+            s.flowState.explorationEvidence,
+            flowState.requirementsHash,
+            flowState.approvedSpecVersion
+          )
             ? s.flowState.explorationEvidence
             : null;
           syncDiscoveryMirror();
@@ -3930,7 +4047,7 @@
           dlBtn.className = "m-btn ready";
           dlBtn.style.padding = "8px 14px";
           dlBtn.style.fontSize = "12px";
-          dlBtn.textContent = "📦 完成ZIPをダウンロード（linq-deliverable.zip）";
+          dlBtn.textContent = "📦 制作物パッケージZIP（実機受入前）をダウンロード";
           dlBtn.addEventListener("click", () => downloadProjectZip());
           document.getElementById("chatLog").appendChild(dlBtn);
         }

@@ -1,6 +1,6 @@
 {
-  "builtAt": "2026-12-08T11:51:00.622221+00:00",
-  "sourceHash": "9a25b7397211794ac0a9b90f3ac904aca792403f5304298feccdbace27282dd1",
+  "builtAt": "2026-12-08T13:56:35.398582+00:00",
+  "sourceHash": "1792f03a6ccad2cd5f852ec932ec3c805cb9af3196a1225470398617974a7cca",
   "loadedFiles": [
     "AGENTS.md",
     "CONTEXT.md",
@@ -145,47 +145,47 @@
     "secrets": {
       "patterns": [
         {
-          "regex": "sk-ant-[A-Za-z0-9_-]{20,}",
+          "regex": "(?<![A-Za-z0-9])sk-ant-[A-Za-z0-9_-]{20,}",
           "label": "Anthropic APIキー形式"
         },
         {
-          "regex": "sk-proj-[A-Za-z0-9_-]{20,}",
+          "regex": "(?<![A-Za-z0-9])sk-proj-[A-Za-z0-9_-]{20,}",
           "label": "OpenAI Project APIキー形式"
         },
         {
-          "regex": "sk-[A-Za-z0-9_-]{20,}",
+          "regex": "(?<![A-Za-z0-9])sk-[A-Za-z0-9_-]{20,}",
           "label": "OpenAI等のシークレットキー形式"
         },
         {
-          "regex": "sk_live_[A-Za-z0-9]{16,}",
+          "regex": "(?<![A-Za-z0-9])sk_live_[A-Za-z0-9]{16,}",
           "label": "決済本番シークレットキー形式"
         },
         {
-          "regex": "rk_live_[A-Za-z0-9]{16,}",
+          "regex": "(?<![A-Za-z0-9])rk_live_[A-Za-z0-9]{16,}",
           "label": "決済制限付きキー形式"
         },
         {
-          "regex": "AKIA[0-9A-Z]{16}",
+          "regex": "(?<![A-Za-z0-9])AKIA[0-9A-Z]{16}",
           "label": "AWSアクセスキーID形式"
         },
         {
-          "regex": "gh[pous]_[A-Za-z0-9]{30,}",
+          "regex": "(?<![A-Za-z0-9])gh[pous]_[A-Za-z0-9]{30,}",
           "label": "GitHubトークン形式"
         },
         {
-          "regex": "github_pat_[A-Za-z0-9_]{20,}",
+          "regex": "(?<![A-Za-z0-9])github_pat_[A-Za-z0-9_]{20,}",
           "label": "GitHub Fine-grained PAT形式"
         },
         {
-          "regex": "AIza[0-9A-Za-z\\-_]{35}",
+          "regex": "(?<![A-Za-z0-9])AIza[0-9A-Za-z\\-_]{35}",
           "label": "Google APIキー形式"
         },
         {
-          "regex": "GOCSPX-[0-9A-Za-z\\-_]{20,}",
+          "regex": "(?<![A-Za-z0-9])GOCSPX-[0-9A-Za-z\\-_]{20,}",
           "label": "Google OAuthクライアントシークレット形式"
         },
         {
-          "regex": "xox[baprs]-[0-9A-Za-z-]{10,}",
+          "regex": "(?<![A-Za-z0-9])xox[baprs]-[0-9A-Za-z-]{10,}",
           "label": "Slackトークン形式"
         },
         {

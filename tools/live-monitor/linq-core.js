@@ -56,30 +56,36 @@ export async function computeFilesDigestSha256(filesMap) {
 }
 
 /**
- * R3-03: Validate requirements text BEFORE allowing human approval button to lock requirements.
+ * R3-03 / R4-03: Validate requirements text across ALL 10 mandatory confirmation slots BEFORE locking requirements.
+ * Zero missing slots allowed (strict Fail-Closed parity with Python flow_gate.py).
  */
 export function validateRequirementsCandidate(rawText) {
   const text = String(rawText ?? "").trim();
   const errors = [];
-  if (text.length < 60) {
-    errors.push("要件本文が空、または短すぎます（確定条件を整理してから承認してください）。");
+  if (text.length < 80) {
+    errors.push("要件本文が空、または短すぎます（確定条件10枠を整理してから承認してください）。");
   }
-  const unresolvedRe = /<未記入>|\[未確定\]|(?<!解消・)未確定事項あり|\bTODO\b|\bTBD\b|未聴取|確認待ち/;
+  const unresolvedRe = /<未記入>|\[未確定\]|(?<!解消・)未確定事項あり|\bTODO\b|\bTBD\b|未聴取|確認待ち|AI推測|AI推定/;
   if (unresolvedRe.test(text)) {
-    errors.push("要件本文に未確定・未記入の項目（<未記入> / [未確定] / TODO 等）が残っています。");
+    errors.push("要件本文に未確定・未記入・推測表現（<未記入> / [未確定] / TODO / AI推測 等）が残っています。");
   }
-  const dimensions = [
-    { name: "使う人・対象", re: /使う人|利用者|人数|担当|先生|社員|顧客|対象|決裁/ },
-    { name: "環境・OS・AI有無", re: /Windows|Mac|スマホ|ブラウザ|PC|端末|OS|Claude|Cursor|Codex|ChatGPT|Gemini|AI|GAS|HTML|SaaS/i },
-    { name: "範囲・ゴール・完了条件", re: /目的|ゴール|範囲|完了|機能|できること|出力|手順|導入/ },
-    { name: "費用・予算条件", re: /費用|円|無料|予算|月額|コスト|プラン|課金/ },
-    { name: "安全・禁止・確認境界", re: /安全|禁止|確認|削除|送信|機密|個人情報|読み取り専用|保護|上書き/ },
+  const slots = [
+    { name: "1. 使う人・人数・決裁者", re: /(?:使う人|利用者|人数|担当|先生|社員|顧客|決裁者|代表|オーナー)/ },
+    { name: "2. 端末・OS", re: /(?:Windows|macOS|Mac|Linux|iPhone|Android|スマホ|PC|端末|OS)/i },
+    { name: "3. 既存ツール・連携可否", re: /(?:既存ツール|Google|Drive|Excel|スプレッドシート|Slack|LINE|メール|CSV|連携|乗り換え|単体|SaaS)/i },
+    { name: "4. AI利用の有無", re: /(?:Claude|Cursor|Codex|ChatGPT|Gemini|AI利用|AI未導入|AI不使用|ブラウザAI|API|LLM)/i },
+    { name: "5. 導入・権限の制約", re: /(?:導入|権限|管理者|インストール|制約|社内規定|制限なし|ブラウザのみ|ローカル実行)/ },
+    { name: "6. データ・機密・実物見本", re: /(?:データ|機密|個人情報|見本|サンプル|実物|資料|ファイル|テキスト|匿名)/ },
+    { name: "7. 頻度・処理量・正確さ基準", re: /(?:頻度|毎日|毎週|毎月|件|回|処理量|正確|精度|誤差|1円|チェック)/ },
+    { name: "8. 費用上限・予算条件", re: /(?:費用|円|無料|予算|月額|コスト|プラン|課金|上限|\$)/ },
+    { name: "9. 目的・範囲・完了条件", re: /(?:目的|ゴール|対象範囲|範囲|完了条件|できること|出力|成果物)/ },
+    { name: "10. 安全・禁止・確認境界", re: /(?:安全|禁止|事前確認|削除|外部送信|読み取り専用|保護|上書き|非破壊|ロールバック)/ },
   ];
-  const missing = dimensions.filter((d) => !d.re.test(text)).map((d) => d.name);
-  if (missing.length > 1) {
-    errors.push(`確定条件の必須観点（${missing.join("・")}）が本文に不足しています。`);
+  const missing = slots.filter((s) => !s.re.test(text)).map((s) => s.name);
+  if (missing.length > 0) {
+    errors.push(`確定条件10枠のうち不足している枠があります（${missing.join("、")}）。全10枠を確定させてから承認してください。`);
   }
-  return { ok: errors.length === 0, errors };
+  return { ok: errors.length === 0, errors, missing };
 }
 
 const REQ_MODIFICATION_INTENT_RE =
@@ -99,10 +105,14 @@ export function isRequirementChangeMessage(userText, currentStage = "", requirem
 }
 
 /**
- * R3-01: Verify genuine external equipment / OSS exploration evidence (AI [PARTS:] alone NEVER passes).
+ * R3-01 / R4-04: Verify genuine external equipment / OSS exploration evidence bound to the CURRENT approved spec.
  */
-export function isExplorationEvidenceValid(evidence) {
+export function isExplorationEvidenceValid(evidence, expectedSpecHash = "", expectedSpecVersion = null) {
   if (!evidence || typeof evidence !== "object" || !evidence.verified) return false;
+  if (expectedSpecHash && evidence.specHash !== expectedSpecHash) return false;
+  if (expectedSpecVersion !== null && expectedSpecVersion !== undefined && evidence.specVersion !== expectedSpecVersion) {
+    return false;
+  }
   if (evidence.mode === "github_api") {
     return (
       typeof evidence.query === "string" &&
@@ -110,7 +120,8 @@ export function isExplorationEvidenceValid(evidence) {
       typeof evidence.verifiedAt === "string" &&
       evidence.verifiedAt.length > 0 &&
       Array.isArray(evidence.repos) &&
-      evidence.repos.length > 0
+      evidence.repos.length > 0 &&
+      evidence.repos.some((r) => r && r.keep !== false)
     );
   }
   if (evidence.mode === "standard_only_confirmed") {
@@ -124,12 +135,75 @@ export function isExplorationEvidenceValid(evidence) {
   return false;
 }
 
+const REVIEW_ZERO_NEGATION_RE =
+  /(?:重大(?:な)?欠陥|致命的(?:な)?(?:欠陥|違反)|違反|不合格|修正必須|問題)(?:[:：]|は|が)?\s*(?:0\s*件|0(?![0-9])|なし|ありません|ゼロ|検出されません|見つかりません)/g;
+const REVIEW_CONTRADICTION_RE =
+  /\[REVIEW:FAIL\]|条件付き合格|合格見込み|仮合格|本番投入不可|重大(?:な)?欠陥|致命的(?:な)?(?:欠陥|違反)|修正必須|要再修正|(?:全体|総合|最終|結論|判定)(?:として|は|：|:|\s)*[^\n。]*?不合格|不合格(?:です|でした|とする|と判定)/i;
+
+/**
+ * R4-05: Strict AI review verdict evaluation — first line must be exact `[REVIEW:PASS]` with zero caveats or contradicting failure prose.
+ */
+export function evaluateReviewVerdict(reply) {
+  const raw = String(reply ?? "").trim();
+  if (!raw) return { passed: false, reason: "レビュー応答が空です", cleanReport: "" };
+  const lines = raw.split(/\r?\n/);
+  const firstLine = lines[0].trim();
+  const restBody = lines.slice(1).join("\n").trim();
+
+  if (!/^\[REVIEW:PASS\]$/i.test(firstLine)) {
+    const clean = raw.replace(/^\[REVIEW:(?:PASS|FAIL)\][^\n]*\n?/i, "").trim();
+    return {
+      passed: false,
+      reason: "1行目が単独の `[REVIEW:PASS]` ではありません（括弧打ち消しまたは FAIL 判定）",
+      cleanReport: clean || raw,
+    };
+  }
+  const sanitizedBody = restBody.replace(REVIEW_ZERO_NEGATION_RE, "");
+  if (REVIEW_CONTRADICTION_RE.test(sanitizedBody)) {
+    return {
+      passed: false,
+      reason: "1行目は PASS ですが本文に重大欠陥・不合格・修正必須等の矛盾記述が検出されたため安全側で不合格としました",
+      cleanReport: restBody,
+    };
+  }
+  return { passed: true, reason: "", cleanReport: restBody };
+}
+
+/**
+ * P2: Estimate per-turn cost and enforce project-level budget cap across chat, review, and auto-fix turns.
+ */
+export function estimateTurnCostUsd(provider, model, inputChars, outputChars) {
+  const inTokens = Math.max(0, Math.ceil(Number(inputChars || 0) / 3));
+  const outTokens = Math.max(0, Math.ceil(Number(outputChars || 0) / 3));
+  const m = String(model || "").toLowerCase();
+  const isTopTier = /opus|astra|carbon|pro/.test(m);
+  const inRatePerM = isTopTier ? 12.0 : provider === "gemini" ? 1.5 : 3.0;
+  const outRatePerM = isTopTier ? 45.0 : provider === "gemini" ? 6.0 : 15.0;
+  const costUsd = (inTokens / 1_000_000) * inRatePerM + (outTokens / 1_000_000) * outRatePerM;
+  return { inTokens, outTokens, costUsd };
+}
+
+export function checkProjectBudget(usageState, budgetUsd = 3.0) {
+  const cap = Number(budgetUsd);
+  const spent = Number((usageState && usageState.estimatedUsd) || 0);
+  if (!Number.isFinite(cap) || cap <= 0) {
+    return { allowed: true, spentUsd: spent, budgetUsd: 0, ratio: 0 };
+  }
+  return {
+    allowed: spent < cap,
+    spentUsd: spent,
+    budgetUsd: cap,
+    ratio: spent / cap,
+  };
+}
+
 /**
  * R3-05: Finalize exact deliverable file map BEFORE review so inspected files == packaged ZIP 100%.
  */
 export function ensureDeliverableReadme(filesMap) {
   if (!filesMap || filesMap.size === 0) return filesMap;
-  if (!filesMap.has("README.md")) {
+  const hasReadme = [...filesMap.keys()].some((k) => String(k).toLowerCase() === "readme.md");
+  if (!hasReadme) {
     const list = [...filesMap.keys()].sort().map((p) => `- \`${p}\``).join("\n");
     filesMap.set(
       "README.md",
@@ -139,16 +213,28 @@ export function ensureDeliverableReadme(filesMap) {
   return filesMap;
 }
 
+const WINDOWS_RESERVED_NAME_RE = /^(?:CON|PRN|AUX|NUL|COM[1-9]|LPT[1-9])(?:\.|$)/i;
+
+/**
+ * R4-09: Cross-OS safe relative path sanitizer (blocks traversal, drive letters, UNC, NUL, Windows reserved names, trailing dot/space).
+ */
 export function sanitizeFilePath(rawPath) {
   const raw = String(rawPath ?? "").replace(/\\/g, "/").trim();
   if (!raw || raw.includes("\0")) return "";
+  if (/^[A-Za-z]:/.test(raw) || raw.startsWith("//")) return "";
   const segs = raw.replace(/^\/+/, "").split("/");
-  if (segs.some((s) => s === "..")) return "";
-  return segs.filter((s) => s && s !== ".").join("/");
+  const clean = [];
+  for (const s of segs) {
+    if (!s || s === ".") continue;
+    if (s === "..") return "";
+    if (WINDOWS_RESERVED_NAME_RE.test(s) || /[.\s]$/.test(s)) return "";
+    clean.push(s);
+  }
+  return clean.join("/");
 }
 
 /**
- * Mechanical static & structural cushion checks using shared secret patterns + CSP-safe syntax validators.
+ * Mechanical static & structural cushion checks using shared secret patterns + cross-OS path checks + CSP-safe lexical checks.
  */
 export function runMechanicalStaticChecks(filesMap, sharedSecrets) {
   const issues = [];
@@ -177,11 +263,35 @@ export function runMechanicalStaticChecks(filesMap, sharedSecrets) {
 
   const gplRe = /\b(?:AGPL|GPLv[23]|GNU General Public License)\b/i;
   const pyShellRe = /\bos\.(?:system|popen)\s*\(|\bshell\s*=\s*True\b/;
+  const seenLowerPaths = new Map();
 
   filesMap.forEach((content, path) => {
-    if (!path || path.includes("..") || path.startsWith("/") || path.includes("\\")) {
-      issues.push(`${path || "(空パス)"}: 危険なファイルパス（パストラバーサル）を検出`);
+    const rawPath = String(path ?? "");
+    const norm = rawPath.replace(/\\/g, "/");
+    if (
+      !rawPath ||
+      rawPath.includes("\0") ||
+      rawPath.includes("\\") ||
+      norm.startsWith("/") ||
+      /^[A-Za-z]:/.test(norm) ||
+      norm.split("/").includes("..")
+    ) {
+      issues.push(`${rawPath || "(空パス)"}: 危険なファイルパス（絶対パス・ドライブ指定・パストラバーサル）を検出`);
+    } else {
+      for (const seg of norm.split("/").filter(Boolean)) {
+        if (WINDOWS_RESERVED_NAME_RE.test(seg) || /[.\s]$/.test(seg)) {
+          issues.push(`${rawPath}: Windows 非互換パス（予約名または末尾ドット/空白）を検出`);
+          break;
+        }
+      }
+      const low = norm.toLowerCase();
+      if (seenLowerPaths.has(low) && seenLowerPaths.get(low) !== norm) {
+        issues.push(`${rawPath}: 大文字・小文字を区別しないOSで衝突するパスを検出 (${seenLowerPaths.get(low)})`);
+      } else {
+        seenLowerPaths.set(low, norm);
+      }
     }
+
     const text = String(content ?? "");
     if (!text.trim()) {
       issues.push(`${path}: ファイル内容が空です`);
@@ -227,7 +337,7 @@ export function runMechanicalStaticChecks(filesMap, sharedSecrets) {
     if (/\.(js|mjs|cjs)$/i.test(path)) {
       const balanceErr = checkBracketAndStringBalance(text, true);
       if (balanceErr) {
-        issues.push(`${path}: JS構文エラー (${balanceErr})`);
+        issues.push(`${path}: JS括弧・引用符の不整合 (${balanceErr})`);
       }
     }
 
@@ -240,7 +350,7 @@ export function runMechanicalStaticChecks(filesMap, sharedSecrets) {
       while ((sm = scriptRe.exec(text)) !== null) {
         const balanceErr = checkBracketAndStringBalance(sm[1], true);
         if (balanceErr) {
-          issues.push(`${path}: インライン <script> のJS構文エラー (${balanceErr})`);
+          issues.push(`${path}: インライン <script> のJS括弧・引用符の不整合 (${balanceErr})`);
         }
       }
     }
@@ -254,7 +364,7 @@ export function runMechanicalStaticChecks(filesMap, sharedSecrets) {
         issues.push(`${path}: 危険なシェル実行（os.system / os.popen / shell=True）を検出`);
       }
       const balanceErr = checkBracketAndStringBalance(text, false);
-      if (balanceErr) issues.push(`${path}: Python構文エラー（${balanceErr}）`);
+      if (balanceErr) issues.push(`${path}: Python括弧・引用符の不整合（${balanceErr}）`);
     }
   });
 

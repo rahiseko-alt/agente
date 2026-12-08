@@ -17,6 +17,7 @@ import os
 from pathlib import Path
 import re
 import shutil
+import signal
 import subprocess
 import threading
 from typing import Any
@@ -49,8 +50,38 @@ def _load_default_models() -> dict[str, str]:
 DEFAULT_MODELS = _load_default_models()
 
 
+def _terminate_process_tree(proc: subprocess.Popen[str]) -> bool:
+    """N4 / R4-08: 子プロセスおよび孫プロセス（プロセスグループ/ツリー全体）を OS 別に確実に停止する。"""
+    if proc.poll() is not None:
+        return True
+    try:
+        if os.name == "nt":
+            subprocess.run(
+                ["taskkill", "/T", "/F", "/PID", str(proc.pid)],
+                stdout=subprocess.DEVNULL,
+                stderr=subprocess.DEVNULL,
+                timeout=5,
+                check=False,
+            )
+        else:
+            pgid = os.getpgid(proc.pid)
+            os.killpg(pgid, signal.SIGTERM)
+            try:
+                proc.wait(timeout=2)
+            except subprocess.TimeoutExpired:
+                os.killpg(pgid, signal.SIGKILL)
+        proc.wait(timeout=2)
+    except Exception:
+        try:
+            proc.kill()
+            proc.wait(timeout=1)
+        except Exception:
+            pass
+    return proc.poll() is not None
+
+
 def cancel_active_turn() -> int:
-    """Terminate all active CLI subprocesses and invalidate in-flight turns (H-08 / R3-07)."""
+    """Terminate all active CLI process trees and invalidate in-flight turns (H-08 / R3-07 / N4 / R4-08)."""
     global _CANCEL_EPOCH
     with _PROC_LOCK:
         _CANCEL_EPOCH += 1
@@ -59,15 +90,8 @@ def cancel_active_turn() -> int:
     stopped = 0
     for proc in procs:
         if proc.poll() is None:
+            _terminate_process_tree(proc)
             stopped += 1
-            try:
-                proc.terminate()
-                proc.wait(timeout=2)
-            except Exception:
-                try:
-                    proc.kill()
-                except Exception:
-                    pass
     return stopped
 
 
@@ -106,16 +130,20 @@ def _format_prompt_with_history(message: str, history: list[dict[str, str]]) -> 
 def _call_cli(cmd: list[str], cwd: Path, stdin_text: str | None = None, expected_epoch: int | None = None) -> str:
     resolved = shutil.which(cmd[0]) or cmd[0]
     safe_cmd = [resolved, *cmd[1:]]
-    proc = subprocess.Popen(
-        safe_cmd,
-        stdin=subprocess.PIPE if stdin_text is not None else subprocess.DEVNULL,
-        stdout=subprocess.PIPE,
-        stderr=subprocess.PIPE,
-        cwd=str(cwd),
-        text=True,
-        encoding="utf-8",
-        errors="replace",
-    )
+    popen_kwargs: dict[str, Any] = {
+        "stdin": subprocess.PIPE if stdin_text is not None else subprocess.DEVNULL,
+        "stdout": subprocess.PIPE,
+        "stderr": subprocess.PIPE,
+        "cwd": str(cwd),
+        "text": True,
+        "encoding": "utf-8",
+        "errors": "replace",
+    }
+    if os.name == "nt":
+        popen_kwargs["creationflags"] = getattr(subprocess, "CREATE_NEW_PROCESS_GROUP", 0x00000200)
+    else:
+        popen_kwargs["start_new_session"] = True
+    proc = subprocess.Popen(safe_cmd, **popen_kwargs)
     cancelled_at_spawn = False
     with _PROC_LOCK:
         if expected_epoch is not None and _CANCEL_EPOCH != expected_epoch:
@@ -123,13 +151,13 @@ def _call_cli(cmd: list[str], cwd: Path, stdin_text: str | None = None, expected
         else:
             _ACTIVE_PROCS.add(proc)
     if cancelled_at_spawn:
-        proc.kill()
+        _terminate_process_tree(proc)
         proc.communicate()
         raise RuntimeError("CLI実行がキャンセルされました")
     try:
         stdout_s, stderr_s = proc.communicate(input=stdin_text, timeout=CLI_TIMEOUT_SECONDS)
     except subprocess.TimeoutExpired as exc:
-        proc.kill()
+        _terminate_process_tree(proc)
         proc.communicate()
         raise RuntimeError(f"CLI実行タイムアウト（{CLI_TIMEOUT_SECONDS}秒）") from exc
     finally:

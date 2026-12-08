@@ -28,7 +28,15 @@ import tempfile
 from pathlib import Path
 from typing import Any
 
-REPO_ROOT = Path(__file__).resolve().parents[3]
+def _find_repo_root() -> Path:
+    cur = Path(__file__).resolve().parent
+    for parent in (cur, *cur.parents):
+        if (parent / "docs" / "security" / "shared-config.json").is_file():
+            return parent
+    return Path(__file__).resolve().parents[3]
+
+
+REPO_ROOT = _find_repo_root()
 DEFAULT_LESSONS_DIR = REPO_ROOT / "docs" / "lessons"
 DEFAULT_DB_PATH = REPO_ROOT / ".local" / "lessons.sqlite"
 DEFAULT_CONTEXT_PATH = REPO_ROOT / "CONTEXT.md"
@@ -42,17 +50,66 @@ from contextlib import contextmanager
 import time
 
 
+def emit(payload: dict[str, Any], exit_code: int = 0) -> None:
+    print(json.dumps(payload, ensure_ascii=False, indent=2))
+    sys.exit(exit_code)
+
+
 def _load_shared_secrets() -> tuple[list[tuple[re.Pattern[str], str]], re.Pattern[str], tuple[str, ...]]:
     cfg_path = REPO_ROOT / "docs" / "security" / "shared-config.json"
-    data = json.loads(cfg_path.read_text(encoding="utf-8"))
-    sec = data["secrets"]
-    patterns = [(re.compile(item["regex"]), item["label"]) for item in sec["patterns"]]
-    assign_re = re.compile(sec["assignRegex"], re.IGNORECASE)
-    hints = tuple(sec["placeholderHints"])
-    return patterns, assign_re, hints
+    if not cfg_path.is_file():
+        emit(
+            {
+                "ok": False,
+                "error": "missing_shared_config",
+                "detail": f"共通セキュリティ定義が見つかりません: {cfg_path}",
+            },
+            1,
+        )
+    try:
+        data = json.loads(cfg_path.read_text(encoding="utf-8"))
+        sec = data["secrets"]
+        patterns = [(re.compile(item["regex"]), item["label"]) for item in sec["patterns"]]
+        assign_re = re.compile(sec["assignRegex"], re.IGNORECASE)
+        hints = tuple(sec["placeholderHints"])
+        return patterns, assign_re, hints
+    except Exception as exc:
+        emit(
+            {
+                "ok": False,
+                "error": "invalid_shared_config",
+                "detail": f"共通セキュリティ定義の読み込みに失敗しました: {exc}",
+            },
+            1,
+        )
+        raise  # unreachable
 
 
 SECRET_PATTERNS, ASSIGN_SECRET_RE, PLACEHOLDER_HINTS = _load_shared_secrets()
+
+
+def _is_pid_alive(pid: int) -> bool:
+    """同一ホスト上で指定 PID のプロセスが稼働中か確認する（稼働中ならロックを絶対に奪わない）。"""
+    if pid <= 0:
+        return False
+    try:
+        os.kill(pid, 0)
+        return True
+    except ProcessLookupError:
+        return False
+    except PermissionError:
+        # 別ユーザー所有だがプロセス自体は確実に生存している
+        return True
+    except OSError:
+        return False
+
+
+def _read_lock_holder_pid(lock_path: Path) -> int | None:
+    try:
+        first_line = lock_path.read_text(encoding="ascii", errors="ignore").splitlines()[0].strip()
+        return int(first_line)
+    except (OSError, IndexError, ValueError):
+        return None
 
 
 @contextmanager
@@ -66,14 +123,16 @@ def lessons_write_lock(lessons_dir: Path, timeout_sec: float = 10.0):
     for _attempt in range(max_attempts):
         try:
             fd = os.open(str(lock_path), os.O_CREAT | os.O_EXCL | os.O_WRONLY, 0o600)
-            os.write(fd, f"{os.getpid()}\n".encode("ascii"))
+            os.write(fd, f"{os.getpid()}\n{int(time.time())}\n".encode("ascii"))
             break
         except FileExistsError:
-            # 古い孤立ロック（60秒超）は自動回収
+            # 60秒超のロックでも保持者PIDが生存中なら絶対に奪わない（終了済み孤立ロックのみ安全回収）
             try:
                 if time.time() - lock_path.stat().st_mtime > 60.0:
-                    lock_path.unlink(missing_ok=True)
-                    continue
+                    holder_pid = _read_lock_holder_pid(lock_path)
+                    if holder_pid is None or not _is_pid_alive(holder_pid):
+                        lock_path.unlink(missing_ok=True)
+                        continue
             except OSError:
                 pass
             if time.monotonic() >= deadline:
@@ -90,14 +149,10 @@ def lessons_write_lock(lessons_dir: Path, timeout_sec: float = 10.0):
             except OSError:
                 pass
         try:
-            lock_path.unlink(missing_ok=True)
+            if _read_lock_holder_pid(lock_path) == os.getpid():
+                lock_path.unlink(missing_ok=True)
         except OSError:
             pass
-
-
-def emit(payload: dict[str, Any], exit_code: int = 0) -> None:
-    print(json.dumps(payload, ensure_ascii=False, indent=2))
-    sys.exit(exit_code)
 
 
 def check_runtime_environment() -> None:

@@ -21,19 +21,29 @@ from html.parser import HTMLParser
 from pathlib import Path
 
 
+def _find_shared_config() -> Path | None:
+    cur = Path(__file__).resolve().parent
+    for parent in (cur, *cur.parents):
+        candidate = parent / "docs" / "security" / "shared-config.json"
+        if candidate.is_file():
+            return candidate
+    return None
+
+
 def _load_shared_secrets() -> tuple[list[tuple[re.Pattern[str], str]], re.Pattern[str], tuple[str, ...]]:
-    cfg_path = Path(__file__).resolve().parents[3] / "docs" / "security" / "shared-config.json"
-    if cfg_path.is_file():
+    cfg_path = _find_shared_config()
+    if cfg_path is not None and cfg_path.is_file():
         data = json.loads(cfg_path.read_text(encoding="utf-8"))
         sec = data["secrets"]
         patterns = [(re.compile(item["regex"]), item["label"]) for item in sec["patterns"]]
         assign_re = re.compile(sec["assignRegex"], re.IGNORECASE)
         hints = tuple(sec["placeholderHints"])
         return patterns, assign_re, hints
-    raise RuntimeError(f"共通セキュリティ定義が見つかりません: {cfg_path}")
+    raise RuntimeError("共通セキュリティ定義（docs/security/shared-config.json）が見つかりません。")
 
 
 SECRET_PATTERNS, ASSIGN_SECRET_RE, PLACEHOLDER_HINTS = _load_shared_secrets()
+WINDOWS_RESERVED_NAME_RE = re.compile(r"^(?:CON|PRN|AUX|NUL|COM[1-9]|LPT[1-9])(?:\.|$)", re.IGNORECASE)
 PY_DANGEROUS_SHELL_RE = re.compile(r"\bos\.(?:system|popen)\s*\(|\bshell\s*=\s*True\b")
 
 FORBIDDEN_PACKAGES = [
@@ -295,21 +305,36 @@ def verify_zip_archive(zip_path: Path, is_update_zip: bool, errors: list[str]) -
                 errors.append(f"{label}: 展開後または圧縮サイズが上限（100MB）を超えています（{total_uncompressed} bytes）")
                 return
             seen_pre: set[str] = set()
+            seen_lower: dict[str, str] = {}
             has_pre_err = False
             for n in names:
                 norm = n.replace("\\", "/")
-                if norm.startswith("/") or re.match(r"^[A-Za-z]:", norm) or ".." in norm.split("/"):
-                    errors.append(f"{label}: 危険なパス（絶対パスまたはパストラバーサル）が含まれています: {n}")
+                if "\x00" in norm or norm.startswith("/") or re.match(r"^[A-Za-z]:", norm) or ".." in norm.split("/"):
+                    errors.append(f"{label}: 危険なパス（絶対パス・ドライブ指定・パストラバーサル）が含まれています: {n}")
                     has_pre_err = True
+                for seg in [s for s in norm.split("/") if s]:
+                    if WINDOWS_RESERVED_NAME_RE.match(seg) or seg.endswith((".", " ")):
+                        errors.append(f"{label}: Windows 非互換パス（予約名または末尾ドット/空白）が含まれています: {n}")
+                        has_pre_err = True
+                        break
                 if norm in seen_pre:
                     errors.append(f"{label}: 重複エントリが含まれています: {n}")
                     has_pre_err = True
+                low_norm = norm.rstrip("/").lower()
+                if low_norm in seen_lower and seen_lower[low_norm] != norm.rstrip("/"):
+                    errors.append(
+                        f"{label}: 大文字・小文字を区別しないOS（Windows/macOS）で衝突するパスが含まれています: {seen_lower[low_norm]} <-> {n}"
+                    )
+                    has_pre_err = True
+                else:
+                    seen_lower[low_norm] = norm.rstrip("/")
                 seen_pre.add(norm)
             if has_pre_err:
                 return
 
             # Bypass Python ZipExtFile._left truncation by decompressing the raw compressed stream directly
             actual_total = 0
+            STREAM_OVERLAP_BYTES = 4096
             with zip_path.open("rb") as raw_fp:
                 for info in infos:
                     if info.flag_bits & 0x1:
@@ -342,14 +367,28 @@ def verify_zip_archive(zip_path: Path, is_update_zip: bool, errors: list[str]) -
                         continue
 
                     entry_chunks: list[bytes] = []
+                    stream_tail = b""
+                    stream_mode = False
+                    entry_errors_seen: set[str] = set()
                     entry_len = 0
                     crc = 0
                     is_binary = False
                     remaining_comp = info.compress_size
                     decomp = zlib.decompressobj(-15) if info.compress_type == zipfile.ZIP_DEFLATED else None
 
+                    def _scan_stream_window(window_bytes: bytes) -> None:
+                        text_win = window_bytes.decode("utf-8", errors="ignore")
+                        if not text_win:
+                            return
+                        tmp_errs: list[str] = []
+                        scan_text_content_safety(f"{label}:{info.filename}", text_win, tmp_errs)
+                        for e in tmp_errs:
+                            if e not in entry_errors_seen:
+                                entry_errors_seen.add(e)
+                                errors.append(e)
+
                     def _consume_out(data: bytes) -> bool:
-                        nonlocal actual_total, entry_len, crc, is_binary
+                        nonlocal actual_total, entry_len, crc, is_binary, stream_mode, stream_tail
                         if not data:
                             return True
                         actual_total += len(data)
@@ -361,9 +400,21 @@ def verify_zip_archive(zip_path: Path, is_update_zip: bool, errors: list[str]) -
                             return False
                         crc = zlib.crc32(data, crc)
                         if not is_binary:
-                            if b"\x00" in data or entry_len > 5 * 1024 * 1024:
+                            if b"\x00" in data:
                                 is_binary = True
                                 entry_chunks.clear()
+                                stream_tail = b""
+                            elif stream_mode:
+                                combined = stream_tail + data
+                                _scan_stream_window(combined)
+                                stream_tail = combined[-STREAM_OVERLAP_BYTES:]
+                            elif entry_len > 5 * 1024 * 1024:
+                                # R4-10: Switch to bounded-memory sliding-window text scan instead of skipping >5MB text files
+                                stream_mode = True
+                                buffered = b"".join(entry_chunks) + data
+                                entry_chunks.clear()
+                                _scan_stream_window(buffered)
+                                stream_tail = buffered[-STREAM_OVERLAP_BYTES:]
                             else:
                                 entry_chunks.append(data)
                         return True
@@ -407,7 +458,7 @@ def verify_zip_archive(zip_path: Path, is_update_zip: bool, errors: list[str]) -
                         errors.append(f"{label}: CRC-32 が一致しません（破損または改ざん検出: {info.filename}）")
                         return
 
-                    if not is_binary and entry_chunks:
+                    if not is_binary and not stream_mode and entry_chunks:
                         try:
                             text_body = b"".join(entry_chunks).decode("utf-8-sig")
                             scan_text_content_safety(f"{label}:{info.filename}", text_body, errors)

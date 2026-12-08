@@ -83,7 +83,7 @@ python3 skills/lessons-db/scripts/lessons_db.py get --id L-001 --layer 3
 # 新規登録（メイン会話のみ・匿名化＆事前確認後）
 python3 skills/lessons-db/scripts/lessons_db.py add \
   --id L-005 --slug short-name --title "見出し" --conclusion "一言結論" \
-  --summary "- 原因: ...\n- 対策: ..." --detail "- 経緯・再現条件: ..." --tags "tag1, tag2"
+  --summary $'- 原因: ...\n- 対策: ...' --detail "- 経緯・再現条件: ..." --tags "tag1, tag2"
 
 # 再発カウント +1（重複登録禁止・事前確認後）
 python3 skills/lessons-db/scripts/lessons_db.py bump --id L-001
