@@ -60,9 +60,10 @@ def lessons_write_lock(lessons_dir: Path, timeout_sec: float = 10.0):
     """OS非依存（Windows/macOS/Linux対応）の排他ロック（並行更新によるカウント消失・破損を防止）。"""
     lessons_dir.mkdir(parents=True, exist_ok=True)
     lock_path = lessons_dir / ".lessons.lock"
+    max_attempts = max(1, int(timeout_sec / 0.05) + 1)
     deadline = time.monotonic() + timeout_sec
     fd: int | None = None
-    while True:
+    for _attempt in range(max_attempts):
         try:
             fd = os.open(str(lock_path), os.O_CREAT | os.O_EXCL | os.O_WRONLY, 0o600)
             os.write(fd, f"{os.getpid()}\n".encode("ascii"))
@@ -76,8 +77,10 @@ def lessons_write_lock(lessons_dir: Path, timeout_sec: float = 10.0):
             except OSError:
                 pass
             if time.monotonic() >= deadline:
-                emit({"ok": False, "error": "lock_timeout", "detail": "教訓DBの排他ロック取得がタイムアウトしました。"}, 1)
+                break
             time.sleep(0.05)
+    if fd is None:
+        emit({"ok": False, "error": "lock_timeout", "detail": "教訓DBの排他ロック取得がタイムアウトしました。"}, 1)
     try:
         yield
     finally:
