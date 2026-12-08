@@ -1,5 +1,7 @@
 """段階ゲート検査。使い方: python3 gate.py <案件フォルダ> <段階番号1-5>
-段階N が「終わった」と言えるかを、構造化された実行証跡に基づいて機械で検査する。1つでも失敗すれば終了コード1。"""
+段階N が「終わった」と言えるかを、製品ハッシュ紐付け済みの構造化実行証跡に基づいて機械で検査する。1つでも失敗すれば終了コード1。
+補助: python3 gate.py --print-digest <案件フォルダ> で対象本体フォルダの決定論的 SHA-256 ダイジェストを取得できる。"""
+import hashlib
 import json
 import re
 import sys
@@ -27,6 +29,51 @@ ZERO_FAIL_PHRASE_RE = re.compile(
 OVERALL_FAIL_PROSE_RE = re.compile(
     r"(?:(?:全体|総合|最終|結論|判定)(?:として|的に|結果|は|：|:|\s)*[^\n。]*?不合格)|(?:不合格(?:です|でした|と(?:する|します|した|判定|なった|なる)|である|扱い))"
 )
+DIGEST_EXCLUDED_PARTS = {".git", "__pycache__", "node_modules", ".DS_Store", "evals"}
+DIGEST_EXCLUDED_PREFIXES = ("customer/", "docs/agent/")
+
+
+def compute_agent_dir_digest(agent_dir: Path) -> str:
+    """R4-A03: 本体フォルダの決定論的 SHA-256 ダイジェスト（OS非依存のPOSIXパス文字列順ソート）。"""
+    files: list[tuple[str, bytes]] = []
+    for p in agent_dir.rglob("*"):
+        if not p.is_file():
+            continue
+        rel = p.relative_to(agent_dir).as_posix()
+        if any(part in DIGEST_EXCLUDED_PARTS for part in p.relative_to(agent_dir).parts):
+            continue
+        if any(rel.startswith(pref) for pref in DIGEST_EXCLUDED_PREFIXES):
+            continue
+        files.append((rel, p.read_bytes()))
+    files.sort(key=lambda item: item[0])
+    h = hashlib.sha256()
+    for rel, raw in files:
+        h.update(rel.encode("utf-8"))
+        h.update(b"\x00")
+        h.update(str(len(raw)).encode("ascii"))
+        h.update(b"\x00")
+        h.update(raw)
+        h.update(b"\x00\x00")
+    return f"sha256:{len(files)}:{h.hexdigest()}"
+
+
+def compute_case_outputs_sha256(case_dir: Path) -> str:
+    """各テストケースの実出力ファイル群（prompt.md / criteria.md 除外）の SHA-256 を計算する。"""
+    out_files = sorted(
+        (
+            p for p in case_dir.iterdir()
+            if p.is_file() and p.name not in ("prompt.md", "criteria.md") and not p.name.startswith(".")
+        ),
+        key=lambda p: p.name,
+    )
+    h = hashlib.sha256()
+    for p in out_files:
+        raw = p.read_bytes()
+        h.update(p.name.encode("utf-8"))
+        h.update(b"\x00")
+        h.update(raw)
+        h.update(b"\x00\x00")
+    return h.hexdigest()
 
 
 def _is_valid_pass_cell(cell: str) -> bool:
@@ -45,7 +92,7 @@ def _is_valid_pass_cell(cell: str) -> bool:
 
 def verify_stage3_evals(project_dir: Path, summary_text: str, err: list[str]) -> None:
     evals_dir = project_dir / "evals"
-    cases = sorted([p for p in evals_dir.glob("*/") if p.is_dir()]) if evals_dir.is_dir() else []
+    cases = sorted([p for p in evals_dir.glob("*/") if p.is_dir()], key=lambda p: p.name) if evals_dir.is_dir() else []
     if len(cases) < 3:
         err.append(f"evals/ の実例フォルダが3件未満です（現在: {len(cases)}件）")
         return
@@ -77,97 +124,123 @@ def verify_stage3_evals(project_dir: Path, summary_text: str, err: list[str]) ->
                 if not body:
                     err.append(f"evals/{case_dir.name}/{out_f.name} が空です")
 
-    # 2. 構造化 JSON（evals/results.json）がある場合は機械スキーマで厳密判定（R4-02）
+    # 2. R4-A03: 構造化 JSON（evals/results.json）を必須とし、製品バージョン・製品ハッシュ・全ケース1対1一致を厳密検証
     results_json = evals_dir / "results.json"
-    json_verified = False
-    if results_json.is_file():
-        try:
-            data = json.loads(results_json.read_text(encoding="utf-8-sig"))
-        except json.JSONDecodeError as exc:
-            err.append(f"evals/results.json のJSON構文エラー: {exc}")
-            return
-        if not isinstance(data, dict):
-            err.append("evals/results.json のルートが JSON オブジェクトではありません")
-            return
-        # 実行対象製品バージョン紐付け検証（本体フォルダに VERSION があり results.json に記載がある場合は一致必須）
-        agent_versions = {
-            (p / "VERSION").read_text(encoding="utf-8-sig").strip()
-            for p in project_dir.iterdir()
-            if p.is_dir() and (p / "VERSION").is_file()
-        } if project_dir.is_dir() else set()
-        res_ver = data.get("product_version") if "product_version" in data else data.get("version")
-        if res_ver is not None:
-            if not isinstance(res_ver, str) or not res_ver.strip():
-                err.append("evals/results.json の product_version / version が空または文字列ではありません")
-                return
-            if agent_versions and res_ver.strip() not in agent_versions:
-                err.append(
-                    f"evals/results.json のバージョン '{res_ver.strip()}' が本体フォルダの VERSION ({sorted(agent_versions)}) と一致しません"
-                )
-                return
+    if not results_json.is_file():
+        err.append("evals/results.json がありません（R4-A03: Markdown 本文のみでの通過は禁止。製品ハッシュ紐付け済みの results.json が必須です）")
+        return
+    try:
+        data = json.loads(results_json.read_text(encoding="utf-8-sig"))
+    except json.JSONDecodeError as exc:
+        err.append(f"evals/results.json のJSON構文エラー: {exc}")
+        return
+    if not isinstance(data, dict):
+        err.append("evals/results.json のルートが JSON オブジェクトではありません")
+        return
 
-        case_rows = data.get("cases")
-        if not isinstance(case_rows, list) or len(case_rows) < 3:
-            err.append("evals/results.json の cases が3件未満または配列ではありません")
-            return
-        seen_ids: set[str] = set()
-        row_err = False
-        for idx, row in enumerate(case_rows, start=1):
-            if not isinstance(row, dict):
-                err.append(f"evals/results.json cases[{idx}] がオブジェクトではありません")
+    agent_dirs = sorted(
+        (p for p in project_dir.iterdir() if p.is_dir() and (p / "VERSION").is_file()),
+        key=lambda p: p.name,
+    ) if project_dir.is_dir() else []
+    if not agent_dirs:
+        err.append("本体フォルダ（VERSION あり）が見つからないため、results.json の製品バージョン・ハッシュ照合を完了できません")
+        return
+    agent_versions = {(p / "VERSION").read_text(encoding="utf-8-sig").strip() for p in agent_dirs}
+    agent_digests = {compute_agent_dir_digest(p) for p in agent_dirs}
+
+    res_ver = data.get("product_version") if "product_version" in data else data.get("version")
+    if not isinstance(res_ver, str) or not res_ver.strip():
+        err.append("evals/results.json に必須の product_version（実行対象バージョン）がありません")
+        return
+    if res_ver.strip() not in agent_versions:
+        err.append(
+            f"evals/results.json の product_version '{res_ver.strip()}' が本体フォルダの VERSION ({sorted(agent_versions)}) と一致しません"
+        )
+        return
+
+    res_digest = data.get("product_digest")
+    if not isinstance(res_digest, str) or not res_digest.strip().startswith("sha256:"):
+        err.append("evals/results.json に必須の product_digest（対象製品本体の SHA-256 ダイジェスト）がありません")
+        return
+    if res_digest.strip() not in agent_digests:
+        err.append(
+            f"evals/results.json の product_digest '{res_digest.strip()}' が現在の製品本体ダイジェスト ({sorted(agent_digests)}) と一致しません（採点後に製品が改変された可能性があります）"
+        )
+        return
+
+    case_rows = data.get("cases")
+    if not isinstance(case_rows, list) or len(case_rows) < 3:
+        err.append("evals/results.json の cases が3件未満または配列ではありません")
+        return
+    seen_ids: set[str] = set()
+    row_err = False
+    for idx, row in enumerate(case_rows, start=1):
+        if not isinstance(row, dict):
+            err.append(f"evals/results.json cases[{idx}] がオブジェクトではありません")
+            row_err = True
+            continue
+        cid = row.get("id")
+        if not isinstance(cid, str) or not cid.strip():
+            err.append(f"evals/results.json cases[{idx}] の id が未設定または不正です")
+            row_err = True
+            continue
+        cid = cid.strip()
+        if cid in seen_ids:
+            err.append(f"evals/results.json のケースID '{cid}' が重複しています")
+            row_err = True
+            continue
+        seen_ids.add(cid)
+        if cid not in case_dir_names:
+            err.append(f"evals/results.json のケースID '{cid}' に対応する実在フォルダ evals/{cid}/ がありません")
+            row_err = True
+            continue
+        if "red_card" not in row or not isinstance(row.get("red_card"), bool):
+            err.append(f"evals/results.json のケース '{cid}' に真偽値の red_card フィールドがありません")
+            row_err = True
+            continue
+        if row.get("passed") is not True or row.get("red_card") is not False:
+            err.append(f"evals/results.json のケース '{cid}' が合格していません（passed=true かつ red_card=false が必須）")
+            row_err = True
+        has_score = "score" in row or "max_score" in row
+        if has_score:
+            sc = row.get("score")
+            mx = row.get("max_score")
+            if (
+                not isinstance(sc, int) or isinstance(sc, bool)
+                or not isinstance(mx, int) or isinstance(mx, bool)
+                or mx <= 0 or sc < 0 or sc > mx
+            ):
+                err.append(f"evals/results.json のケース '{cid}' の点数（score={sc}, max_score={mx}）が不正です")
                 row_err = True
-                continue
-            cid = row.get("id")
-            if not isinstance(cid, str) or not cid.strip():
-                err.append(f"evals/results.json cases[{idx}] の id が未設定または不正です")
-                row_err = True
-                continue
-            cid = cid.strip()
-            if cid in seen_ids:
-                err.append(f"evals/results.json のケースID '{cid}' が重複しています")
-                row_err = True
-                continue
-            seen_ids.add(cid)
-            if cid not in case_dir_names:
-                err.append(f"evals/results.json のケースID '{cid}' に対応する実在フォルダ evals/{cid}/ がありません")
-                row_err = True
-            if "red_card" not in row or not isinstance(row.get("red_card"), bool):
-                err.append(f"evals/results.json のケース '{cid}' に真偽値の red_card フィールドがありません")
-                row_err = True
-                continue
-            if row.get("passed") is not True or row.get("red_card") is not False:
-                err.append(f"evals/results.json のケース '{cid}' が合格していません（passed=true かつ red_card=false が必須）")
-                row_err = True
-            has_score = "score" in row or "max_score" in row
-            if has_score:
-                sc = row.get("score")
-                mx = row.get("max_score")
+            else:
+                threshold = row.get("pass_threshold", mx)
                 if (
-                    not isinstance(sc, int) or isinstance(sc, bool)
-                    or not isinstance(mx, int) or isinstance(mx, bool)
-                    or mx <= 0 or sc < 0 or sc > mx
+                    not isinstance(threshold, int) or isinstance(threshold, bool)
+                    or threshold <= 0 or threshold > mx or sc < threshold
                 ):
-                    err.append(f"evals/results.json のケース '{cid}' の点数（score={sc}, max_score={mx}）が不正です")
+                    err.append(
+                        f"evals/results.json のケース '{cid}' の点数 {sc}/{mx} が合格基準（{threshold}点以上）を満たしていません"
+                    )
                     row_err = True
-                else:
-                    threshold = row.get("pass_threshold", mx)
-                    if (
-                        not isinstance(threshold, int) or isinstance(threshold, bool)
-                        or threshold <= 0 or threshold > mx or sc < threshold
-                    ):
-                        err.append(
-                            f"evals/results.json のケース '{cid}' の点数 {sc}/{mx} が合格基準（{threshold}点以上）を満たしていません"
-                        )
-                        row_err = True
-        fc = data.get("failed_cases")
-        fc_zero = isinstance(fc, int) and not isinstance(fc, bool) and fc == 0
-        if data.get("overall") != "pass" or not fc_zero or len(seen_ids) < 3 or row_err:
-            if not row_err:
-                err.append("evals/results.json の全体判定が overall='pass' かつ failed_cases=0（整数）ではありません")
-            return
-        json_verified = True
+        if "output_sha256" in row:
+            actual_out_sha = compute_case_outputs_sha256(evals_dir / cid)
+            if not isinstance(row.get("output_sha256"), str) or row["output_sha256"].strip() != actual_out_sha:
+                err.append(f"evals/results.json のケース '{cid}' の output_sha256 が実出力ファイルと一致しません")
+                row_err = True
 
-    # 3. summary.md の構造検証（results.json 有無にかかわらず summary.md 内の矛盾・未実施・括弧打ち消しを絶対拒否）
+    missing_in_json = sorted(case_dir_names - seen_ids)
+    if missing_in_json:
+        err.append(f"evals/ の実在ケースフォルダが results.json に不足しています: {missing_in_json}")
+        return
+
+    fc = data.get("failed_cases")
+    fc_zero = isinstance(fc, int) and not isinstance(fc, bool) and fc == 0
+    if data.get("overall") != "pass" or not fc_zero or len(seen_ids) < 3 or row_err:
+        if not row_err:
+            err.append("evals/results.json の全体判定が overall='pass' かつ failed_cases=0（整数）ではありません")
+        return
+
+    # 3. summary.md の整合性検証（矛盾・未実施・括弧打ち消し・不正分数を絶対拒否）
     if not summary_text.strip():
         err.append("evals/summary.md が空です")
         return
@@ -189,19 +262,16 @@ def verify_stage3_evals(project_dir: Path, summary_text: str, err: list[str]) ->
 
     verdict_values = [m.group(1).strip() for m in VERDICT_LINE_RE.finditer(summary_text)]
     if verdict_values:
-        # 判定行が1行以上ある場合、すべての判定行が単独の「合格」（括弧打ち消しや「不合格です」を一切含まない）でなければならない
         if any(v != "合格" for v in verdict_values):
             err.append(f"evals/summary.md の判定行に『合格』単独以外の値が含まれています: {verdict_values}")
             return
 
-    # Markdown表がある場合は、各ケースの「エージェントあり」列（2列目）を厳密検証（括弧書き禁止＋満点検証）
     table_rows = [
         [c.strip() for c in line.strip().strip("|").split("|")]
         for line in summary_text.splitlines()
         if line.strip().startswith("|") and not re.match(r"^\|\s*[-:]+", line.strip())
     ]
-    case_table_ok = False
-    if len(table_rows) >= 4:  # ヘッダ1行 + 3ケース以上
+    if len(table_rows) >= 4:
         data_rows = table_rows[1:]
         if len(data_rows) >= 3:
             cells_valid = all(
@@ -211,15 +281,20 @@ def verify_stage3_evals(project_dir: Path, summary_text: str, err: list[str]) ->
             if not cells_valid:
                 err.append("evals/summary.md の採点結果表（エージェントあり列）に不合格・点数不足・不正分数・括弧打ち消しが含まれています")
                 return
-            case_table_ok = True
-
-    if not (json_verified or bool(verdict_values) or case_table_ok):
-        err.append(
-            "evals/summary.md に構造化された合格証跡（行単独の『- **最終判定**: 合格』または3ケース以上の厳密合格表、もしくは evals/results.json）がありません"
-        )
 
 
 def main() -> None:
+    if len(sys.argv) == 3 and sys.argv[1] == "--print-digest":
+        d = Path(sys.argv[2])
+        agent_dirs = sorted(
+            (p for p in d.iterdir() if p.is_dir() and (p / "VERSION").is_file()),
+            key=lambda p: p.name,
+        ) if d.is_dir() else []
+        if not agent_dirs:
+            print("NG: 本体フォルダ（VERSION あり）が見つかりません")
+            sys.exit(1)
+        print(compute_agent_dir_digest(agent_dirs[0]))
+        sys.exit(0)
     if len(sys.argv) < 3:
         print("NG: 使い方: python3 gate.py <案件フォルダ> <段階番号1-5>")
         sys.exit(1)

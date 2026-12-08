@@ -55,37 +55,87 @@ export async function computeFilesDigestSha256(filesMap) {
   return `sha256:${filesMap.size}:${hex}`;
 }
 
+const SLOT_SPECS = [
+  { key: "users", name: "1. 使う人・人数・決裁者", labelRe: /(?:使う人|利用者|人数|担当|決裁者|対象者|ユーザー)/ },
+  { key: "os", name: "2. 端末・OS", labelRe: /(?:端末|OS|パソコン|PC|(?<!AI)環境|Windows|macOS|スマホ)/i },
+  { key: "existingTools", name: "3. 既存ツール・連携可否", labelRe: /(?:既存ツール|(?<!AI)ツール|連携|乗り換え|Google|Excel|スプレッドシート|Slack|LINE|メール|CSV|SaaS)/i },
+  { key: "aiEnv", name: "4. AI利用の有無", labelRe: /(?:AI利用|AI環境|AI有無|AIツール|Claude|Cursor|Codex|ChatGPT|Gemini|LLM)/i },
+  { key: "constraints", name: "5. 導入・権限の制約", labelRe: /(?:導入|権限|制約|インストール|社内規定|制限)/ },
+  { key: "data", name: "6. データ・機密・実物見本", labelRe: /(?:データ|機密|個人情報|実物|見本|サンプル|資料|ファイル)/ },
+  { key: "volume", name: "7. 頻度・処理量・正確さ基準", labelRe: /(?:頻度|処理量|正確さ|精度|件数|回数|誤差|品質基準)/ },
+  { key: "budget", name: "8. 費用上限・予算条件", labelRe: /(?:費用|予算|月額|コスト|料金|課金|上限)/ },
+  { key: "goal", name: "9. 目的・範囲・完了条件", labelRe: /(?:目的|ゴール|対象範囲|範囲|完了条件|成果物|出力形式)/ },
+  { key: "safety", name: "10. 安全・禁止・確認境界", labelRe: /(?:安全|禁止|事前確認|確認境界|非破壊|削除|外部送信|保護|ロールバック)/ },
+];
+
+const UNCERTAIN_VALUE_RE =
+  /<未記入>|\[未確定\]|(?<!解消・)未確定|\bTODO\b|\bTBD\b|未定|未聴取|確認待ち|確認中|検討中|後で相談|あとで相談|後で決め|あとで決め|追って決め|これから決め|AI推測|AI推定|分からない|わからない|不明|(?<![ァ-ヶー])仮(?![定名])/;
+
 /**
- * R3-03 / R4-03: Validate requirements text across ALL 10 mandatory confirmation slots BEFORE locking requirements.
- * Zero missing slots allowed (strict Fail-Closed parity with Python flow_gate.py).
+ * R3-03 / R4-A02: Structured 10-slot requirements validator (accepts structured object OR per-line "項目: 確定値" text).
+ * Each line can satisfy AT MOST ONE slot and its value must be concrete (>=2 chars) with zero deferred/uncertain wording.
  */
-export function validateRequirementsCandidate(rawText) {
-  const text = String(rawText ?? "").trim();
+export function validateRequirementsCandidate(rawInput) {
   const errors = [];
+  const parsedSlots = {};
+
+  if (rawInput && typeof rawInput === "object" && !Array.isArray(rawInput)) {
+    const missing = [];
+    for (const slot of SLOT_SPECS) {
+      const val = String(rawInput[slot.key] ?? "").trim();
+      if (val.length < 2) {
+        missing.push(slot.name);
+      } else if (UNCERTAIN_VALUE_RE.test(val)) {
+        errors.push(`確定条件『${slot.name}』に未確定・先送り表現が含まれています。`);
+      } else {
+        parsedSlots[slot.key] = val;
+      }
+    }
+    if (missing.length > 0) {
+      errors.push(`確定条件10枠のうち不足している枠があります（${missing.join("、")}）。`);
+    }
+    return { ok: errors.length === 0, errors, missing, slots: parsedSlots };
+  }
+
+  const text = String(rawInput ?? "").trim();
   if (text.length < 80) {
-    errors.push("要件本文が空、または短すぎます（確定条件10枠を整理してから承認してください）。");
+    errors.push("要件本文が空、または短すぎます（確定条件10枠を1項目1行で整理してから承認してください）。");
   }
-  const unresolvedRe = /<未記入>|\[未確定\]|(?<!解消・)未確定事項あり|\bTODO\b|\bTBD\b|未聴取|確認待ち|AI推測|AI推定/;
-  if (unresolvedRe.test(text)) {
-    errors.push("要件本文に未確定・未記入・推測表現（<未記入> / [未確定] / TODO / AI推測 等）が残っています。");
+  if (UNCERTAIN_VALUE_RE.test(text)) {
+    errors.push("要件本文に未確定・先送り・推測表現（未定 / 後で相談 / TODO / AI推測 等）が残っています。");
   }
-  const slots = [
-    { name: "1. 使う人・人数・決裁者", re: /(?:使う人|利用者|人数|担当|先生|社員|顧客|決裁者|代表|オーナー)/ },
-    { name: "2. 端末・OS", re: /(?:Windows|macOS|Mac|Linux|iPhone|Android|スマホ|PC|端末|OS)/i },
-    { name: "3. 既存ツール・連携可否", re: /(?:既存ツール|Google|Drive|Excel|スプレッドシート|Slack|LINE|メール|CSV|連携|乗り換え|単体|SaaS)/i },
-    { name: "4. AI利用の有無", re: /(?:Claude|Cursor|Codex|ChatGPT|Gemini|AI利用|AI未導入|AI不使用|ブラウザAI|API|LLM)/i },
-    { name: "5. 導入・権限の制約", re: /(?:導入|権限|管理者|インストール|制約|社内規定|制限なし|ブラウザのみ|ローカル実行)/ },
-    { name: "6. データ・機密・実物見本", re: /(?:データ|機密|個人情報|見本|サンプル|実物|資料|ファイル|テキスト|匿名)/ },
-    { name: "7. 頻度・処理量・正確さ基準", re: /(?:頻度|毎日|毎週|毎月|件|回|処理量|正確|精度|誤差|1円|チェック)/ },
-    { name: "8. 費用上限・予算条件", re: /(?:費用|円|無料|予算|月額|コスト|プラン|課金|上限|\$)/ },
-    { name: "9. 目的・範囲・完了条件", re: /(?:目的|ゴール|対象範囲|範囲|完了条件|できること|出力|成果物)/ },
-    { name: "10. 安全・禁止・確認境界", re: /(?:安全|禁止|事前確認|削除|外部送信|読み取り専用|保護|上書き|非破壊|ロールバック)/ },
-  ];
-  const missing = slots.filter((s) => !s.re.test(text)).map((s) => s.name);
+
+  // Parse structured lines: "- 項目名: 確定値" or "項目名：確定値" (1 line can satisfy at most 1 slot)
+  const lines = text.split(/\r?\n/).map((l) => l.trim()).filter(Boolean);
+  const usedLineIdx = new Set();
+  const missing = [];
+
+  for (const slot of SLOT_SPECS) {
+    let matchedVal = "";
+    for (let i = 0; i < lines.length; i++) {
+      if (usedLineIdx.has(i)) continue;
+      const line = lines[i].replace(/^[-*•・\d.\)\]]+\s*/, "").replace(/\*\*/g, "");
+      const sepMatch = line.match(/^([^:：]{1,40})\s*[:：]\s*(.+)$/);
+      if (!sepMatch) continue;
+      const labelPart = sepMatch[1].trim();
+      const valPart = sepMatch[2].trim();
+      if (!slot.labelRe.test(labelPart)) continue;
+      if (valPart.length < 2 || UNCERTAIN_VALUE_RE.test(valPart)) continue;
+      usedLineIdx.add(i);
+      matchedVal = valPart;
+      break;
+    }
+    if (!matchedVal) {
+      missing.push(slot.name);
+    } else {
+      parsedSlots[slot.key] = matchedVal;
+    }
+  }
+
   if (missing.length > 0) {
-    errors.push(`確定条件10枠のうち不足している枠があります（${missing.join("、")}）。全10枠を確定させてから承認してください。`);
+    errors.push(`確定条件10枠のうち「項目名: 確定値」形式で確定できていない枠があります（${missing.join("、")}）。`);
   }
-  return { ok: errors.length === 0, errors, missing };
+  return { ok: errors.length === 0, errors, missing, slots: parsedSlots };
 }
 
 const REQ_MODIFICATION_INTENT_RE =
@@ -104,8 +154,36 @@ export function isRequirementChangeMessage(userText, currentStage = "", requirem
   return REQ_MODIFICATION_INTENT_RE.test(t);
 }
 
+export const SAFE_SPDX_LICENSES = new Set([
+  "MIT",
+  "Apache-2.0",
+  "BSD-2-Clause",
+  "BSD-3-Clause",
+  "ISC",
+  "MPL-2.0",
+  "0BSD",
+  "Unlicense",
+]);
+
 /**
- * R3-01 / R4-04: Verify genuine external equipment / OSS exploration evidence bound to the CURRENT approved spec.
+ * R4-A05: Check whether an OSS repository candidate passes license, active-maintenance, and non-archived vetting.
+ */
+export function isOssCandidateVetted(repo, nowMs = Date.now()) {
+  if (!repo || typeof repo !== "object") return false;
+  if (repo.keep === false || repo.archived === true) return false;
+  const spdx = String(repo.license || "").trim();
+  if (!SAFE_SPDX_LICENSES.has(spdx)) return false;
+  const pushedStr = String(repo.pushedAt || "").trim();
+  if (!pushedStr) return false;
+  const pushedMs = Date.parse(pushedStr);
+  const maxAgeMs = 730 * 24 * 60 * 60 * 1000; // 24 months
+  if (!Number.isFinite(pushedMs) || nowMs - pushedMs > maxAgeMs) return false;
+  return true;
+}
+
+/**
+ * R3-01 / R4-04 / R4-A05: Verify genuine external equipment / OSS exploration evidence bound to the CURRENT approved spec
+ * and containing at least one vetted (safe license, non-archived, maintained) candidate.
  */
 export function isExplorationEvidenceValid(evidence, expectedSpecHash = "", expectedSpecVersion = null) {
   if (!evidence || typeof evidence !== "object" || !evidence.verified) return false;
@@ -121,7 +199,7 @@ export function isExplorationEvidenceValid(evidence, expectedSpecHash = "", expe
       evidence.verifiedAt.length > 0 &&
       Array.isArray(evidence.repos) &&
       evidence.repos.length > 0 &&
-      evidence.repos.some((r) => r && r.keep !== false)
+      evidence.repos.some((r) => isOssCandidateVetted(r))
     );
   }
   if (evidence.mode === "standard_only_confirmed") {
@@ -169,31 +247,121 @@ export function evaluateReviewVerdict(reply) {
   return { passed: true, reason: "", cleanReport: restBody };
 }
 
+function _isValidLuhn(digits) {
+  let sum = 0;
+  let alt = false;
+  for (let i = digits.length - 1; i >= 0; i--) {
+    let n = digits.charCodeAt(i) - 48;
+    if (alt) {
+      n *= 2;
+      if (n > 9) n -= 9;
+    }
+    sum += n;
+    alt = !alt;
+  }
+  return sum % 10 === 0;
+}
+
 /**
- * P2: Estimate per-turn cost and enforce project-level budget cap across chat, review, and auto-fix turns.
+ * P1 (Sec): Pre-transmission secret & sensitive PII scanner before sending prompts/attachments to external LLM APIs.
  */
-export function estimateTurnCostUsd(provider, model, inputChars, outputChars) {
-  const inTokens = Math.max(0, Math.ceil(Number(inputChars || 0) / 3));
-  const outTokens = Math.max(0, Math.ceil(Number(outputChars || 0) / 3));
+export function scanOutboundPromptSecrets(text, sharedSecrets) {
+  const findings = [];
+  const body = String(text ?? "");
+  if (!body) return { safe: true, findings };
+
+  if (sharedSecrets && Array.isArray(sharedSecrets.patterns)) {
+    for (const item of sharedSecrets.patterns) {
+      try {
+        const re = new RegExp(item.regex);
+        if (re.test(body)) findings.push(item.label || "秘密情報パターン");
+      } catch (_) {}
+    }
+  }
+
+  const assignRe = (sharedSecrets && sharedSecrets.assignRegex)
+    ? new RegExp(sharedSecrets.assignRegex, "ig")
+    : /\b[A-Z0-9_]*(?:API_KEY|SECRET_KEY|ACCESS_TOKEN|CLIENT_SECRET|REFRESH_TOKEN|PRIVATE_KEY|PASSWORD)\b\s*[:=]\s*["']?([A-Za-z0-9/+_.-]{16,})["']?/ig;
+  const hints = (sharedSecrets && Array.isArray(sharedSecrets.placeholderHints))
+    ? sharedSecrets.placeholderHints
+    : ["example", "sample", "dummy", "placeholder", "your_", "change_me", "xxxx", "test_"];
+  let m;
+  while ((m = assignRe.exec(body)) !== null) {
+    const val = String(m[1] || "");
+    const low = val.toLowerCase();
+    if (hints.some((h) => low.includes(h)) || new Set(val.split("")).size <= 2) continue;
+    findings.push("秘密情報らしい生値の代入");
+    break;
+  }
+
+  // Credit card number detection (13-19 digits with Luhn checksum)
+  const ccRe = /(?<![0-9])(?:\d[ -]?){13,19}(?![0-9])/g;
+  while ((m = ccRe.exec(body)) !== null) {
+    const digits = m[0].replace(/[^0-9]/g, "");
+    if (digits.length >= 13 && digits.length <= 19 && !/^0+$/.test(digits) && _isValidLuhn(digits)) {
+      findings.push("クレジットカード番号形式");
+      break;
+    }
+  }
+
+  // Japanese My Number (12 digits with context keyword)
+  if (/(?:マイナンバー|個人番号)[^\n]{0,16}(?<![0-9])\d{4}[-\s]?\d{4}[-\s]?\d{4}(?![0-9])/.test(body)) {
+    findings.push("マイナンバー（個人番号）形式");
+  }
+
+  return { safe: findings.length === 0, findings: [...new Set(findings)] };
+}
+
+function _getModelRatesPerMillion(provider, model) {
   const m = String(model || "").toLowerCase();
   const isTopTier = /opus|astra|carbon|pro/.test(m);
-  const inRatePerM = isTopTier ? 12.0 : provider === "gemini" ? 1.5 : 3.0;
-  const outRatePerM = isTopTier ? 45.0 : provider === "gemini" ? 6.0 : 15.0;
+  return {
+    inRatePerM: isTopTier ? 12.0 : provider === "gemini" ? 1.5 : 3.0,
+    outRatePerM: isTopTier ? 45.0 : provider === "gemini" ? 6.0 : 15.0,
+  };
+}
+
+/**
+ * P2 / R4-A06: Estimate per-turn cost (including binary/image attachments) and compute exact cost from API usage metadata when available.
+ */
+export function estimateTurnCostUsd(provider, model, inputChars, outputChars, binaryAttachmentCount = 0) {
+  const inTokens = Math.max(0, Math.ceil(Number(inputChars || 0) / 3)) + Math.max(0, Number(binaryAttachmentCount || 0)) * 1600;
+  const outTokens = Math.max(0, Math.ceil(Number(outputChars || 0) / 3));
+  const { inRatePerM, outRatePerM } = _getModelRatesPerMillion(provider, model);
   const costUsd = (inTokens / 1_000_000) * inRatePerM + (outTokens / 1_000_000) * outRatePerM;
   return { inTokens, outTokens, costUsd };
 }
 
-export function checkProjectBudget(usageState, budgetUsd = 3.0) {
+export function calculateActualCostUsd(provider, model, apiUsage, fallbackInChars, fallbackOutChars, binaryAttachmentCount = 0) {
+  if (apiUsage && typeof apiUsage === "object") {
+    const inTok = Number(apiUsage.input_tokens ?? apiUsage.prompt_tokens ?? apiUsage.promptTokenCount ?? NaN);
+    const outTok = Number(apiUsage.output_tokens ?? apiUsage.completion_tokens ?? apiUsage.candidatesTokenCount ?? NaN);
+    if (Number.isFinite(inTok) && Number.isFinite(outTok) && inTok >= 0 && outTok >= 0) {
+      const { inRatePerM, outRatePerM } = _getModelRatesPerMillion(provider, model);
+      const costUsd = (inTok / 1_000_000) * inRatePerM + (outTok / 1_000_000) * outRatePerM;
+      return { inTokens: inTok, outTokens: outTok, costUsd, exact: true };
+    }
+  }
+  return { ...estimateTurnCostUsd(provider, model, fallbackInChars, fallbackOutChars, binaryAttachmentCount), exact: false };
+}
+
+/**
+ * R4-A06: Enforce hard pre-call budget cap by checking spent + projectedTurnUsd <= budgetUsd BEFORE executing the request.
+ */
+export function checkProjectBudget(usageState, budgetUsd = 3.0, projectedTurnUsd = 0) {
   const cap = Number(budgetUsd);
   const spent = Number((usageState && usageState.estimatedUsd) || 0);
+  const proj = Math.max(0, Number(projectedTurnUsd) || 0);
   if (!Number.isFinite(cap) || cap <= 0) {
-    return { allowed: true, spentUsd: spent, budgetUsd: 0, ratio: 0 };
+    return { allowed: true, spentUsd: spent, projectedTotalUsd: spent + proj, budgetUsd: 0, ratio: 0 };
   }
+  const projectedTotal = spent + proj;
   return {
-    allowed: spent < cap,
+    allowed: spent < cap && projectedTotal <= cap,
     spentUsd: spent,
+    projectedTotalUsd: projectedTotal,
     budgetUsd: cap,
-    ratio: spent / cap,
+    ratio: projectedTotal / cap,
   };
 }
 

@@ -786,8 +786,11 @@
       validateRequirementsCandidate,
       isRequirementChangeMessage,
       isExplorationEvidenceValid,
+      isOssCandidateVetted,
       evaluateReviewVerdict,
+      scanOutboundPromptSecrets,
       estimateTurnCostUsd,
+      calculateActualCostUsd,
       checkProjectBudget,
       ensureDeliverableReadme,
       sanitizeFilePath,
@@ -1727,7 +1730,18 @@
       const stageSkill = (loadedStageSkills && loadedStageSkills[stageKey])
         ? `\n\n=== 現在工程（${stageKey}）の専門スキル ===\n${loadedStageSkills[stageKey]}`
         : "";
-      return loadedBrainCore + stageSkill + STUDIO_DIRECTIVES;
+      // R4-A04: Always inject full approved requirements into builder AI system prompt so long chats never drift from locked spec
+      const approvedReqBlock = (
+        flowState &&
+        flowState.requirementsLocked &&
+        flowState.requirementsText &&
+        flowState.requirementsHash &&
+        flowState.approvedSpecVersion === flowState.specVersion
+      )
+        ? `\n\n=== 承認済み要件（正本 / 仕様v${flowState.approvedSpecVersion} / SHA-256: ${flowState.requirementsHash}） ===\n` +
+          `以下の承認済み要件から逸脱してはなりません。変更が必要な場合は必ず利用者の再承認を得てください。\n${flowState.requirementsText}`
+        : "";
+      return loadedBrainCore + stageSkill + approvedReqBlock + STUDIO_DIRECTIVES;
     }
 
     // =========================================================================
@@ -1763,20 +1777,29 @@
       );
     }
 
-    function recordProjectUsage(provider, model, inputChars, outputChars) {
-      const est = estimateTurnCostUsd(provider, model, inputChars, outputChars);
+    function recordProjectUsage(provider, model, inputChars, outputChars, apiUsage = null, binaryCount = 0) {
+      const est = calculateActualCostUsd(provider, model, apiUsage, inputChars, outputChars, binaryCount);
       flowState.usage.turns += 1;
       flowState.usage.inputTokens += est.inTokens;
       flowState.usage.outputTokens += est.outTokens;
       flowState.usage.estimatedUsd = Number((flowState.usage.estimatedUsd + est.costUsd).toFixed(6));
-      return checkProjectBudget(flowState.usage, flowState.budgetUsd);
+      return checkProjectBudget(flowState.usage, flowState.budgetUsd, 0);
     }
 
-    function ensureProjectBudgetAllowsCall() {
-      const b = checkProjectBudget(flowState.usage, flowState.budgetUsd);
+    function ensureProjectBudgetAllowsCall(projectedTurnUsd = 0) {
+      const b = checkProjectBudget(flowState.usage, flowState.budgetUsd, projectedTurnUsd);
       if (!b.allowed) {
         throw new Error(
-          `案件の推定API費用が予算上限（$${b.budgetUsd.toFixed(2)}）に達したため安全停止しました（現在累計: $${b.spentUsd.toFixed(2)} / ${flowState.usage.turns}ターン）。新しい案件を開始するか設定を見直してください。`
+          `案件の推定API費用が予算上限（$${b.budgetUsd.toFixed(2)}）を超える見込みのため実行前に安全停止しました（現在累計: $${b.spentUsd.toFixed(2)} / 今回見込込み: $${b.projectedTotalUsd.toFixed(2)}）。新しい案件を開始するか設定を見直してください。`
+        );
+      }
+    }
+
+    function assertOutboundPromptSafe(textToSend) {
+      const res = scanOutboundPromptSecrets(textToSend, sharedSecrets);
+      if (!res.safe) {
+        throw new Error(
+          `🔒 外部AI送信前の機密検査で禁止情報（${res.findings.join("・")}）を検出したため、送信を安全遮断しました。秘密鍵・APIキー・カード番号等を削除してから再送信してください。`
         );
       }
     }
@@ -2046,7 +2069,6 @@
     let userCancelledReview = false;
 
     async function callStatelessAI(systemPrompt, userPrompt, revCfg, signal) {
-      ensureProjectBudgetAllowsCall();
       const { provider, baseUrl, model, key } = revCfg;
       if (!key) {
         throw new Error(
@@ -2060,8 +2082,12 @@
         throw new Error(`選択中のレビュアー接続先（${provider}）とAPIキーの形式が一致しないため、他社への誤送信を安全遮断しました。`);
       }
 
+      assertOutboundPromptSafe(userPrompt);
       const inChars = String(systemPrompt || "").length + String(userPrompt || "").length;
+      const projected = estimateTurnCostUsd(provider, model, inChars, 3000, 0).costUsd;
+      ensureProjectBudgetAllowsCall(projected);
       let outText = "";
+      let apiUsage = null;
 
       if (provider === "claude") {
         const r = await fetch("https://api.anthropic.com/v1/messages", {
@@ -2082,6 +2108,7 @@
         });
         const d = await r.json();
         if (!r.ok) throw new Error((d.error && d.error.message) || `Claude HTTP ${r.status}`);
+        apiUsage = d.usage || null;
         outText = (Array.isArray(d.content) ? d.content.filter((b) => b.type === "text").map((b) => b.text).join("") : "").trim();
       } else if (provider === "openai" || provider === "custom") {
         const endpoint =
@@ -2102,6 +2129,7 @@
         });
         const d = await r.json();
         if (!r.ok) throw new Error((d.error && d.error.message) || `API HTTP ${r.status}`);
+        apiUsage = d.usage || null;
         outText = ((d.choices && d.choices[0] && d.choices[0].message && d.choices[0].message.content) || "").trim();
       } else {
         const gemModel = encodeURIComponent(model);
@@ -2117,10 +2145,11 @@
         });
         const d = await r.json();
         if (!r.ok) throw new Error((d.error && d.error.message) || `Gemini HTTP ${r.status}`);
+        apiUsage = d.usageMetadata || null;
         const parts = (d.candidates && d.candidates[0] && d.candidates[0].content && d.candidates[0].content.parts) || [];
         outText = parts.map((p) => p.text || "").join("").trim();
       }
-      recordProjectUsage(provider, model, inChars, outText.length);
+      recordProjectUsage(provider, model, inChars, outText.length, apiUsage, 0);
       return outText;
     }
 
@@ -2394,15 +2423,18 @@
           error: null,
           repos: items.map((repo) => {
             const spdx = (repo.license && repo.license.spdx_id) || "不明";
-            const safe = SAFE_LICENSES.has(spdx);
-            return {
+            const candidate = {
               name: repo.name,
               fullName: repo.full_name,
               stars: repo.stargazers_count || 0,
               license: spdx,
+              archived: Boolean(repo.archived),
+              pushedAt: repo.pushed_at || "",
               url: repo.html_url,
-              keep: safe,
+              keep: true,
             };
+            candidate.keep = isOssCandidateVetted(candidate);
+            return candidate;
           }),
         };
       } catch (err) {
@@ -2601,13 +2633,16 @@
         .map((f) => `\n\n--- 添付ファイル (${f.source === "drive" ? "Googleドライブ" : "PC"}): ${f.name} ---\n${f.text}\n--- 添付ここまで ---`)
         .join("");
       const combinedText = (text || "添付ファイルの内容を確認してください。") + textBlocks;
+      assertOutboundPromptSafe(combinedText);
       const recent = getCompactHistory();
-      ensureProjectBudgetAllowsCall();
+      const binaryCount = attachments.filter((f) => f.kind === "binary").length;
       const approxInChars = String(sysPrompt || "").length + combinedText.length + recent.reduce((s, t) => s + String(t.text || "").length, 0);
       const usedModel = model || defaults[provider] || "";
-      const finishTurn = (replyText) => {
+      const projectedTurnUsd = estimateTurnCostUsd(provider, usedModel, approxInChars, 3000, binaryCount).costUsd;
+      ensureProjectBudgetAllowsCall(projectedTurnUsd);
+      const finishTurn = (replyText, apiUsage = null) => {
         const clean = String(replyText || "").trim();
-        recordProjectUsage(provider, usedModel, approxInChars, clean.length);
+        recordProjectUsage(provider, usedModel, approxInChars, clean.length, apiUsage, binaryCount);
         return clean;
       };
 
@@ -2665,6 +2700,7 @@
                 const dec = new TextDecoder();
                 let buf = "";
                 let full = "";
+                let streamUsage = null;
                 while (true) {
                   const { value, done } = await reader.read();
                   if (done) break;
@@ -2679,6 +2715,11 @@
                     if (!jsonStr || jsonStr === "[DONE]") continue;
                     try {
                       const ev = JSON.parse(jsonStr);
+                      if (ev.type === "message_start" && ev.message && ev.message.usage) {
+                        streamUsage = { ...(streamUsage || {}), ...ev.message.usage };
+                      } else if (ev.type === "message_delta" && ev.usage) {
+                        streamUsage = { ...(streamUsage || {}), ...ev.usage };
+                      }
                       if (ev.type === "content_block_delta" && ev.delta && ev.delta.type === "text_delta" && ev.delta.text) {
                         full += ev.delta.text;
                         onStream(full);
@@ -2686,7 +2727,7 @@
                     } catch (_) {}
                   }
                 }
-                if (full.trim()) return finishTurn(full);
+                if (full.trim()) return finishTurn(full, streamUsage);
               }
             } catch (e) {
               if (e && e.name === "AbortError") throw e;
@@ -2701,7 +2742,7 @@
           });
           const d = await r.json();
           if (!r.ok) throw new Error((d.error && d.error.message) || `Claude HTTP ${r.status}`);
-          return finishTurn(Array.isArray(d.content) ? d.content.filter((b) => b.type === "text").map((b) => b.text).join("") : "");
+          return finishTurn(Array.isArray(d.content) ? d.content.filter((b) => b.type === "text").map((b) => b.text).join("") : "", d.usage || null);
         }
 
         if (provider === "openai" || provider === "custom") {
@@ -2734,7 +2775,7 @@
           });
           const d = await r.json();
           if (!r.ok) throw new Error((d.error && d.error.message) || `API HTTP ${r.status}`);
-          return finishTurn((d.choices && d.choices[0] && d.choices[0].message && d.choices[0].message.content) || "");
+          return finishTurn((d.choices && d.choices[0] && d.choices[0].message && d.choices[0].message.content) || "", d.usage || null);
         }
 
         const contents = recent.map((t) => ({
@@ -2780,6 +2821,7 @@
               const dec = new TextDecoder();
               let buf = "";
               let full = "";
+              let streamUsage = null;
               while (true) {
                 const { value, done } = await reader.read();
                 if (done) break;
@@ -2794,6 +2836,7 @@
                   if (!jsonStr || jsonStr === "[DONE]") continue;
                   try {
                     const chunk = JSON.parse(jsonStr);
+                    if (chunk.usageMetadata) streamUsage = chunk.usageMetadata;
                     const parts = (chunk.candidates && chunk.candidates[0] && chunk.candidates[0].content && chunk.candidates[0].content.parts) || [];
                     const delta = parts.map((p) => p.text || "").join("");
                     if (delta) {
@@ -2803,7 +2846,7 @@
                   } catch (_) {}
                 }
               }
-              if (full.trim()) return finishTurn(full);
+              if (full.trim()) return finishTurn(full, streamUsage);
             }
           } catch (e) {
             if (e && e.name === "AbortError") throw e;
@@ -2829,7 +2872,7 @@
         const d = await r.json();
         if (!r.ok) throw new Error((d.error && d.error.message) || `Gemini HTTP ${r.status}`);
         const parts = (d.candidates && d.candidates[0] && d.candidates[0].content && d.candidates[0].content.parts) || [];
-        return finishTurn(parts.map((p) => p.text || "").join(""));
+        return finishTurn(parts.map((p) => p.text || "").join(""), d.usageMetadata || null);
       } finally {
         if (idleTimer) clearTimeout(idleTimer);
         activeAbortController = null;
@@ -2877,11 +2920,25 @@
       rebuildPartModules(currentPartsData);
       setStage("explore");
       const summary = repos
-        .map((r) => `・${r.fullName} (★${r.stars.toLocaleString()} / ${r.license} → ${r.keep ? "採用候補" : "ライセンス注意・除外"})`)
+        .map((r) => {
+          const reason = r.keep
+            ? "採用候補（ライセンス・保守確認済）"
+            : r.archived
+              ? "アーカイブ済み・除外"
+              : "ライセンスまたは保守鮮度基準外・除外";
+          return `・${r.fullName} (★${r.stars.toLocaleString()} / ${r.license} → ${reason})`;
+        })
         .join("\n");
+      const hasVetted = repos.some((r) => r.keep);
       updateMachineBar();
       saveSessionState();
-      addMsg("ai", `🔍 GitHub 実検索証跡を記録しました（${searchQuery}）\n${summary}`, "最新仕様に紐付いた実在リポジトリの調査証跡で探索ゲートが通過しました");
+      addMsg(
+        "ai",
+        `🔍 GitHub 実検索結果（${searchQuery}）\n${summary}`,
+        hasVetted
+          ? "最新仕様に紐付いた採用適格OSSの調査証跡で探索ゲートが通過しました"
+          : "⚠ 採用基準（安全ライセンス・非アーカイブ・24か月以内更新）を満たす候補が0件のため探索ゲート未通過です。別キーワードで再検索するか標準機能のみ採用を確認してください"
+      );
     }
 
     function disableStaleApproveButtons() {
@@ -3112,15 +3169,20 @@
       } catch (_) {}
     }
 
-    async function handleUserText(text, attachments = []) {
+    let activeRequestId = 0;
+    const inFlightControllers = new Map(); // reqId -> AbortController
+
+    async function handleUserText(text, attachments = [], myReqId = ++activeRequestId) {
       clearDemoTimers();
       await brainReady;
+      if (myReqId !== activeRequestId) return;
       if (!brainLoadedOk) {
         addMsg("ai", `⛔ ${brainLoadError || "必須ルール未読込のため安全停止中です。"}`);
         return;
       }
 
       const myEpoch = sessionEpoch;
+      const isStaleReq = () => myEpoch !== sessionEpoch || myReqId !== activeRequestId;
       const attachNote = attachments.length
         ? `\n[${attachments.map((f) => `${f.source === "drive" ? "📁" : "📎"} ${f.name}`).join(" / ")}]`
         : "";
@@ -3144,23 +3206,32 @@
 
       if (liveBackendAvailable) {
         const liveBubble = addMsg("ai", "考え中…");
-        if (activeAbortController) {
-          try { activeAbortController.abort(); } catch (_) {}
-        }
-        activeAbortController = new AbortController();
+        const ctrl = new AbortController();
+        inFlightControllers.set(myReqId, ctrl);
+        activeAbortController = ctrl;
         try {
+          assertOutboundPromptSafe(historyText);
           const tokenMeta = document.querySelector('meta[name="linq-session-token"]');
           const headers = { "Content-Type": "application/json" };
           if (tokenMeta && tokenMeta.content) headers["X-LinQ-Token"] = tokenMeta.content;
+          const preBuildOk = arePreBuildGatesSatisfied();
           const res = await fetch("/api/chat", {
             method: "POST",
             headers,
-            signal: activeAbortController.signal,
-            body: JSON.stringify({ message: historyText, history: chatHistory }),
+            signal: ctrl.signal,
+            body: JSON.stringify({
+              message: historyText,
+              history: chatHistory,
+              project_id: flowState.projectId,
+              stage: currentStage,
+              requirements_locked: isRequirementsGateValid(),
+              exploration_verified: isCurrentExplorationValid(),
+              allow_write: preBuildOk && (currentStage === "build" || currentStage === "debug"),
+            }),
           });
           const data = await res.json();
-          if (myEpoch !== sessionEpoch) return;
-          if (!res.ok) throw new Error(data.error || `HTTP ${res.status}`);
+          if (isStaleReq()) return;
+          if (!res.ok) throw new Error(data.reply || data.error || `HTTP ${res.status}`);
           if (data.cancelled) {
             liveBubble.textContent = "（応答を停止しました）";
             return;
@@ -3171,13 +3242,14 @@
           await applyParsedAiTurn(parsed, Boolean(getSavedKey().key), liveBubble, myEpoch);
           return;
         } catch (err) {
-          if (myEpoch !== sessionEpoch) return;
+          if (isStaleReq()) return;
           liveBubble.textContent = userCancelledRequest || (err && err.name === "AbortError")
             ? "（応答を停止しました）"
             : `通信エラー: ${err.message}`;
           return;
         } finally {
-          activeAbortController = null;
+          inFlightControllers.delete(myReqId);
+          if (activeAbortController === ctrl) activeAbortController = null;
         }
       }
 
@@ -3193,21 +3265,21 @@
         for (let attempt = 0; attempt < 2; attempt++) {
           try {
             const rawReply = await callDirectBrowserAI(text, provider, model, key, baseUrl, attachments, (partial) => {
-              if (myEpoch !== sessionEpoch) return;
+              if (isStaleReq()) return;
               const visible = stripStreamingTags(partial);
               if (visible) {
                 lastPartial = visible;
                 liveBubble.textContent = visible;
               }
             });
-            if (myEpoch !== sessionEpoch) return;
+            if (isStaleReq()) return;
             const parsed = parseAiDirectives(rawReply);
             chatHistory.push({ role: "user", text: historyText });
             chatHistory.push({ role: "ai", text: parsed.cleanText });
             await applyParsedAiTurn(parsed, true, liveBubble, myEpoch);
             return;
           } catch (err) {
-            if (myEpoch !== sessionEpoch) return;
+            if (isStaleReq()) return;
             if (userCancelledRequest) {
               setStage(currentStage);
               liveBubble.textContent = lastPartial ? `${lastPartial}\n\n（応答を停止しました）` : "（応答を停止しました）";
@@ -3218,7 +3290,7 @@
                 ? `${lastPartial}\n\n🔄 通信が瞬断したため自動で再接続しています…`
                 : "🔄 通信が瞬断したため自動で再接続しています…";
               await new Promise((res) => setTimeout(res, 1500));
-              if (myEpoch !== sessionEpoch) return;
+              if (isStaleReq()) return;
               continue;
             }
             setStage(currentStage);
@@ -3437,8 +3509,13 @@
     // R3-07: Complete Project Isolation on Conversation Reset
     document.getElementById("btnResetChat").addEventListener("click", () => {
       sessionEpoch += 1;
+      activeRequestId += 1;
       userCancelledRequest = true;
       userCancelledReview = true;
+      for (const ctrl of inFlightControllers.values()) {
+        try { ctrl.abort(); } catch (_) {}
+      }
+      inFlightControllers.clear();
       if (activeAbortController) {
         try { activeAbortController.abort(); } catch (_) {}
         activeAbortController = null;
@@ -3826,7 +3903,12 @@
     chatForm.addEventListener("submit", async (ev) => {
       ev.preventDefault();
       if (isSending) {
+        activeRequestId += 1;
         userCancelledRequest = true;
+        for (const ctrl of inFlightControllers.values()) {
+          try { ctrl.abort(); } catch (_) {}
+        }
+        inFlightControllers.clear();
         if (activeAbortController) {
           try { activeAbortController.abort(); } catch (_) {}
         }
@@ -3846,12 +3928,15 @@
       chatInput.value = "";
       resizeChatInput();
       const submitEpoch = sessionEpoch;
+      const myReqId = ++activeRequestId;
+      userCancelledRequest = false;
       isSending = true;
       sendBtn.textContent = "停止";
       try {
-        await handleUserText(text, filesToSend);
+        await handleUserText(text, filesToSend, myReqId);
       } finally {
-        if (submitEpoch === sessionEpoch) {
+        // R4-A07: Only the latest active request of the same epoch may clear sending state
+        if (submitEpoch === sessionEpoch && myReqId === activeRequestId) {
           isSending = false;
           sendBtn.textContent = "送信";
           saveSessionState();
@@ -3908,45 +3993,86 @@
       });
     });
 
-    function saveSessionState() {
-      try {
-        if (!chatHistory.length) return;
-        const snapshot = {
-          v: 3,
-          savedAt: Date.now(),
-          stage: currentStage,
-          parts: currentPartsData,
-          flowState: {
-            projectId: flowState.projectId,
-            specVersion: flowState.specVersion,
-            approvedSpecVersion: flowState.approvedSpecVersion,
-            requirementsLocked: flowState.requirementsLocked,
-            requirementsApprovedAt: flowState.requirementsApprovedAt || "",
-            requirementsText: String(flowState.requirementsText || ""), // Full text preserved for exact SHA-256 verification
-            requirementsHash: flowState.requirementsHash || "",
-            explorationEvidence: flowState.explorationEvidence,
-            reviewPassed: flowState.reviewPassed,
-            reviewedDigest: flowState.reviewedDigest || "",
-            reviewedZipSha256: flowState.reviewedZipSha256 || "",
-            lastReviewReport: String(flowState.lastReviewReport || "").slice(0, 4000),
-            lastReviewStatus: flowState.lastReviewStatus === "running" ? "idle" : flowState.lastReviewStatus,
-            usage: {
-              turns: Number(flowState.usage.turns) || 0,
-              inputTokens: Number(flowState.usage.inputTokens) || 0,
-              outputTokens: Number(flowState.usage.outputTokens) || 0,
-              estimatedUsd: Number(flowState.usage.estimatedUsd) || 0,
-            },
-            budgetUsd: Number(flowState.budgetUsd) || 3.0,
+    let lastSaveErrorAlertAt = 0;
+
+    function buildSessionSnapshot() {
+      return {
+        v: 3,
+        savedAt: Date.now(),
+        stage: currentStage,
+        parts: currentPartsData,
+        flowState: {
+          projectId: flowState.projectId,
+          specVersion: flowState.specVersion,
+          approvedSpecVersion: flowState.approvedSpecVersion,
+          requirementsLocked: flowState.requirementsLocked,
+          requirementsApprovedAt: flowState.requirementsApprovedAt || "",
+          requirementsText: String(flowState.requirementsText || ""), // Full text preserved for exact SHA-256 verification
+          requirementsHash: flowState.requirementsHash || "",
+          explorationEvidence: flowState.explorationEvidence,
+          reviewPassed: flowState.reviewPassed,
+          reviewedDigest: flowState.reviewedDigest || "",
+          reviewedZipSha256: flowState.reviewedZipSha256 || "",
+          lastReviewReport: String(flowState.lastReviewReport || "").slice(0, 4000),
+          lastReviewStatus: flowState.lastReviewStatus === "running" ? "idle" : flowState.lastReviewStatus,
+          usage: {
+            turns: Number(flowState.usage.turns) || 0,
+            inputTokens: Number(flowState.usage.inputTokens) || 0,
+            outputTokens: Number(flowState.usage.outputTokens) || 0,
+            estimatedUsd: Number(flowState.usage.estimatedUsd) || 0,
           },
-          filesCount: generatedFiles.size,
-          files: [...generatedFiles.entries()],
-          chatHistory: chatHistory.slice(-16).map((m) => ({
-            role: m.role,
-            text: String(m.text || "").slice(0, 1200),
-          })),
-        };
-        localStorage.setItem("linq_session_v2", JSON.stringify(snapshot));
-      } catch (_) {}
+          budgetUsd: Number(flowState.budgetUsd) || 3.0,
+        },
+        filesCount: generatedFiles.size,
+        files: [...generatedFiles.entries()],
+        chatHistory: chatHistory.slice(-16).map((m) => ({
+          role: m.role,
+          text: String(m.text || "").slice(0, 1200),
+        })),
+      };
+    }
+
+    function downloadSessionBackupJson() {
+      const jsonStr = JSON.stringify(buildSessionSnapshot(), null, 2);
+      const blob = new Blob([jsonStr], { type: "application/json" });
+      const url = URL.createObjectURL(blob);
+      const a = document.createElement("a");
+      a.href = url;
+      a.download = `linq-session-backup-${flowState.projectId}.json`;
+      document.body.appendChild(a);
+      a.click();
+      a.remove();
+      setTimeout(() => URL.revokeObjectURL(url), 4000);
+    }
+
+    function saveSessionState() {
+      if (!chatHistory.length) return true;
+      try {
+        localStorage.setItem("linq_session_v2", JSON.stringify(buildSessionSnapshot()));
+        return true;
+      } catch (err) {
+        // R4-A08: Never silently swallow localStorage QuotaExceededError / persistence failures
+        const now = Date.now();
+        if (now - lastSaveErrorAlertAt > 10000) {
+          lastSaveErrorAlertAt = now;
+          addMsg(
+            "ai",
+            `⚠ ブラウザの保存領域（localStorage）への自動保存に失敗しました（${(err && err.name) || "保存エラー"}）。ページを閉じると最新の作業内容が失われる恐れがあるため、下のボタンでJSONバックアップを退避してください。`
+          );
+          const wrap = document.createElement("div");
+          wrap.style.marginTop = "4px";
+          const btn = document.createElement("button");
+          btn.type = "button";
+          btn.className = "m-btn";
+          btn.style.padding = "6px 12px";
+          btn.style.fontSize = "11.5px";
+          btn.textContent = "💾 作業内容をJSONバックアップ保存";
+          btn.addEventListener("click", () => downloadSessionBackupJson());
+          wrap.appendChild(btn);
+          document.getElementById("chatLog").appendChild(wrap);
+        }
+        return false;
+      }
     }
 
     async function restoreSessionState() {

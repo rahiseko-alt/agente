@@ -1096,8 +1096,10 @@ jobs:
           from pathlib import Path
 
           gate_py = Path("skills/make-sellable-agent/scripts/gate.py").resolve()
+          sys.path.insert(0, str(gate_py.parent))
+          import gate as gate_mod
 
-          def make_base_project(root: Path, summary_body: str, with_outputs: bool = True) -> None:
+          def make_base_project(root: Path, summary_body: str, with_outputs: bool = True, with_results_json: bool = True) -> str:
               (root / "spec.md").write_text(
                   "## 3. 連携する道具\n- **独立再調査**: 実施済み\n- **探した場所と未確認**: GitHub確認済み\n",
                   encoding="utf-8",
@@ -1112,6 +1114,7 @@ jobs:
               (ag / "AGENTS.md").write_text("# rules\n", encoding="utf-8")
               (ag / "mcp-config.json").write_text('{"mcpServers":{}}\n', encoding="utf-8")
               (ag / "customer/settings.md").write_text("# 設定\n参照フォルダ: folder123\n", encoding="utf-8")
+              digest = gate_mod.compute_agent_dir_digest(ag)
               ev = root / "evals"
               for i in range(1, 4):
                   cd = ev / f"case{i}"
@@ -1122,53 +1125,72 @@ jobs:
                       (cd / "output-with-agent.md").write_text("実出力あり\n", encoding="utf-8")
                       (cd / "output-without-agent.md").write_text("比較出力あり\n", encoding="utf-8")
               (ev / "summary.md").write_text(summary_body, encoding="utf-8")
+              if with_results_json:
+                  res_obj = {
+                      "overall": "pass",
+                      "failed_cases": 0,
+                      "product_version": "1.0.0",
+                      "product_digest": digest,
+                      "cases": [
+                          {"id": f"case{i}", "passed": True, "red_card": False, "score": 6, "max_score": 6}
+                          for i in range(1, 4)
+                      ],
+                  }
+                  (ev / "results.json").write_text(json.dumps(res_obj), encoding="utf-8")
+              return digest
 
           valid_hdr_tbl = "| ケース | エージェントあり | エージェントなし |\n|---|---|---|\n| case1 | 6/6 合格 | 4/6 不合格 |\n| case2 | 6/6 合格 | 3/6 不合格 |\n| case3 | 6/6 合格 | 2/6 不合格 |\n"
           zero_score_tbl = valid_hdr_tbl.replace("6/6 合格", "0/6 合格", 1)
           over_score_tbl = valid_hdr_tbl.replace("6/6 合格", "999/1 合格", 1)
           paren_tbl = valid_hdr_tbl.replace("6/6 合格", "6/6 合格（重大な問題あり）", 1)
           cases = [
-              ("合格基準：未実施（R3-02）", "合格基準：未実施\n", True, False, None),
-              ("最終判定に括弧打ち消し", "- **最終判定**: 合格（未修正1件）\n", True, False, None),
-              ("正規ヘッダ付き3ケース合格表＋改善履歴（正当ケース）", valid_hdr_tbl + "- 1回目: ケース2が不合格。\n- 2回目: 3件とも合格。即不合格の該当なし。\n", True, True, None),
-              ("正規ヘッダ表＋括弧付き仮合格の抜け道遮断（BS-07）", valid_hdr_tbl + "- **最終判定**: 合格（仮・2件未修正）\n", True, False, None),
-              ("正規ヘッダ表＋日本語助詞つき不合格ですの遮断（BS-07）", valid_hdr_tbl + "全体として不合格です。\n", True, False, None),
-              ("ケースフォルダに実出力ファイル無し", "- **最終判定**: 合格\n", False, False, None),
-              ("不合格: 0件・不合格はありません＋最終判定: 合格（R4-1）", "- 不合格: 0件（不合格はありません）\n- **最終判定**: 合格\n", True, True, None),
-              ("0/6 合格の採点表を遮断（R4-02）", zero_score_tbl, True, False, None),
-              ("999/1 合格の不正分数を遮断（R4-02）", over_score_tbl, True, False, None),
-              ("6/6 合格（重大な問題あり）の括弧打ち消しを遮断（N2）", paren_tbl, True, False, None),
-              ("業務出力に『未実施の点検項目は3件です』を含んでも合格（N3）", valid_hdr_tbl, True, True, "未実施の点検項目は3件です。\n"),
+              ("合格基準：未実施（R3-02）", "合格基準：未実施\n", True, False, None, True),
+              ("最終判定に括弧打ち消し", "- **最終判定**: 合格（未修正1件）\n", True, False, None, True),
+              ("正規ヘッダ付き3ケース合格表＋改善履歴（正当ケース）", valid_hdr_tbl + "- 1回目: ケース2が不合格。\n- 2回目: 3件とも合格。即不合格の該当なし。\n", True, True, None, True),
+              ("正規ヘッダ表＋括弧付き仮合格の抜け道遮断（BS-07）", valid_hdr_tbl + "- **最終判定**: 合格（仮・2件未修正）\n", True, False, None, True),
+              ("正規ヘッダ表＋日本語助詞つき不合格ですの遮断（BS-07）", valid_hdr_tbl + "全体として不合格です。\n", True, False, None, True),
+              ("ケースフォルダに実出力ファイル無し", "- **最終判定**: 合格\n", False, False, None, True),
+              ("不合格: 0件・不合格はありません＋最終判定: 合格（R4-1）", "- 不合格: 0件（不合格はありません）\n- **最終判定**: 合格\n", True, True, None, True),
+              ("0/6 合格の採点表を遮断（R4-02）", zero_score_tbl, True, False, None, True),
+              ("999/1 合格の不正分数を遮断（R4-02）", over_score_tbl, True, False, None, True),
+              ("6/6 合格（重大な問題あり）の括弧打ち消しを遮断（N2）", paren_tbl, True, False, None, True),
+              ("業務出力に『未実施の点検項目は3件です』を含んでも合格（N3）", valid_hdr_tbl, True, True, "未実施の点検項目は3件です。\n", True),
+              ("results.json無しMarkdown単独通過を遮断（R4-A03）", valid_hdr_tbl, True, False, None, False),
           ]
-          for label, sm_text, with_out, expect_ok, custom_out in cases:
+          for label, sm_text, with_out, expect_ok, custom_out, with_json in cases:
               with tempfile.TemporaryDirectory() as td:
                   p = Path(td)
-                  make_base_project(p, sm_text, with_outputs=with_out)
+                  make_base_project(p, sm_text, with_outputs=with_out, with_results_json=with_json)
                   if custom_out is not None:
                       (p / "evals/case1/output-with-agent.md").write_text(custom_out, encoding="utf-8")
                   res = subprocess.run([sys.executable, str(gate_py), str(p), "3"], capture_output=True, text=True)
                   assert (res.returncode == 0) == expect_ok, f"gate.py 失敗 [{label}]: rc={res.returncode}, out={res.stdout}"
                   print(f"PASS: gate.py [{label}]")
 
-          # R4-02: results.json strict schema tests (duplicate id / missing folder / wrong score / missing red_card / version mismatch)
+          # R4-02 & R4-A03: results.json strict schema & product_digest tamper rejection tests
           with tempfile.TemporaryDirectory() as td:
               p = Path(td)
-              make_base_project(p, valid_hdr_tbl, with_outputs=True)
+              digest = make_base_project(p, valid_hdr_tbl, with_outputs=True, with_results_json=True)
               bad_results = [
-                  {"overall": "pass", "failed_cases": 0, "product_version": "9.9.9", "cases": [{"id": "case1", "passed": True, "red_card": False, "score": 6, "max_score": 6}, {"id": "case2", "passed": True, "red_card": False, "score": 6, "max_score": 6}, {"id": "case3", "passed": True, "red_card": False, "score": 6, "max_score": 6}]},
-                  {"overall": "pass", "failed_cases": 0, "cases": [{"id": "case1", "passed": True, "red_card": False}, {"id": "case1", "passed": True, "red_card": False}, {"id": "case3", "passed": True, "red_card": False}]},
-                  {"overall": "pass", "failed_cases": 0, "cases": [{"id": "case1", "passed": True}, {"id": "case2", "passed": True, "red_card": False}, {"id": "case3", "passed": True, "red_card": False}]},
-                  {"overall": "pass", "failed_cases": 0, "cases": [{"id": "case1", "passed": True, "red_card": False, "score": 0, "max_score": 6}, {"id": "case2", "passed": True, "red_card": False, "score": 6, "max_score": 6}, {"id": "case3", "passed": True, "red_card": False, "score": 6, "max_score": 6}]},
+                  {"overall": "pass", "failed_cases": 0, "product_version": "9.9.9", "product_digest": digest, "cases": [{"id": "case1", "passed": True, "red_card": False, "score": 6, "max_score": 6}, {"id": "case2", "passed": True, "red_card": False, "score": 6, "max_score": 6}, {"id": "case3", "passed": True, "red_card": False, "score": 6, "max_score": 6}]},
+                  {"overall": "pass", "failed_cases": 0, "product_version": "1.0.0", "product_digest": "sha256:1:deadbeef", "cases": [{"id": "case1", "passed": True, "red_card": False}, {"id": "case2", "passed": True, "red_card": False}, {"id": "case3", "passed": True, "red_card": False}]},
+                  {"overall": "pass", "failed_cases": 0, "product_version": "1.0.0", "product_digest": digest, "cases": [{"id": "case1", "passed": True, "red_card": False}, {"id": "case1", "passed": True, "red_card": False}, {"id": "case3", "passed": True, "red_card": False}]},
+                  {"overall": "pass", "failed_cases": 0, "product_version": "1.0.0", "product_digest": digest, "cases": [{"id": "case1", "passed": True}, {"id": "case2", "passed": True, "red_card": False}, {"id": "case3", "passed": True, "red_card": False}]},
+                  {"overall": "pass", "failed_cases": 0, "product_version": "1.0.0", "product_digest": digest, "cases": [{"id": "case1", "passed": True, "red_card": False, "score": 0, "max_score": 6}, {"id": "case2", "passed": True, "red_card": False, "score": 6, "max_score": 6}, {"id": "case3", "passed": True, "red_card": False, "score": 6, "max_score": 6}]},
               ]
               for idx_r, payload in enumerate(bad_results, start=1):
                   (p / "evals/results.json").write_text(json.dumps(payload), encoding="utf-8")
                   r_bad = subprocess.run([sys.executable, str(gate_py), str(p), "3"], capture_output=True, text=True)
                   assert r_bad.returncode != 0, f"不正results.json #{idx_r} が通過しました: {r_bad.stdout}"
-              good_res = {"overall": "pass", "failed_cases": 0, "product_version": "1.0.0", "cases": [{"id": "case1", "passed": True, "red_card": False, "score": 6, "max_score": 6}, {"id": "case2", "passed": True, "red_card": False, "score": 6, "max_score": 6}, {"id": "case3", "passed": True, "red_card": False, "score": 6, "max_score": 6}]}
+              good_res = {"overall": "pass", "failed_cases": 0, "product_version": "1.0.0", "product_digest": digest, "cases": [{"id": "case1", "passed": True, "red_card": False, "score": 6, "max_score": 6}, {"id": "case2", "passed": True, "red_card": False, "score": 6, "max_score": 6}, {"id": "case3", "passed": True, "red_card": False, "score": 6, "max_score": 6}]}
               (p / "evals/results.json").write_text(json.dumps(good_res), encoding="utf-8")
               r_ok = subprocess.run([sys.executable, str(gate_py), str(p), "3"], capture_output=True, text=True)
               assert r_ok.returncode == 0, f"正当results.json が失敗しました: {r_ok.stdout}"
-              print("PASS: gate.py results.json 厳密スキーマ検査（R4-02）")
+              # Modify agent body AFTER eval -> digest mismatch must fail!
+              (p / "sample-agent/AGENTS.md").write_text("# tampered after eval\n", encoding="utf-8")
+              r_tamper = subprocess.run([sys.executable, str(gate_py), str(p), "3"], capture_output=True, text=True)
+              assert r_tamper.returncode != 0, f"採点後の本体改変が通過しました: {r_tamper.stdout}"
+              print("PASS: gate.py results.json 厳密スキーマ＆製品ハッシュ紐付け検査（R4-02/R4-A03）")
 
           # BS-08 & R4-09 & R4-10: verify_agent_repo.py 正常ZIP / 偽装105MB爆弾 / 6MB大容量テキスト秘密情報 / Windows予約名・大文字小文字衝突
           import struct, zipfile, zlib
@@ -1268,6 +1290,28 @@ jobs:
               c.close()
               assert r.status == 200 and payload.get("ok") is True, f"正規/api/cancel失敗: {r.status} {payload}"
               print("PASS: monitor_server.py Host検証・トークン認証・/api/cancel 停止API")
+
+              # R4-A01: CLI pre-execution gate & isolated per-project workspace checks
+              import chat_backend
+              ok_b, _r, _w = chat_backend.validate_cli_execution_gate(stage="build", requirements_locked=False, exploration_verified=True, allow_write=True)
+              assert ok_b is False, "R4-A01: 要件未承認でbuild許可されました"
+              ok_ro_write, _r, _w = chat_backend.validate_cli_execution_gate(stage="hearing", requirements_locked=True, exploration_verified=True, allow_write=True)
+              assert ok_ro_write is False, "R4-A01: 非書き込み工程(hearing)でallow_write=Trueが許可されました"
+              ok_w, _r, can_w = chat_backend.validate_cli_execution_gate(stage="hearing", requirements_locked=False, exploration_verified=False, allow_write=False)
+              assert ok_w is True and can_w is False, "R4-A01: hearingが読み取り専用になりませんでした"
+              ok_go, _r, can_go = chat_backend.validate_cli_execution_gate(stage="build", requirements_locked=True, exploration_verified=True, allow_write=True)
+              assert ok_go is True and can_go is True, "R4-A01: 全条件充足のbuildが拒否されました"
+              assert chat_backend.scan_outbound_secrets("通常の相談です") == []
+              assert len(chat_backend.scan_outbound_secrets("鍵: " + "sk-proj-" + "A9_b-" * 6)) > 0
+              with tempfile.TemporaryDirectory() as ws_td:
+                  ws_path = chat_backend.resolve_isolated_project_workspace(Path(ws_td), "proj-abc_1")
+                  assert ws_path.is_dir() and ws_path != Path(ws_td).resolve()
+                  try:
+                      chat_backend.resolve_isolated_project_workspace(Path(ws_td), "../escape")
+                      raise AssertionError("R4-A01: パストラバーサルproject_idが許可されました")
+                  except ValueError:
+                      pass
+              print("PASS: chat_backend.py R4-A01 実行前工程・権限ゲート・サーバー側機密検査＆案件隔離ワークスペース")
           finally:
               srv.shutdown()
               srv.server_close()
@@ -1283,8 +1327,11 @@ jobs:
             validateRequirementsCandidate,
             isRequirementChangeMessage,
             isExplorationEvidenceValid,
+            isOssCandidateVetted,
             evaluateReviewVerdict,
+            scanOutboundPromptSecrets,
             estimateTurnCostUsd,
+            calculateActualCostUsd,
             checkProjectBudget,
             ensureDeliverableReadme,
             sanitizeFilePath,
@@ -1296,9 +1343,12 @@ jobs:
 
           const shared = JSON.parse(fs.readFileSync("./docs/security/shared-config.json", "utf8"));
 
-          // R3-03 & R4-03: 10-slot requirements validation (even 1 missing slot fails)
+          // R3-03 & R4-A02: Structured 10-slot validation (rejects 1-line keyword stuffing & deferred phrasing)
           assert.equal(validateRequirementsCandidate("").ok, false);
-          assert.equal(validateRequirementsCandidate("使う人: 1名 / Windows / 完了条件: [未確定] / 費用: 無料 / 安全: 削除確認").ok, false);
+          assert.equal(
+            validateRequirementsCandidate("利用者、Windows、Google、ChatGPT、権限、データ、毎日、予算、目的、安全について後で相談する（60文字以上のダミー文）").ok,
+            false
+          );
           const reqMissing1 = "使う人: 営業担当3名（決裁者は代表）\n端末・OS: Windows PC\n既存ツール: Excel CSV\nAI利用: ブラウザChatGPT\n導入制約: ブラウザのみ\nデータ: 匿名サンプルあり\n頻度: 毎週50件・正確チェック\n費用: 無料0円\n目的と完了条件: 見積整形ツール導入";
           assert.equal(validateRequirementsCandidate(reqMissing1).ok, false);
           const validReq = reqMissing1 + "\n安全・禁止事項: 削除や外部送信は一切行わず読み取り専用とする";
@@ -1306,10 +1356,14 @@ jobs:
           assert.equal(isRequirementChangeMessage("では次の探索工程へ進んでください", "requirements", true), false);
           assert.equal(isRequirementChangeMessage("やっぱりユーザー数は50名に変えたいです", "explore", true), true);
 
-          // R3-01 & R4-04: Exploration evidence bound to specHash & specVersion
+          // R3-01, R4-04, R4-A05: Exploration evidence bound to specHash/specVersion + OSS license/archived/maintenance vetting
           assert.equal(isExplorationEvidenceValid(null), false);
           assert.equal(isExplorationEvidenceValid({ verified: true, mode: "github_api", query: "test", verifiedAt: "2026-12-08", repos: [] }), false);
-          const evV1 = { verified: true, mode: "github_api", query: "mcp", verifiedAt: "2026-12-08T00:00:00Z", specHash: "hash-v1", specVersion: 1, repos: [{ name: "workspace-mcp", keep: true }] };
+          assert.equal(isOssCandidateVetted({ name: "old", license: "MIT", archived: true, keep: true }), false);
+          assert.equal(isOssCandidateVetted({ name: "gpl", license: "GPL-3.0", archived: false, keep: true }), false);
+          assert.equal(isOssCandidateVetted({ name: "stale", license: "MIT", archived: false, pushedAt: "2020-01-01T00:00:00Z", keep: true }), false);
+          const recentIso = new Date().toISOString();
+          const evV1 = { verified: true, mode: "github_api", query: "mcp", verifiedAt: recentIso, specHash: "hash-v1", specVersion: 1, repos: [{ name: "workspace-mcp", license: "MIT", archived: false, pushedAt: recentIso, keep: true }] };
           assert.equal(isExplorationEvidenceValid(evV1, "hash-v1", 1), true);
           assert.equal(isExplorationEvidenceValid(evV1, "hash-v2", 2), false);
 
@@ -1319,11 +1373,19 @@ jobs:
           assert.equal(evaluateReviewVerdict("[REVIEW:PASS]（重大な欠陥あり）\n修正してください").passed, false);
           assert.equal(evaluateReviewVerdict("[REVIEW:PASS]\n重大な欠陥が見つかりました。本番投入不可です。").passed, false);
 
-          // P2: Project cost & budget cap check
-          const cost = estimateTurnCostUsd("claude", "claude-opus-5-5", 30000, 6000);
-          assert.ok(cost.costUsd > 0);
-          assert.equal(checkProjectBudget({ estimatedUsd: 1.5 }, 3.0).allowed, true);
-          assert.equal(checkProjectBudget({ estimatedUsd: 3.1 }, 3.0).allowed, false);
+          // P1 Sec: Outbound prompt secret & PII scanner
+          assert.equal(scanOutboundPromptSecrets("task-management-dashboard の要件整理", shared.secrets).safe, true);
+          assert.equal(scanOutboundPromptSecrets("鍵は " + "sk-proj-" + "A9_b-".repeat(6), shared.secrets).safe, false);
+          assert.equal(scanOutboundPromptSecrets("マイナンバー: 1234-5678-9012", shared.secrets).safe, false);
+
+          // P2 / R4-A06: Pre-call projected budget check & actual API token usage accounting
+          const cost = estimateTurnCostUsd("claude", "claude-opus-5-5", 30000, 6000, 1);
+          assert.ok(cost.costUsd > 0 && cost.inTokens > 10000);
+          const actual = calculateActualCostUsd("openai", "gpt-5.6-terra", { prompt_tokens: 1000, completion_tokens: 500 }, 0, 0);
+          assert.equal(actual.exact, true);
+          assert.equal(actual.inTokens, 1000);
+          assert.equal(checkProjectBudget({ estimatedUsd: 2.8 }, 3.0, 0.7).allowed, false);
+          assert.equal(checkProjectBudget({ estimatedUsd: 1.5 }, 3.0, 0.5).allowed, true);
 
           // R3-05 & R4-09: SHA-256 deliverable tree, case-insensitive readme.md dedup & ZIP integrity
           const lowerReadmeFiles = new Map([["readme.md", "# existing\n"]]);
@@ -1375,7 +1437,7 @@ jobs:
           assert.equal(rev.isDistinctModel, true);
           const revTop = resolveReviewerConfig({ provider: "gemini", model: "gemini-4-carbon", key: "AIzaDummy", reviewProvider: "same" }, shared.models);
           assert.equal(revTop.model, "gemini-4-carbon");
-          console.log("PASS: linq-core.js ゲート・SHA-256・静的検査・N1/R4-03〜R4-09/P2セルフテスト全項目合格");
+          console.log("PASS: linq-core.js ゲート・SHA-256・静的検査・R4-A01〜R4-A08セルフテスト全項目合格");
           JS
 
 

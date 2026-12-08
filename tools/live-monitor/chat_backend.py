@@ -233,12 +233,111 @@ def _call_anthropic(message: str, history: list[dict[str, str]]) -> str:
     return "".join(b.get("text", "") for b in blocks if b.get("type") == "text").strip() or "（応答が空でした）"
 
 
+SAFE_PROJECT_ID_RE = re.compile(r"^[A-Za-z0-9_-]{1,64}$")
+WRITE_STAGES = {"build", "debug"}
+KNOWN_STAGES = {"hearing", "requirements", "explore", "plan", "build", "review", "debug", "done"}
+
+
+def _load_shared_secret_rules() -> tuple[list[tuple[re.Pattern[str], str]], re.Pattern[str], tuple[str, ...]]:
+    data = json.loads(_SHARED_CFG_PATH.read_text(encoding="utf-8"))
+    sec = data["secrets"]
+    patterns = [(re.compile(item["regex"]), item["label"]) for item in sec["patterns"]]
+    assign_re = re.compile(sec["assignRegex"], re.IGNORECASE)
+    hints = tuple(sec["placeholderHints"])
+    return patterns, assign_re, hints
+
+
+_SECRET_PATTERNS, _ASSIGN_SECRET_RE, _PLACEHOLDER_HINTS = _load_shared_secret_rules()
+_CC_RE = re.compile(r"(?<![0-9])(?:\d[ -]?){13,19}(?![0-9])")
+_MYNUM_RE = re.compile(r"(?:マイナンバー|個人番号)[^\n]{0,16}(?<![0-9])\d{4}[-\s]?\d{4}[-\s]?\d{4}(?![0-9])")
+
+
+def _is_valid_luhn(digits: str) -> bool:
+    total = 0
+    alt = False
+    for ch in reversed(digits):
+        n = ord(ch) - 48
+        if alt:
+            n *= 2
+            if n > 9:
+                n -= 9
+        total += n
+        alt = not alt
+    return total % 10 == 0
+
+
+def scan_outbound_secrets(text: str) -> list[str]:
+    """Review #3: サーバー側（/api/chat）でも外部API・CLI送信前に秘密情報・個人情報を検査する。"""
+    findings: list[str] = []
+    if not text:
+        return findings
+    for pat, label in _SECRET_PATTERNS:
+        if pat.search(text):
+            findings.append(label)
+    for m in _ASSIGN_SECRET_RE.finditer(text):
+        val = m.group(1)
+        low = val.lower()
+        if any(h in low for h in _PLACEHOLDER_HINTS) or len(set(val)) <= 2:
+            continue
+        findings.append("秘密情報らしい生値の代入")
+        break
+    for m in _CC_RE.finditer(text):
+        digits = re.sub(r"[^0-9]", "", m.group(0))
+        if 13 <= len(digits) <= 19 and set(digits) != {"0"} and _is_valid_luhn(digits):
+            findings.append("クレジットカード番号形式")
+            break
+    if _MYNUM_RE.search(text):
+        findings.append("マイナンバー（個人番号）形式")
+    return list(dict.fromkeys(findings))
+
+
+def resolve_isolated_project_workspace(repo_root: Path, project_id: str | None) -> Path:
+    """R4-A01: 案件ごとに隔離された専用作業ディレクトリを返す（リポジトリ本体直下を CLI の cwd に渡さない）。"""
+    pid = (project_id or "default").strip()
+    if not SAFE_PROJECT_ID_RE.match(pid):
+        raise ValueError(f"不正な project_id です（英数字・ハイフン・アンダースコアのみ許可）: {pid!r}")
+    base = (repo_root / ".local" / "workspaces").resolve()
+    target = (base / pid).resolve()
+    if base not in target.parents:
+        raise ValueError("隔離ワークスペース外のパスは許可されていません")
+    target.mkdir(parents=True, exist_ok=True)
+    return target
+
+
+def validate_cli_execution_gate(
+    stage: str = "hearing",
+    requirements_locked: bool = False,
+    exploration_verified: bool = False,
+    allow_write: bool = False,
+) -> tuple[bool, str, bool]:
+    """R4-A01: CLI 起動前に工程ゲートと書き込み権限を機械判定する。(allowed, reason, can_write)"""
+    st = (stage or "hearing").strip().lower()
+    if st not in KNOWN_STAGES:
+        return False, f"未知の工程 '{stage}' のため安全側で CLI 実行を拒否しました。", False
+    if allow_write and st not in WRITE_STAGES:
+        return False, f"読み取り専用工程 '{st}' では書き込み許可（allow_write=True）を使用できません。", False
+    if st in WRITE_STAGES:
+        if not requirements_locked:
+            return False, "要件定義の本人承認（requirements_locked）が未完了のため、構築/書き込み系の CLI 実行を拒否しました。", False
+        if not exploration_verified:
+            return False, "実在OSS・外部装備の探索証跡（exploration_verified）が未完了のため、構築/書き込み系の CLI 実行を拒否しました。", False
+        if not allow_write:
+            return False, "書き込み許可（allow_write）が明示されていないため、構築/書き込み系の CLI 実行を拒否しました。", False
+        return True, "", True
+    return True, "", False
+
+
 def run_chat_turn(
     message: str,
     history: list[dict[str, str]],
     broker: Any,
     repo_root: Path,
     preferred_backend: str = "auto",
+    project_id: str | None = None,
+    stage: str = "hearing",
+    requirements_locked: bool = False,
+    exploration_verified: bool = False,
+    allow_write: bool = False,
 ) -> dict[str, Any]:
     with _PROC_LOCK:
         start_epoch = _CANCEL_EPOCH
@@ -258,7 +357,51 @@ def run_chat_turn(
             "final_state": "idle",
         }
 
-    is_build = bool(BUILD_INTENT_RE.search(message))
+    # Server-side outbound secret & PII scan across message + history BEFORE spawning CLI or calling external APIs
+    combined_outbound = "\n".join([str(message or ""), *(str(t.get("text", "")) for t in (history or []))])
+    secret_findings = scan_outbound_secrets(combined_outbound)
+    if secret_findings:
+        broker.update({"state": "idle", "tag": "BLOCKED", "title": "送信前機密検査により遮断しました"})
+        return {
+            "ok": False,
+            "blocked": True,
+            "backend": backend,
+            "reply": f"🔒 サーバー側送信前機密検査で禁止情報（{'・'.join(secret_findings)}）を検出したため、送信を遮断しました。",
+            "final_state": "idle",
+        }
+
+    # R4-A01: Pre-execution stage & permission gate BEFORE spawning any local CLI process
+    allowed, block_reason, can_write = validate_cli_execution_gate(
+        stage=stage,
+        requirements_locked=requirements_locked,
+        exploration_verified=exploration_verified,
+        allow_write=allow_write,
+    )
+    if not allowed:
+        broker.update({"state": "idle", "tag": "BLOCKED", "title": "工程ゲートにより実行を遮断しました"})
+        return {
+            "ok": False,
+            "blocked": True,
+            "backend": backend,
+            "reply": f"🔒 実行前ゲート遮断: {block_reason}",
+            "final_state": "idle",
+        }
+
+    workspace_dir: Path | None = None
+    if bid in ("claude", "codex"):
+        try:
+            workspace_dir = resolve_isolated_project_workspace(repo_root, project_id)
+        except ValueError as exc:
+            broker.update({"state": "idle", "tag": "BLOCKED", "title": "不正な案件IDのため実行を遮断しました"})
+            return {
+                "ok": False,
+                "blocked": True,
+                "backend": backend,
+                "reply": f"🔒 実行前ゲート遮断: {exc}",
+                "final_state": "idle",
+            }
+
+    is_build = can_write or bool(BUILD_INTENT_RE.search(message))
     broker.update({
         "state": "running" if is_build else "thinking",
         "tag": "CONSTRUCTING" if is_build else "EXPLORING",
@@ -269,10 +412,17 @@ def run_chat_turn(
     try:
         if bid == "claude":
             prompt = _format_prompt_with_history(message, history)
-            reply = _call_cli(["claude", "-p"], cwd=repo_root, stdin_text=prompt, expected_epoch=start_epoch)
+            cmd = ["claude", "-p"]
+            if not can_write:
+                cmd.extend(["--permission-mode", "plan"])
+            reply = _call_cli(cmd, cwd=workspace_dir or repo_root, stdin_text=prompt, expected_epoch=start_epoch)
         elif bid == "codex":
             prompt = _format_prompt_with_history(message, history)
-            reply = _call_cli(["codex", "exec", "-"], cwd=repo_root, stdin_text=prompt, expected_epoch=start_epoch)
+            cmd = ["codex", "exec"]
+            if not can_write:
+                cmd.extend(["--sandbox", "read-only"])
+            cmd.append("-")
+            reply = _call_cli(cmd, cwd=workspace_dir or repo_root, stdin_text=prompt, expected_epoch=start_epoch)
         elif bid == "gemini":
             reply = _call_gemini(message, history)
         elif bid == "openai":
@@ -302,4 +452,11 @@ def run_chat_turn(
         "title": "処理が完了しました" if is_build else "ヒアリング待機中",
         "agents": 1,
     })
-    return {"ok": True, "backend": backend, "reply": reply, "final_state": final_state}
+    return {
+        "ok": True,
+        "backend": backend,
+        "workspace": str(workspace_dir) if workspace_dir else "",
+        "read_only": not can_write,
+        "reply": reply,
+        "final_state": final_state,
+    }

@@ -368,8 +368,14 @@ class MonitorHandler(BaseHTTPRequestHandler):
                 self.server.broker,
                 repo_root=repo_root,
                 preferred_backend=self.server.preferred_backend,
+                project_id=str(payload.get("project_id") or "default"),
+                stage=str(payload.get("stage") or "hearing"),
+                requirements_locked=bool(payload.get("requirements_locked", False)),
+                exploration_verified=bool(payload.get("exploration_verified", False)),
+                allow_write=bool(payload.get("allow_write", False)),
             )
-            self._send_json(HTTPStatus.OK, res)
+            status = HTTPStatus.FORBIDDEN if res.get("blocked") else HTTPStatus.OK
+            self._send_json(status, res)
             return
 
         try:
