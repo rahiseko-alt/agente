@@ -8,6 +8,20 @@
 
 ---
 
+## 2026-12-08 第3回再レビュー・第4回＆第6回総合監査全件改修と追加バッドシナリオ30本（BS-11〜BS-40）全合格
+
+- **決めたこと**:
+  - 3回の監査サイクル（第3回再レビュー `N1〜N6`/`M6`、第4回総合監査 `R4-01〜R4-10`/`R4-A01〜R4-A08`、第6回対象別監査 `B-01/B-02/B-05`/`C-01〜C-03`/`E-02`/`A-01/A-04`）の全指摘を3コミット（`a054bb6`・`b3ca212`・`130fd42`）で段階的に改修し、各回で独立サブエージェントによる敵対的ブラインドテスト10本ずつ（計30本 `BS-11〜BS-40` 全合格）・独立コードレビュー（全回 `合格（違反0件）`）・GitHub Actions Guardrails **15 / 15 合格**（最新 Run `48200257887`）を確認した。
+  - 主な改修内容：秘密情報パターンの境界条件化・大容量ZIPテキストのストリーム検査・PII（メール/電話/顧客名・住所）外部送信遮断、工程ゲート終了分岐（`撤退`/`既存ツール採用`/`MVP完了`）の後続遮断、`gate.py` の `results.json`＋OS非依存 `product_digest`（SHA-256）必須化、ローカルCLIのサーバー側ゲート検証（`/api/gate-state`）・案件別ワークスペース隔離・読み取り専用フラグ・プロセスツリー停止、`agente-brain.json` 本体ハッシュ同期検査、LinQ の10枠構造化検証（第9枠統一・`後日決定` 排除）・仕様変更検知・OSS採用審査・承認要件の構築AI常時注入・事前見積もり＆実 `usage` 予算制御・リクエスト単位非同期競合防止・JSONバックアップ保存/復元UI、および教訓DBロックのPID生存確認。
+- **次にやること**（次回最初に開くスキル：案件進行時は `dev-flow`、本番デプロイ確認または教訓整理時は `lessons-db`）:
+  1. Cloudflare Workers 本番環境（`https://linq.rahiseko.workers.dev/`）へ最新コミット（`130fd42`）の静的アセットを再デプロイし、実 API キー・実 Google Drive 許可フォルダ・未認証遮断（`E-06`）の本番疎通を確認する。
+  2. 動画編集案件の制作記録（`video-editing-assist-build-records`）について、独立再調査追記・新 `gate.py`（`results.json`＋`product_digest`）通過・実機 MacBook Pro 受入確認を進める。
+  3. 必要に応じて `docs/lessons/` の棚卸し（`L-003` 卒業等）や、`index.html` のさらなるモジュール分割（`E-03`）を検討する。
+- **未解決の問題**（※2026-12-08 時点の記録。次回はブランチ・PR・状態を必ず再確認すること）:
+  - Cloudflare Workers 本番 URL（`https://linq.rahiseko.workers.dev/`）への最新コミット（`4045775`〜`130fd42`）の再デプロイおよび実 API キー・実 Drive・未認証アクセス拒否（`E-06`）の実環境検証は未実施。
+  - `main` ブランチ保護の `enforce_admins` は単独運用の便宜上 `false` のまま（`E-01`）。また `actions/checkout` の Node 20 廃止予定警告（動作影響なし）が残存。
+  - 動画編集案件の Google 公式リモート Drive MCP 個人アカウント動作および過去コミット機密確認は引き続き未実施。
+
 ## 2026-12-08 第3回総合監査・再レビュー全件改修（Link原則・SHA-256完全性・単一正本化）と致命的バッドシナリオ10本全合格
 
 - **決めたこと**:
@@ -38,19 +52,3 @@
   - `main` ブランチ保護の `enforce_admins` は単独運用の便宜上 `false` のまま（必要時に `true` へ切り替え検討）。
   - Cloudflare Workers 本番 URL 上での実 API キーによる各プロバイダ疎通および Google Drive 許可フォルダ実測は未実施。
   - 動画編集案件の Google 公式リモート Drive MCP 個人アカウント動作・過去コミット機密確認は引き続き未実施。
-
-## 2026-12-06 新規案件2件の通し検証・5ステージWebGLライブモニター（実AI接続付き）・固定ルール反映
-
-- **決めたこと**:
-  - `dev-flow` で新規クライアント案件2件（①学校の先生向け授業スライド作成エージェント `v1.0.0` ステップ1〜7全合格・96分、②中小企業30名向けローカル給与計算システム `v1.0.0` 1円単位 `Decimal`・本物SSE＋最小カードWebGLガラスUI・独立レビュー/コード8/8/実ブラウザ7/7全合格）を構築・検証した（納品ZIP各1個を成果物出力）。
-  - `agente/tools/live-monitor/` を新設（`monitor_server.py`・`emit_status.py`・`chat_backend.py`・`index.html`：Python3標準ライブラリのみ・`127.0.0.1:8787`・起動時ブラウザ自動オープン）。5工程ごとに別表現へ切り替わるWebGL（待機・探索レーダー・0から3D構築・レーザー走査＆赤バグ撃破・結晶完成）と、手元の `claude`/`codex` CLI または `GEMINI_API_KEY`/`OPENAI_API_KEY`/`ANTHROPIC_API_KEY` を自動検出してチャット欄から直接AIを呼べる実接続を実装した。
-  - `AGENTS.md`・`skills/{dev-flow,grill-with-docs,make-sellable-agent}/SKILL.md` へ恒久ルール5点（①初回納品物はZIP 1個のみ提示、②完了時は「完了しました。」と明言、③素人向け質問は1問2行以内、④希望時期は恒平さんへ聞き直さない、⑤`dev-flow` 節目で `emit_status.py` を自動実行）を反映した。
-- **次にやること**（次回最初に開くスキル：案件進行時は `dev-flow`、教訓登録・参照時は `lessons-db`）:
-  1. 手元 Windows PC で `git pull` 後、`python tools/live-monitor/monitor_server.py` を起動し、実 `claude`/`codex` CLI または API キーでの5ステージWebGLチャット実動を確認する。
-  2. 今回のステップ5で検出した「Python3 Unicode正規表現の `\b` が日本語文字直結の電話番号ですり抜ける罠」を、恒平さん確認のうえ `docs/lessons/` へ匿名化登録する。
-  3. 事前ヒアリング表（`skills/dev-flow/references/pre-hearing-form.md` 下部の9枠→10枠整合）および動画編集案件の制作記録（`video-editing-assist-build-records`）の仕上げを進める。
-- **未解決の問題**（※2026-12-06 時点の記録。次回はブランチ・PR・状態を必ず再確認すること）:
-  - 授業スライドエージェントおよび給与計算システム（VMローカル・ZIP納品物）の Windows 実機での最終表示・印刷確認は未実施。
-  - `tools/live-monitor/chat_backend.py` の手元 Windows PC での実 `claude`/`codex` CLI 応答確認は未実施（`monitor_server.py` の `/api/backend`・`/api/chat`・SSE E2E は確認済み）。
-  - GitHub Actions 側の外部ツール検査（`guardrails.yml` ステップ8〜10）は push 後に自動検証される。
-
