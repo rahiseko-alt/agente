@@ -64,15 +64,15 @@ const SLOT_SPECS = [
   { key: "data", name: "6. データ・機密・実物見本", labelRe: /(?:データ|機密|個人情報|実物|見本|サンプル|資料|ファイル)/ },
   { key: "volume", name: "7. 頻度・処理量・正確さ基準", labelRe: /(?:頻度|処理量|正確さ|精度|件数|回数|誤差|品質基準)/ },
   { key: "budget", name: "8. 費用上限・予算条件", labelRe: /(?:費用|予算|月額|コスト|料金|課金|上限)/ },
-  { key: "goal", name: "9. 目的・範囲・完了条件", labelRe: /(?:目的|ゴール|対象範囲|範囲|完了条件|成果物|出力形式)/ },
+  { key: "schedule", name: "9. 希望時期・進め方（目的・範囲・完了条件）", labelRe: /(?:希望時期|進め方|スケジュール|納期|目的|ゴール|対象範囲|範囲|完了条件|成果物|出力形式)/ },
   { key: "safety", name: "10. 安全・禁止・確認境界", labelRe: /(?:安全|禁止|事前確認|確認境界|非破壊|削除|外部送信|保護|ロールバック)/ },
 ];
 
 const UNCERTAIN_VALUE_RE =
-  /<未記入>|\[未確定\]|(?<!解消・)未確定|\bTODO\b|\bTBD\b|未定|未聴取|確認待ち|確認中|検討中|後で相談|あとで相談|後で決め|あとで決め|追って決め|これから決め|AI推測|AI推定|分からない|わからない|不明|(?<![ァ-ヶー])仮(?![定名])/;
+  /<未記入>|\[未確定\]|(?<!解消・)未確定|\bTODO\b|\bTBD\b|未定|未聴取|未確認|未設定|確認待ち|確認中|確認予定|検討中|調整中|保留|後日|のちほど|後ほど|別途|要相談|相談のうえ|相談して|後で相談|あとで相談|後で決め|あとで決め|追って|これから決め|AI推測|AI推定|分からない|わからない|不明|(?<![ァ-ヶー])仮(?![定名])/;
 
 /**
- * R3-03 / R4-A02: Structured 10-slot requirements validator (accepts structured object OR per-line "項目: 確定値" text).
+ * R3-03 / R4-A02 / A-04: Structured 10-slot requirements validator (accepts structured object OR per-line "項目: 確定値" text).
  * Each line can satisfy AT MOST ONE slot and its value must be concrete (>=2 chars) with zero deferred/uncertain wording.
  */
 export function validateRequirementsCandidate(rawInput) {
@@ -82,7 +82,8 @@ export function validateRequirementsCandidate(rawInput) {
   if (rawInput && typeof rawInput === "object" && !Array.isArray(rawInput)) {
     const missing = [];
     for (const slot of SLOT_SPECS) {
-      const val = String(rawInput[slot.key] ?? "").trim();
+      const rawVal = rawInput[slot.key] ?? (slot.key === "schedule" ? rawInput.goal : undefined);
+      const val = String(rawVal ?? "").trim();
       if (val.length < 2) {
         missing.push(slot.name);
       } else if (UNCERTAIN_VALUE_RE.test(val)) {
@@ -102,7 +103,7 @@ export function validateRequirementsCandidate(rawInput) {
     errors.push("要件本文が空、または短すぎます（確定条件10枠を1項目1行で整理してから承認してください）。");
   }
   if (UNCERTAIN_VALUE_RE.test(text)) {
-    errors.push("要件本文に未確定・先送り・推測表現（未定 / 後で相談 / TODO / AI推測 等）が残っています。");
+    errors.push("要件本文に未確定・先送り・推測表現（未定 / 後日決定 / 後で相談 / TODO / AI推測 等）が残っています。");
   }
 
   // Parse structured lines: "- 項目名: 確定値" or "項目名：確定値" (1 line can satisfy at most 1 slot)
@@ -139,10 +140,10 @@ export function validateRequirementsCandidate(rawInput) {
 }
 
 const REQ_MODIFICATION_INTENT_RE =
-  /(?:要件|仕様|条件|対象|範囲|ゴール|完了条件|予算|費用|月額|OS|端末|環境|ツール|機能|人数|決裁|安全|禁止|出力|形式|連携|保存先)[\s\S]{0,24}(?:変更|変え|直し|修正|追加|削っ|やめ|切り替え|見直し|別のに)|(?:変更|変え|直し|修正|追加|切り替え|見直し)(?:したい|てほしい|してください|ます|たい|お願い)|やっぱり|(?:Windows|Mac|Linux|スマホ|iPhone|Android|無料|0円|ブラウザ|ローカル)[^。\n]{0,16}(?:向け|用|のみ|だけ)?(?:にし|へ変|に変)/i;
+  /(?:要件|仕様|条件|対象|範囲|ゴール|完了条件|予算|費用|月額|上限|OS|端末|環境|ツール|機能|人数|決裁|安全|禁止|出力|形式|連携|保存先|納期|時期)[\s\S]{0,28}(?:変更|変え|直し|修正|追加|削っ|やめ|切り替え|見直し|別のに|ではなく|じゃなくて|ではなくて|じゃなく|じゃありません|ではありません|から[^\n。]{1,20}(?:へ|に))|(?:変更|変え|直し|修正|追加|切り替え|見直し)(?:したい|てほしい|してください|ます|たい|お願い)|やっぱり|(?:ではなく|じゃなくて|ではなくて)[^\n。]{1,24}(?:です|にします|にして|お願い|に変更)|(?:Windows|Mac|Linux|スマホ|iPhone|Android|無料|0円|ブラウザ|ローカル)[^。\n]{0,16}(?:向け|用|のみ|だけ)?(?:にし|へ変|に変)/i;
 
 /**
- * R3-04: Detect whether a user chat message modifies requirements after lock
+ * R3-04 / C-01: Detect whether a user chat message modifies or corrects requirements after lock
  * without falsely firing on normal "次へ進めてください" progression right after approval.
  */
 export function isRequirementChangeMessage(userText, currentStage = "", requirementsLocked = false) {
@@ -166,11 +167,17 @@ export const SAFE_SPDX_LICENSES = new Set([
 ]);
 
 /**
- * R4-A05: Check whether an OSS repository candidate passes license, active-maintenance, and non-archived vetting.
+ * R4-A05 / C-2: Check whether an OSS repository candidate has valid repository identity, safe license, active maintenance, and is non-archived.
  */
 export function isOssCandidateVetted(repo, nowMs = Date.now()) {
   if (!repo || typeof repo !== "object") return false;
   if (repo.keep === false || repo.archived === true) return false;
+  const name = String(repo.name || "").trim();
+  const fullName = String(repo.fullName || "").trim();
+  const url = String(repo.url || "").trim();
+  if (!name || !/^[^/\s]+\/[^/\s]+$/.test(fullName) || !/^https:\/\/github\.com\/[^/\s]+\/[^/\s]+/i.test(url)) {
+    return false;
+  }
   const spdx = String(repo.license || "").trim();
   if (!SAFE_SPDX_LICENSES.has(spdx)) return false;
   const pushedStr = String(repo.pushedAt || "").trim();
@@ -183,7 +190,7 @@ export function isOssCandidateVetted(repo, nowMs = Date.now()) {
 
 /**
  * R3-01 / R4-04 / R4-A05: Verify genuine external equipment / OSS exploration evidence bound to the CURRENT approved spec
- * and containing at least one vetted (safe license, non-archived, maintained) candidate.
+ * and containing at least one vetted (identifiable, safe license, non-archived, maintained) candidate.
  */
 export function isExplorationEvidenceValid(evidence, expectedSpecHash = "", expectedSpecVersion = null) {
   if (!evidence || typeof evidence !== "object" || !evidence.verified) return false;
@@ -214,12 +221,12 @@ export function isExplorationEvidenceValid(evidence, expectedSpecHash = "", expe
 }
 
 const REVIEW_ZERO_NEGATION_RE =
-  /(?:重大(?:な)?欠陥|致命的(?:な)?(?:欠陥|違反)|違反|不合格|修正必須|問題)(?:[:：]|は|が)?\s*(?:0\s*件|0(?![0-9])|なし|ありません|ゼロ|検出されません|見つかりません)/g;
+  /(?:重大(?:な)?欠陥|致命的(?:な)?(?:欠陥|違反)|違反|不合格|修正必須|問題|バグ|不具合|エラー)(?:[:：]|は|が)?\s*(?:0\s*件|0(?![0-9])|なし|ありません|ゼロ|検出されません|見つかりません|出ません|発生しません)/g;
 const REVIEW_CONTRADICTION_RE =
-  /\[REVIEW:FAIL\]|条件付き合格|合格見込み|仮合格|本番投入不可|重大(?:な)?欠陥|致命的(?:な)?(?:欠陥|違反)|修正必須|要再修正|(?:全体|総合|最終|結論|判定)(?:として|は|：|:|\s)*[^\n。]*?不合格|不合格(?:です|でした|とする|と判定)/i;
+  /\[REVIEW:FAIL\]|条件付き合格|合格見込み|仮合格|本番投入不可|重大(?:な)?欠陥|致命的(?:な)?(?:欠陥|違反)|修正必須|要再修正|動作しません|動きません|実行できません|機能しません|起動しません|エラーが出|エラーが発生|クラッシュ|壊れてい|未実装|実装されて(?:いません|いない|ない)|バグがあ|不具合があ|欠陥があ|(?:全体|総合|最終|結論|判定)(?:として|は|：|:|\s)*[^\n。]*?不合格|不合格(?:です|でした|とする|と判定)/i;
 
 /**
- * R4-05: Strict AI review verdict evaluation — first line must be exact `[REVIEW:PASS]` with zero caveats or contradicting failure prose.
+ * R4-05 / C-2: Strict AI review verdict evaluation — first line must be exact `[REVIEW:PASS]` with zero caveats or contradicting failure prose.
  */
 export function evaluateReviewVerdict(reply) {
   const raw = String(reply ?? "").trim();
@@ -240,7 +247,7 @@ export function evaluateReviewVerdict(reply) {
   if (REVIEW_CONTRADICTION_RE.test(sanitizedBody)) {
     return {
       passed: false,
-      reason: "1行目は PASS ですが本文に重大欠陥・不合格・修正必須等の矛盾記述が検出されたため安全側で不合格としました",
+      reason: "1行目は PASS ですが本文に重大欠陥・動作不能・不合格・修正必須等の矛盾記述が検出されたため安全側で不合格としました",
       cleanReport: restBody,
     };
   }
@@ -263,7 +270,7 @@ function _isValidLuhn(digits) {
 }
 
 /**
- * P1 (Sec): Pre-transmission secret & sensitive PII scanner before sending prompts/attachments to external LLM APIs.
+ * P1 / B-02: Pre-transmission secret & PII scanner before sending prompts/attachments to external LLM APIs.
  */
 export function scanOutboundPromptSecrets(text, sharedSecrets) {
   const findings = [];
@@ -307,6 +314,17 @@ export function scanOutboundPromptSecrets(text, sharedSecrets) {
   // Japanese My Number (12 digits with context keyword)
   if (/(?:マイナンバー|個人番号)[^\n]{0,16}(?<![0-9])\d{4}[-\s]?\d{4}[-\s]?\d{4}(?![0-9])/.test(body)) {
     findings.push("マイナンバー（個人番号）形式");
+  }
+
+  // B-02: Personal information (email, Japanese phone number, labeled customer name/address)
+  if (/[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,}/.test(body)) {
+    findings.push("メールアドレス（個人情報）");
+  }
+  if (/(?<![0-9])(?:0[789]0[-\s]?\d{4}[-\s]?\d{4}|0\d{1,4}-\d{1,4}-\d{3,4})(?![0-9])/.test(body)) {
+    findings.push("電話番号（個人情報）");
+  }
+  if (/(?:顧客名|氏名|お名前|本名|住所|所在地)\s*[:：]\s*\S+/.test(body)) {
+    findings.push("顧客氏名・住所ラベル付き個人情報");
   }
 
   return { safe: findings.length === 0, findings: [...new Set(findings)] };
@@ -402,7 +420,7 @@ export function sanitizeFilePath(rawPath) {
 }
 
 /**
- * Mechanical static & structural cushion checks using shared secret patterns + cross-OS path checks + CSP-safe lexical checks.
+ * Mechanical static & structural cushion checks using shared secret patterns + cross-OS path checks + file/dir collision checks + CSP-safe lexical checks.
  */
 export function runMechanicalStaticChecks(filesMap, sharedSecrets) {
   const issues = [];
@@ -432,6 +450,18 @@ export function runMechanicalStaticChecks(filesMap, sharedSecrets) {
   const gplRe = /\b(?:AGPL|GPLv[23]|GNU General Public License)\b/i;
   const pyShellRe = /\bos\.(?:system|popen)\s*\(|\bshell\s*=\s*True\b/;
   const seenLowerPaths = new Map();
+  const parentDirsLower = new Map();
+
+  // C-03: Pre-collect all parent directory prefixes so file vs directory collisions (e.g. "a" and "a/b.txt") are caught
+  filesMap.forEach((_content, path) => {
+    const norm = String(path ?? "").replace(/\\/g, "/").replace(/^\/+|\/+$/g, "");
+    const parts = norm.split("/").filter(Boolean);
+    for (let i = 1; i < parts.length; i++) {
+      const pref = parts.slice(0, i).join("/");
+      const lowPref = pref.toLowerCase();
+      if (!parentDirsLower.has(lowPref)) parentDirsLower.set(lowPref, norm);
+    }
+  });
 
   filesMap.forEach((content, path) => {
     const rawPath = String(path ?? "");
@@ -457,6 +487,9 @@ export function runMechanicalStaticChecks(filesMap, sharedSecrets) {
         issues.push(`${rawPath}: 大文字・小文字を区別しないOSで衝突するパスを検出 (${seenLowerPaths.get(low)})`);
       } else {
         seenLowerPaths.set(low, norm);
+      }
+      if (parentDirsLower.has(low)) {
+        issues.push(`${rawPath}: ファイル名とディレクトリ名が衝突する展開不能パスを検出 (${parentDirsLower.get(low)})`);
       }
     }
 

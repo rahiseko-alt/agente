@@ -329,6 +329,30 @@ def verify_zip_archive(zip_path: Path, is_update_zip: bool, errors: list[str]) -
                 else:
                     seen_lower[low_norm] = norm.rstrip("/")
                 seen_pre.add(norm)
+            # C-03: ファイル名とディレクトリ名の衝突検出（例: a と a/b.txt、および a と空ディレクトリ a/）
+            file_paths_low: dict[str, str] = {}
+            parent_dirs_low: dict[str, str] = {}
+            for info in infos:
+                norm = info.filename.replace("\\", "/").strip("/")
+                if not norm:
+                    continue
+                parts = norm.split("/")
+                if info.is_dir():
+                    parent_dirs_low.setdefault(norm.lower(), info.filename)
+                    for idx_p in range(1, len(parts)):
+                        prefix = "/".join(parts[:idx_p])
+                        parent_dirs_low.setdefault(prefix.lower(), info.filename)
+                    continue
+                file_paths_low[norm.lower()] = norm
+                for idx_p in range(1, len(parts)):
+                    prefix = "/".join(parts[:idx_p])
+                    parent_dirs_low.setdefault(prefix.lower(), norm)
+            for low_f, orig_f in file_paths_low.items():
+                if low_f in parent_dirs_low:
+                    errors.append(
+                        f"{label}: ファイル名とディレクトリ名が衝突する展開不能な構造が含まれています: {orig_f} <-> {parent_dirs_low[low_f]}"
+                    )
+                    has_pre_err = True
             if has_pre_err:
                 return
 

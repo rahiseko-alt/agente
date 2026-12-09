@@ -305,7 +305,7 @@ class MonitorHandler(BaseHTTPRequestHandler):
             return
 
         path = self.path.split("?", 1)[0]
-        if path not in ("/api/event", "/api/chat", "/api/cancel"):
+        if path not in ("/api/event", "/api/chat", "/api/cancel", "/api/gate-state"):
             self._send_json(HTTPStatus.NOT_FOUND, {"error": "Not found"})
             return
 
@@ -313,7 +313,7 @@ class MonitorHandler(BaseHTTPRequestHandler):
             self._send_json(HTTPStatus.FORBIDDEN, {"error": "Forbidden origin"})
             return
 
-        if path in ("/api/chat", "/api/cancel"):
+        if path in ("/api/chat", "/api/cancel", "/api/gate-state"):
             if not self._is_authenticated():
                 self._send_json(HTTPStatus.UNAUTHORIZED, {"error": "Unauthorized: missing or invalid X-LinQ-Token"})
                 return
@@ -350,6 +350,25 @@ class MonitorHandler(BaseHTTPRequestHandler):
 
         if not isinstance(payload, dict):
             self._send_json(HTTPStatus.BAD_REQUEST, {"error": "JSON body must be an object"})
+            return
+
+        if path == "/api/gate-state":
+            from chat_backend import clear_server_project_gate, verify_and_register_project_gate
+            pid = str(payload.get("project_id") or "").strip()
+            if not pid:
+                self._send_json(HTTPStatus.BAD_REQUEST, {"error": "project_id is required"})
+                return
+            if payload.get("action") == "reset":
+                clear_server_project_gate(pid)
+                self._send_json(HTTPStatus.OK, {"ok": True, "project_id": pid, "reset": True})
+                return
+            res = verify_and_register_project_gate(
+                project_id=pid,
+                requirements_text=str(payload.get("requirements_text") or ""),
+                exploration_evidence=payload.get("exploration_evidence"),
+            )
+            status = HTTPStatus.OK if res.get("ok") else HTTPStatus.BAD_REQUEST
+            self._send_json(status, res)
             return
 
         if path == "/api/chat":

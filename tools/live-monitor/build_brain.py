@@ -140,6 +140,22 @@ def build_payload() -> dict:
     }
 
 
+def _compute_canonical_hash(obj: dict) -> str:
+    canonical = json.dumps(
+        {
+            "loadedFiles": obj.get("loadedFiles"),
+            "skills": obj.get("skills"),
+            "corePrompt": obj.get("corePrompt"),
+            "stageSkills": obj.get("stageSkills"),
+            "brainPrompt": obj.get("brainPrompt"),
+            "sharedConfig": obj.get("sharedConfig"),
+        },
+        ensure_ascii=False,
+        sort_keys=True,
+    )
+    return hashlib.sha256(canonical.encode("utf-8")).hexdigest()
+
+
 def main() -> None:
     parser = argparse.ArgumentParser(description="Build or verify agente-brain.json")
     parser.add_argument("--check", action="store_true", help="Verify agente-brain.json is up to date")
@@ -151,13 +167,14 @@ def main() -> None:
             print(f"ERROR: {OUT} が存在しません。build_brain.py を実行してください。")
             sys.exit(1)
         current = json.loads(OUT.read_text(encoding="utf-8"))
-        if current.get("sourceHash") != payload["sourceHash"]:
+        actual_body_hash = _compute_canonical_hash(current)
+        if current.get("sourceHash") != payload["sourceHash"] or actual_body_hash != payload["sourceHash"]:
             print(
-                "ERROR: tools/live-monitor/agente-brain.json が最新のルール・設定と一致していません。"
+                "ERROR: tools/live-monitor/agente-brain.json の本文またはハッシュが最新の正本ルール・設定と一致していません。"
                 "`python3 tools/live-monitor/build_brain.py` を再実行してください。"
             )
             sys.exit(1)
-        print(f"OK: agente-brain.json は正本ルール・共通設定と完全一致しています (sha256={payload['sourceHash'][:16]}...)")
+        print(f"OK: agente-brain.json は正本ルール・共通設定と本文含め完全一致しています (sha256={payload['sourceHash'][:16]}...)")
         return
 
     OUT.write_text(json.dumps(payload, ensure_ascii=False, indent=2), encoding="utf-8")

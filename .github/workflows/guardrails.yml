@@ -1291,8 +1291,9 @@ jobs:
               assert r.status == 200 and payload.get("ok") is True, f"正規/api/cancel失敗: {r.status} {payload}"
               print("PASS: monitor_server.py Host検証・トークン認証・/api/cancel 停止API")
 
-              # R4-A01: CLI pre-execution gate & isolated per-project workspace checks
+              # R4-A01 & B-01 & B-02: CLI pre-execution gate, server-side gate store, PII scan & isolated workspace
               import chat_backend
+              assert len(chat_backend.SYSTEM_PROMPT) > 1000, "A-01: chat_backend が agente-brain.json の本体ルールを読み込んでいません"
               ok_b, _r, _w = chat_backend.validate_cli_execution_gate(stage="build", requirements_locked=False, exploration_verified=True, allow_write=True)
               assert ok_b is False, "R4-A01: 要件未承認でbuild許可されました"
               ok_ro_write, _r, _w = chat_backend.validate_cli_execution_gate(stage="hearing", requirements_locked=True, exploration_verified=True, allow_write=True)
@@ -1303,6 +1304,11 @@ jobs:
               assert ok_go is True and can_go is True, "R4-A01: 全条件充足のbuildが拒否されました"
               assert chat_backend.scan_outbound_secrets("通常の相談です") == []
               assert len(chat_backend.scan_outbound_secrets("鍵: " + "sk-proj-" + "A9_b-" * 6)) > 0
+              assert len(chat_backend.scan_outbound_secrets("顧客名：山田テスト\n住所：架空市1番地\nメール：fictional@example.invalid")) >= 2
+              # B-01: Client-claimed allow_write=True without server-side verification must be blocked
+              chat_backend.clear_server_project_gate("unverified-proj")
+              g_unv = chat_backend.get_server_project_gate("unverified-proj")
+              assert g_unv["requirements_verified"] is False and g_unv["exploration_verified"] is False
               with tempfile.TemporaryDirectory() as ws_td:
                   ws_path = chat_backend.resolve_isolated_project_workspace(Path(ws_td), "proj-abc_1")
                   assert ws_path.is_dir() and ws_path != Path(ws_td).resolve()
@@ -1311,7 +1317,7 @@ jobs:
                       raise AssertionError("R4-A01: パストラバーサルproject_idが許可されました")
                   except ValueError:
                       pass
-              print("PASS: chat_backend.py R4-A01 実行前工程・権限ゲート・サーバー側機密検査＆案件隔離ワークスペース")
+              print("PASS: chat_backend.py A-01/B-01/B-02/R4-A01 サーバー側ゲート・PII検査＆案件隔離ワークスペース")
           finally:
               srv.shutdown()
               srv.server_close()
@@ -1343,40 +1349,46 @@ jobs:
 
           const shared = JSON.parse(fs.readFileSync("./docs/security/shared-config.json", "utf8"));
 
-          // R3-03 & R4-A02: Structured 10-slot validation (rejects 1-line keyword stuffing & deferred phrasing)
+          // R3-03, R4-A02, A-04, C-01: Structured 10-slot validation (rejects 1-line stuffing, 後日決定, etc.) + budget correction detection
           assert.equal(validateRequirementsCandidate("").ok, false);
           assert.equal(
             validateRequirementsCandidate("利用者、Windows、Google、ChatGPT、権限、データ、毎日、予算、目的、安全について後で相談する（60文字以上のダミー文）").ok,
             false
           );
-          const reqMissing1 = "使う人: 営業担当3名（決裁者は代表）\n端末・OS: Windows PC\n既存ツール: Excel CSV\nAI利用: ブラウザChatGPT\n導入制約: ブラウザのみ\nデータ: 匿名サンプルあり\n頻度: 毎週50件・正確チェック\n費用: 無料0円\n目的と完了条件: 見積整形ツール導入";
+          const allDeferred = "使う人: 後日決定\n端末・OS: 後日決定\n既存ツール: 後日決定\nAI利用: 後日決定\n導入制約: 後日決定\nデータ: 後日決定\n頻度: 後日決定\n費用: 後日決定\n希望時期・進め方: 後日決定\n安全・禁止事項: 後日決定";
+          assert.equal(validateRequirementsCandidate(allDeferred).ok, false);
+          const reqMissing1 = "使う人: 営業担当3名（決裁者は代表）\n端末・OS: Windows PC\n既存ツール: Excel CSV\nAI利用: ブラウザChatGPT\n導入制約: ブラウザのみ\nデータ: 匿名サンプルあり\n頻度: 毎週50件・正確チェック\n費用: 無料0円\n希望時期・進め方: 今週中にMVP試作から開始";
           assert.equal(validateRequirementsCandidate(reqMissing1).ok, false);
           const validReq = reqMissing1 + "\n安全・禁止事項: 削除や外部送信は一切行わず読み取り専用とする";
           assert.equal(validateRequirementsCandidate(validReq).ok, true);
           assert.equal(isRequirementChangeMessage("では次の探索工程へ進んでください", "requirements", true), false);
           assert.equal(isRequirementChangeMessage("やっぱりユーザー数は50名に変えたいです", "explore", true), true);
+          assert.equal(isRequirementChangeMessage("予算は月1万円ではなく月500円です。", "explore", true), true);
 
-          // R3-01, R4-04, R4-A05: Exploration evidence bound to specHash/specVersion + OSS license/archived/maintenance vetting
+          // R3-01, R4-04, R4-A05, C-2: Exploration evidence bound to specHash/specVersion + OSS identity/license/archived/maintenance vetting
           assert.equal(isExplorationEvidenceValid(null), false);
           assert.equal(isExplorationEvidenceValid({ verified: true, mode: "github_api", query: "test", verifiedAt: "2026-12-08", repos: [] }), false);
-          assert.equal(isOssCandidateVetted({ name: "old", license: "MIT", archived: true, keep: true }), false);
-          assert.equal(isOssCandidateVetted({ name: "gpl", license: "GPL-3.0", archived: false, keep: true }), false);
-          assert.equal(isOssCandidateVetted({ name: "stale", license: "MIT", archived: false, pushedAt: "2020-01-01T00:00:00Z", keep: true }), false);
           const recentIso = new Date().toISOString();
-          const evV1 = { verified: true, mode: "github_api", query: "mcp", verifiedAt: recentIso, specHash: "hash-v1", specVersion: 1, repos: [{ name: "workspace-mcp", license: "MIT", archived: false, pushedAt: recentIso, keep: true }] };
+          assert.equal(isOssCandidateVetted({ name: "no-id", license: "MIT", archived: false, pushedAt: recentIso, keep: true }), false);
+          assert.equal(isOssCandidateVetted({ name: "old", fullName: "o/old", url: "https://github.com/o/old", license: "MIT", archived: true, pushedAt: recentIso, keep: true }), false);
+          assert.equal(isOssCandidateVetted({ name: "gpl", fullName: "o/gpl", url: "https://github.com/o/gpl", license: "GPL-3.0", archived: false, pushedAt: recentIso, keep: true }), false);
+          assert.equal(isOssCandidateVetted({ name: "stale", fullName: "o/stale", url: "https://github.com/o/stale", license: "MIT", archived: false, pushedAt: "2020-01-01T00:00:00Z", keep: true }), false);
+          const evV1 = { verified: true, mode: "github_api", query: "mcp", verifiedAt: recentIso, specHash: "hash-v1", specVersion: 1, repos: [{ name: "workspace-mcp", fullName: "taylorwilsdon/google_workspace_mcp", url: "https://github.com/taylorwilsdon/google_workspace_mcp", license: "MIT", archived: false, pushedAt: recentIso, keep: true }] };
           assert.equal(isExplorationEvidenceValid(evV1, "hash-v1", 1), true);
           assert.equal(isExplorationEvidenceValid(evV1, "hash-v2", 2), false);
 
-          // R4-05: Strict AI review verdict evaluation (including colon zero-count bullet reports)
+          // R4-05 & C-2: Strict AI review verdict evaluation (rejects 動作しません contradiction)
           assert.equal(evaluateReviewVerdict("[REVIEW:PASS]\n重大な欠陥なし。違反0件。").passed, true);
           assert.equal(evaluateReviewVerdict("[REVIEW:PASS]\n- 重大な欠陥: 0件\n- 修正必須: なし").passed, true);
           assert.equal(evaluateReviewVerdict("[REVIEW:PASS]（重大な欠陥あり）\n修正してください").passed, false);
           assert.equal(evaluateReviewVerdict("[REVIEW:PASS]\n重大な欠陥が見つかりました。本番投入不可です。").passed, false);
+          assert.equal(evaluateReviewVerdict("[REVIEW:PASS]\nこのコードは動作しません。").passed, false);
 
-          // P1 Sec: Outbound prompt secret & PII scanner
+          // P1 / B-02: Outbound prompt secret & PII scanner
           assert.equal(scanOutboundPromptSecrets("task-management-dashboard の要件整理", shared.secrets).safe, true);
           assert.equal(scanOutboundPromptSecrets("鍵は " + "sk-proj-" + "A9_b-".repeat(6), shared.secrets).safe, false);
           assert.equal(scanOutboundPromptSecrets("マイナンバー: 1234-5678-9012", shared.secrets).safe, false);
+          assert.equal(scanOutboundPromptSecrets("顧客名：山田テスト\n住所：架空市1番地\nメール：fictional@example.invalid", shared.secrets).safe, false);
 
           // P2 / R4-A06: Pre-call projected budget check & actual API token usage accounting
           const cost = estimateTurnCostUsd("claude", "claude-opus-5-5", 30000, 6000, 1);
@@ -1387,7 +1399,7 @@ jobs:
           assert.equal(checkProjectBudget({ estimatedUsd: 2.8 }, 3.0, 0.7).allowed, false);
           assert.equal(checkProjectBudget({ estimatedUsd: 1.5 }, 3.0, 0.5).allowed, true);
 
-          // R3-05 & R4-09: SHA-256 deliverable tree, case-insensitive readme.md dedup & ZIP integrity
+          // R3-05, R4-09, C-03: SHA-256 deliverable tree, case-insensitive readme.md dedup, file/dir collision & ZIP integrity
           const lowerReadmeFiles = new Map([["readme.md", "# existing\n"]]);
           ensureDeliverableReadme(lowerReadmeFiles);
           assert.equal(lowerReadmeFiles.size, 1);
@@ -1404,7 +1416,7 @@ jobs:
           assert.notEqual(d1, d2);
           assert.notEqual(zHash1, await sha256Hex(buildStandardZipBytes([...files.entries()].sort().map(([path, content]) => ({ path, content })))));
 
-          // N1, D4, R4-09, N5: False-positive guard (task-management-dashboard, risk-assessment-template-v2), cross-OS path checks, lexical labels
+          // N1, D4, R4-09, C-03, N5: False-positive guard, cross-OS path checks, file/dir collision, lexical labels
           assert.equal(sanitizeFilePath("../../etc/passwd"), "");
           assert.equal(sanitizeFilePath("C:\\Windows\\system32\\cmd.exe"), "");
           assert.equal(sanitizeFilePath("docs/CON.txt"), "");
@@ -1420,12 +1432,15 @@ jobs:
             ["broken.py", "def f(:\n    print('unclosed)\n"],
             ["Readme.md", "a\n"],
             ["readme.md", "b\n"],
+            ["a", "file\n"],
+            ["a/b.txt", "nested\n"],
           ]);
           const issues = runMechanicalStaticChecks(badFiles, shared.secrets);
           assert.ok(issues.some((i) => i.includes("OpenAI Project APIキー")));
           assert.ok(issues.some((i) => i.includes("危険なシェル実行")));
           assert.ok(issues.some((i) => i.includes("Python括弧・引用符の不整合")));
           assert.ok(issues.some((i) => i.includes("衝突するパス")));
+          assert.ok(issues.some((i) => i.includes("ファイル名とディレクトリ名が衝突")));
 
           // 6.3 & M3: Cross-provider key guard & reviewer separation (no downgrade from carbon, ignore stale reviewKey when same)
           assert.equal(doesApiKeyMatchProvider("openai", "sk-ant-api03-abcdef", shared.models.keyPrefixes), false);
@@ -1437,7 +1452,7 @@ jobs:
           assert.equal(rev.isDistinctModel, true);
           const revTop = resolveReviewerConfig({ provider: "gemini", model: "gemini-4-carbon", key: "AIzaDummy", reviewProvider: "same" }, shared.models);
           assert.equal(revTop.model, "gemini-4-carbon");
-          console.log("PASS: linq-core.js ゲート・SHA-256・静的検査・R4-A01〜R4-A08セルフテスト全項目合格");
+          console.log("PASS: linq-core.js ゲート・SHA-256・静的検査・第6回監査全項目セルフテスト合格");
           JS
 
 

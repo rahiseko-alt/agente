@@ -744,6 +744,8 @@
       <input type="text" id="gdriveFolderId" placeholder="例: 1AbCdEfGhIjKlMnOpQrStUvWxYz（未設定時は検索不可）" autocomplete="off">
       <div class="key-hint">※ 承認済みJavaScript生成元：<code>https://linq.rahiseko.workers.dev</code>（Drive API仕様上 <code>drive.readonly</code> トークン＋許可フォルダID最新再照会で制限）</div>
       <div class="modal-actions">
+        <button type="button" id="btnExportBackup" title="現在の案件データをJSONバックアップ保存">💾 バックアップ保存</button>
+        <button type="button" id="btnImportBackup" title="保存済みJSONバックアップから復元">📂 バックアップ復元</button>
         <button type="button" class="del-btn" id="btnResetChat">会話リセット</button>
         <button type="button" class="del-btn" id="btnClearKey">キー削除</button>
         <button type="button" id="btnCloseKey">閉じる</button>
@@ -3211,6 +3213,8 @@
         activeAbortController = ctrl;
         try {
           assertOutboundPromptSafe(historyText);
+          await syncServerProjectGate("sync");
+          if (isStaleReq()) return;
           const tokenMeta = document.querySelector('meta[name="linq-session-token"]');
           const headers = { "Content-Type": "application/json" };
           if (tokenMeta && tokenMeta.content) headers["X-LinQ-Token"] = tokenMeta.content;
@@ -3529,6 +3533,7 @@
         searchAbortController = null;
       }
       cancelBackendIfRunning();
+      syncServerProjectGate("reset");
       clearDemoTimers();
 
       // Clear unsent attachments & input fields
@@ -4032,6 +4037,23 @@
       };
     }
 
+    async function syncServerProjectGate(action = "sync") {
+      if (!liveBackendAvailable) return;
+      try {
+        const tokenMeta = document.querySelector('meta[name="linq-session-token"]');
+        const headers = { "Content-Type": "application/json" };
+        if (tokenMeta && tokenMeta.content) headers["X-LinQ-Token"] = tokenMeta.content;
+        const body = action === "reset"
+          ? { project_id: flowState.projectId, action: "reset" }
+          : {
+              project_id: flowState.projectId,
+              requirements_text: flowState.requirementsLocked ? flowState.requirementsText : "",
+              exploration_evidence: isCurrentExplorationValid() ? flowState.explorationEvidence : null,
+            };
+        await fetch("/api/gate-state", { method: "POST", headers, body: JSON.stringify(body) });
+      } catch (_) {}
+    }
+
     function downloadSessionBackupJson() {
       const jsonStr = JSON.stringify(buildSessionSnapshot(), null, 2);
       const blob = new Blob([jsonStr], { type: "application/json" });
@@ -4045,8 +4067,27 @@
       setTimeout(() => URL.revokeObjectURL(url), 4000);
     }
 
+    function promptRestoreBackupJson() {
+      const inp = document.createElement("input");
+      inp.type = "file";
+      inp.accept = "application/json,.json";
+      inp.addEventListener("change", async () => {
+        const file = inp.files && inp.files[0];
+        if (!file) return;
+        try {
+          const text = await file.text();
+          const ok = await importSessionBackupJson(text);
+          if (!ok) addMsg("ai", "⚠ バックアップJSONの形式が不正なため復元できませんでした。");
+        } catch (err) {
+          addMsg("ai", `⚠ バックアップJSONの読み込みに失敗しました: ${err.message}`);
+        }
+      });
+      inp.click();
+    }
+
     function saveSessionState() {
       if (!chatHistory.length) return true;
+      syncServerProjectGate("sync");
       try {
         localStorage.setItem("linq_session_v2", JSON.stringify(buildSessionSnapshot()));
         return true;
@@ -4061,6 +4102,8 @@
           );
           const wrap = document.createElement("div");
           wrap.style.marginTop = "4px";
+          wrap.style.display = "flex";
+          wrap.style.gap = "6px";
           const btn = document.createElement("button");
           btn.type = "button";
           btn.className = "m-btn";
@@ -4068,20 +4111,73 @@
           btn.style.fontSize = "11.5px";
           btn.textContent = "💾 作業内容をJSONバックアップ保存";
           btn.addEventListener("click", () => downloadSessionBackupJson());
+          const btnImp = document.createElement("button");
+          btnImp.type = "button";
+          btnImp.className = "m-btn";
+          btnImp.style.padding = "6px 12px";
+          btnImp.style.fontSize = "11.5px";
+          btnImp.textContent = "📂 JSONバックアップから復元";
+          btnImp.addEventListener("click", () => promptRestoreBackupJson());
           wrap.appendChild(btn);
+          wrap.appendChild(btnImp);
           document.getElementById("chatLog").appendChild(wrap);
         }
         return false;
       }
     }
 
+    async function importSessionBackupJson(jsonText) {
+      try {
+        const parsed = JSON.parse(String(jsonText || ""));
+        const ok = await restoreSessionFromObject(parsed, true);
+        if (ok) saveSessionState();
+        return ok;
+      } catch (_) {
+        return false;
+      }
+    }
+
     async function restoreSessionState() {
       try {
-        await brainReady;
         const raw = localStorage.getItem("linq_session_v2");
         if (!raw) return false;
-        const s = JSON.parse(raw);
+        return await restoreSessionFromObject(JSON.parse(raw), false);
+      } catch (_) {
+        return false;
+      }
+    }
+
+    async function restoreSessionFromObject(s, isBackupImport = false) {
+      try {
+        await brainReady;
         if (!s || !Array.isArray(s.chatHistory) || !s.chatHistory.length) return false;
+        if (isBackupImport) {
+          sessionEpoch += 1;
+          activeRequestId += 1;
+          userCancelledRequest = true;
+          userCancelledReview = true;
+          for (const ctrl of inFlightControllers.values()) {
+            try { ctrl.abort(); } catch (_) {}
+          }
+          inFlightControllers.clear();
+          if (activeAbortController) {
+            try { activeAbortController.abort(); } catch (_) {}
+            activeAbortController = null;
+          }
+          if (reviewAbortController) {
+            try { reviewAbortController.abort(); } catch (_) {}
+            reviewAbortController = null;
+          }
+          if (searchAbortController) {
+            try { searchAbortController.abort(); } catch (_) {}
+            searchAbortController = null;
+          }
+          cancelBackendIfRunning();
+          await syncServerProjectGate("reset");
+          isSending = false;
+          sendBtn.textContent = "送信";
+          document.getElementById("chatLog").innerHTML = "";
+        }
         chatHistory.length = 0;
         s.chatHistory.forEach((m) => {
           if (m && (m.role === "user" || m.role === "ai") && typeof m.text === "string") {
@@ -4167,6 +4263,7 @@
         const { allowedStage } = enforceStageGate(s.stage || "hearing");
         setStage(allowedStage);
         updateMachineBar();
+        await syncServerProjectGate("sync");
         if (arePreBuildGatesSatisfied() && isReviewDigestValidSync()) {
           const dlBtn = document.createElement("button");
           dlBtn.type = "button";
@@ -4183,6 +4280,11 @@
         return false;
       }
     }
+
+    const btnExportBackupEl = document.getElementById("btnExportBackup");
+    if (btnExportBackupEl) btnExportBackupEl.addEventListener("click", () => downloadSessionBackupJson());
+    const btnImportBackupEl = document.getElementById("btnImportBackup");
+    if (btnImportBackupEl) btnImportBackupEl.addEventListener("click", () => { keyModal.classList.remove("open"); promptRestoreBackupJson(); });
 
     window.addEventListener("pagehide", saveSessionState);
 

@@ -24,7 +24,7 @@ from typing import Any
 import urllib.error
 import urllib.request
 
-SYSTEM_PROMPT = (
+_FALLBACK_SYSTEM_PROMPT = (
     "あなたは非エンジニア向けに専用エージェントや業務システムを仕立てる制作AIです。"
     "専門用語を避け、平易な日本語で結論から短く答えてください。"
     "ゼロからコードを自作するのではなく、既存SaaS・公式MCP・公式API・安全な実績OSS（MIT/Apache-2.0等）をリンクし、"
@@ -37,9 +37,26 @@ CLI_TIMEOUT_SECONDS = 180
 API_TIMEOUT_SECONDS = 90
 
 _SHARED_CFG_PATH = Path(__file__).resolve().parents[2] / "docs" / "security" / "shared-config.json"
+_BRAIN_JSON_PATH = Path(__file__).resolve().parent / "agente-brain.json"
 _PROC_LOCK = threading.Lock()
 _ACTIVE_PROCS: set[subprocess.Popen[str]] = set()
 _CANCEL_EPOCH = 0
+
+
+def _load_unified_system_prompt() -> str:
+    """A-01: agente本体正本（agente-brain.json の corePrompt）を読み込み、CLI/API 間のルールを統一する。"""
+    try:
+        if _BRAIN_JSON_PATH.is_file():
+            brain = json.loads(_BRAIN_JSON_PATH.read_text(encoding="utf-8"))
+            core = brain.get("corePrompt")
+            if isinstance(core, str) and core.strip():
+                return core
+    except Exception:
+        pass
+    return _FALLBACK_SYSTEM_PROMPT
+
+
+SYSTEM_PROMPT = _load_unified_system_prompt()
 
 
 def _load_default_models() -> dict[str, str]:
@@ -250,6 +267,28 @@ def _load_shared_secret_rules() -> tuple[list[tuple[re.Pattern[str], str]], re.P
 _SECRET_PATTERNS, _ASSIGN_SECRET_RE, _PLACEHOLDER_HINTS = _load_shared_secret_rules()
 _CC_RE = re.compile(r"(?<![0-9])(?:\d[ -]?){13,19}(?![0-9])")
 _MYNUM_RE = re.compile(r"(?:マイナンバー|個人番号)[^\n]{0,16}(?<![0-9])\d{4}[-\s]?\d{4}[-\s]?\d{4}(?![0-9])")
+_EMAIL_RE = re.compile(r"[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,}")
+_PHONE_RE = re.compile(r"(?<![0-9])(?:0[789]0[-\s]?\d{4}[-\s]?\d{4}|0\d{1,4}-\d{1,4}-\d{3,4})(?![0-9])")
+_PII_LABEL_RE = re.compile(r"(?:顧客名|氏名|お名前|本名|住所|所在地)\s*[:：]\s*\S+")
+
+_SAFE_SPDX_LICENSES = {"MIT", "Apache-2.0", "BSD-2-Clause", "BSD-3-Clause", "ISC", "MPL-2.0", "0BSD", "Unlicense"}
+_UNCERTAIN_REQ_RE = re.compile(
+    r"<未記入>|\[未確定\]|(?<!解消・)未確定|\bTODO\b|\bTBD\b|未定|未聴取|未確認|未設定|確認待ち|確認中|確認予定|検討中|調整中|保留|後日|のちほど|後ほど|別途|要相談|相談のうえ|相談して|後で相談|あとで相談|後で決め|あとで決め|追って|これから決め|AI推測|AI推定|分からない|わからない|不明|(?<![ァ-ヶー])仮(?![定名])"
+)
+_SLOT_LABEL_RES = [
+    re.compile(r"(?:使う人|利用者|人数|担当|決裁者|対象者|ユーザー)"),
+    re.compile(r"(?:端末|OS|パソコン|PC|(?<!AI)環境|Windows|macOS|スマホ)", re.IGNORECASE),
+    re.compile(r"(?:既存ツール|(?<!AI)ツール|連携|乗り換え|Google|Excel|スプレッドシート|Slack|LINE|メール|CSV|SaaS)", re.IGNORECASE),
+    re.compile(r"(?:AI利用|AI環境|AI有無|AIツール|Claude|Cursor|Codex|ChatGPT|Gemini|LLM)", re.IGNORECASE),
+    re.compile(r"(?:導入|権限|制約|インストール|社内規定|制限)"),
+    re.compile(r"(?:データ|機密|個人情報|実物|見本|サンプル|資料|ファイル)"),
+    re.compile(r"(?:頻度|処理量|正確さ|精度|件数|回数|誤差|品質基準)"),
+    re.compile(r"(?:費用|予算|月額|コスト|料金|課金|上限)"),
+    re.compile(r"(?:希望時期|進め方|スケジュール|納期|目的|ゴール|対象範囲|範囲|完了条件|成果物|出力形式)"),
+    re.compile(r"(?:安全|禁止|事前確認|確認境界|非破壊|削除|外部送信|保護|ロールバック)"),
+]
+_GATE_LOCK = threading.Lock()
+_SERVER_PROJECT_GATES: dict[str, dict[str, Any]] = {}
 
 
 def _is_valid_luhn(digits: str) -> bool:
@@ -267,7 +306,7 @@ def _is_valid_luhn(digits: str) -> bool:
 
 
 def scan_outbound_secrets(text: str) -> list[str]:
-    """Review #3: サーバー側（/api/chat）でも外部API・CLI送信前に秘密情報・個人情報を検査する。"""
+    """Review #3 / B-02: サーバー側（/api/chat）でも外部API・CLI送信前に秘密情報・個人情報を検査する。"""
     findings: list[str] = []
     if not text:
         return findings
@@ -288,7 +327,126 @@ def scan_outbound_secrets(text: str) -> list[str]:
             break
     if _MYNUM_RE.search(text):
         findings.append("マイナンバー（個人番号）形式")
+    if _EMAIL_RE.search(text):
+        findings.append("メールアドレス（個人情報）")
+    if _PHONE_RE.search(text):
+        findings.append("電話番号（個人情報）")
+    if _PII_LABEL_RE.search(text):
+        findings.append("顧客氏名・住所ラベル付き個人情報")
     return list(dict.fromkeys(findings))
+
+
+def _server_validate_requirements_text(text: str) -> bool:
+    s = (text or "").strip()
+    if len(s) < 80 or _UNCERTAIN_REQ_RE.search(s):
+        return False
+    lines = [ln.strip() for ln in s.splitlines() if ln.strip()]
+    used: set[int] = set()
+    for pat in _SLOT_LABEL_RES:
+        matched = False
+        for idx, raw_ln in enumerate(lines):
+            if idx in used:
+                continue
+            ln = re.sub(r"^[-*•・\d.\)\]]+\s*", "", raw_ln).replace("**", "")
+            m = re.match(r"^([^:：]{1,40})\s*[:：]\s*(.+)$", ln)
+            if not m:
+                continue
+            label_p, val_p = m.group(1).strip(), m.group(2).strip()
+            if not pat.search(label_p) or len(val_p) < 2 or _UNCERTAIN_REQ_RE.search(val_p):
+                continue
+            used.add(idx)
+            matched = True
+            break
+        if not matched:
+            return False
+    return True
+
+
+def _is_recent_iso_timestamp(ts_str: str, max_days: int = 730) -> bool:
+    from datetime import datetime, timedelta, timezone
+    try:
+        dt = datetime.fromisoformat(ts_str.strip().replace("Z", "+00:00"))
+        if dt.tzinfo is None:
+            dt = dt.replace(tzinfo=timezone.utc)
+        now = datetime.now(timezone.utc)
+        return (now - dt) <= timedelta(days=max_days)
+    except Exception:
+        return False
+
+
+def _server_validate_exploration_evidence(ev: Any, expected_spec_hash: str = "") -> bool:
+    if not isinstance(ev, dict) or ev.get("verified") is not True:
+        return False
+    if expected_spec_hash:
+        ev_hash = str(ev.get("specHash") or "").strip()
+        if ev_hash != expected_spec_hash:
+            return False
+    mode = ev.get("mode")
+    if mode == "standard_only_confirmed":
+        return bool(str(ev.get("verifiedAt") or "").strip() and str(ev.get("reason") or "").strip())
+    if mode == "github_api":
+        repos = ev.get("repos")
+        if not isinstance(repos, list) or not repos:
+            return False
+        for r in repos:
+            if not isinstance(r, dict) or r.get("keep") is False or r.get("archived") is True:
+                continue
+            name = str(r.get("name") or "").strip()
+            full_name = str(r.get("fullName") or "").strip()
+            url = str(r.get("url") or "").strip()
+            lic = str(r.get("license") or "").strip()
+            pushed = str(r.get("pushedAt") or "").strip()
+            if (
+                name
+                and re.match(r"^[^/\s]+/[^/\s]+$", full_name)
+                and re.match(r"^https://github\.com/[^/\s]+/[^/\s]+", url, re.IGNORECASE)
+                and lic in _SAFE_SPDX_LICENSES
+                and pushed
+                and _is_recent_iso_timestamp(pushed)
+            ):
+                return True
+    return False
+
+
+def verify_and_register_project_gate(
+    project_id: str,
+    requirements_text: str = "",
+    exploration_evidence: Any = None,
+) -> dict[str, Any]:
+    """B-01: クライアント自己申告を信用せず、サーバー側で要件10枠・探索証跡を検証して案件権限を上書き登録する（空値送信時は確実に失効）。"""
+    import hashlib
+    pid = (project_id or "").strip()
+    if not SAFE_PROJECT_ID_RE.match(pid):
+        return {"ok": False, "error": f"不正な project_id です: {pid!r}"}
+    req_trimmed = (requirements_text or "").strip()
+    req_ok = _server_validate_requirements_text(req_trimmed)
+    spec_hash = hashlib.sha256(req_trimmed.encode("utf-8")).hexdigest() if req_ok else ""
+    exp_ok = _server_validate_exploration_evidence(exploration_evidence, expected_spec_hash=spec_hash) if req_ok else False
+    state = {
+        "requirements_verified": req_ok,
+        "exploration_verified": exp_ok,
+    }
+    with _GATE_LOCK:
+        _SERVER_PROJECT_GATES[pid] = state
+    return {
+        "ok": True,
+        "project_id": pid,
+        "requirements_verified": state["requirements_verified"],
+        "exploration_verified": state["exploration_verified"],
+    }
+
+
+def clear_server_project_gate(project_id: str) -> None:
+    with _GATE_LOCK:
+        _SERVER_PROJECT_GATES.pop((project_id or "").strip(), None)
+
+
+def get_server_project_gate(project_id: str) -> dict[str, bool]:
+    with _GATE_LOCK:
+        st = _SERVER_PROJECT_GATES.get((project_id or "").strip())
+        if not st:
+            return {"requirements_verified": False, "exploration_verified": False}
+        return dict(st)
 
 
 def resolve_isolated_project_workspace(repo_root: Path, project_id: str | None) -> Path:
@@ -344,20 +502,8 @@ def run_chat_turn(
 
     backend = detect_backend(preferred_backend)
     bid = backend["id"]
-    if bid == "none":
-        broker.update({"state": "idle", "tag": "SETUP", "title": "AIバックエンド未接続"})
-        return {
-            "ok": False,
-            "backend": backend,
-            "reply": (
-                "手元PCにAI接続先が見つかりませんでした。"
-                "`claude` または `codex` CLI を導入するか、環境変数 "
-                "`GEMINI_API_KEY` / `OPENAI_API_KEY` / `ANTHROPIC_API_KEY` を設定して再起動してください。"
-            ),
-            "final_state": "idle",
-        }
 
-    # Server-side outbound secret & PII scan across message + history BEFORE spawning CLI or calling external APIs
+    # BS-31 / Review #3 / B-02: Always enforce secret/PII scan and server-side execution gate BEFORE backend availability checks
     combined_outbound = "\n".join([str(message or ""), *(str(t.get("text", "")) for t in (history or []))])
     secret_findings = scan_outbound_secrets(combined_outbound)
     if secret_findings:
@@ -370,11 +516,16 @@ def run_chat_turn(
             "final_state": "idle",
         }
 
+    # B-01: Never trust client-declared gate booleans alone; enforce server-verified project gate state for write stages
+    srv_gate = get_server_project_gate(project_id or "default")
+    effective_req_locked = bool(requirements_locked and srv_gate["requirements_verified"])
+    effective_exp_verified = bool(exploration_verified and srv_gate["exploration_verified"])
+
     # R4-A01: Pre-execution stage & permission gate BEFORE spawning any local CLI process
     allowed, block_reason, can_write = validate_cli_execution_gate(
         stage=stage,
-        requirements_locked=requirements_locked,
-        exploration_verified=exploration_verified,
+        requirements_locked=effective_req_locked,
+        exploration_verified=effective_exp_verified,
         allow_write=allow_write,
     )
     if not allowed:
@@ -384,6 +535,19 @@ def run_chat_turn(
             "blocked": True,
             "backend": backend,
             "reply": f"🔒 実行前ゲート遮断: {block_reason}",
+            "final_state": "idle",
+        }
+
+    if bid == "none":
+        broker.update({"state": "idle", "tag": "SETUP", "title": "AIバックエンド未接続"})
+        return {
+            "ok": False,
+            "backend": backend,
+            "reply": (
+                "手元PCにAI接続先が見つかりませんでした。"
+                "`claude` または `codex` CLI を導入するか、環境変数 "
+                "`GEMINI_API_KEY` / `OPENAI_API_KEY` / `ANTHROPIC_API_KEY` を設定して再起動してください。"
+            ),
             "final_state": "idle",
         }
 
