@@ -1328,6 +1328,7 @@ jobs:
           node tools/live-monitor/tests/structural_audit_suite.mjs
           python3 tools/live-monitor/tests/backend_security_suite.py
           python3 tools/live-monitor/tests/workspace_rollback_suite.py
+          node workers/tests/worker_customer_suite.mjs
 
       - name: 16. 実ブラウザ Playwright E2E ＆ 依存パッケージ継続脆弱性検査（E-03 / E-05）
         run: |

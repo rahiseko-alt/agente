@@ -1,0 +1,630 @@
+/**
+ * LinQ 顧客セルフ利用版 Cloudflare Workers API バックエンド（ADR-0010）
+ *
+ * 責務:
+ * - Cloudflare Access JWT（Cf-Access-Jwt-Assertion）の Web Crypto RS256 Fail-Closed 検証
+ * - クリックラップ利用規約の同意検証・追記型監査ログ（consent_logs）
+ * - D1 原子 SQL によるユーザー別月間クレジット上限管理（初期 1,000円=5,000クレジット、追加 1,000円=+200円=+1,000クレジット）
+ * - Normal / High / Ultra モード×工程別の Gemini モデル自動ルーティング（モデル名・原価・APIキーは顧客へ一切非露出）
+ * - 対象外機能の正式名称による2段ブロック（入力時・生成コード出力時）
+ * - 管理者用クレジット付与 API（定数時間トークン照合＋冪等キー）
+ */
+
+import {
+  ALLOWED_MODES,
+  DEFAULT_BASE_LIMIT_JPY,
+  DEFAULT_USD_TO_JPY,
+  MAX_INPUT_CHARS,
+  MAX_OUTPUT_TOKENS,
+  TERMS_TEXT,
+  TERMS_VERSION,
+  calculateCostJpy,
+  computeSha256Hex,
+  detectOutOfScopeInRequest,
+  estimateDynamicReserveJpy,
+  formatOutOfScopeNotice,
+  jpyFromCredits,
+  resolveModelRoute,
+  scanAiFileBlocksForOutOfScope,
+  toCustomerQuotaView,
+} from "./linq-policy.js";
+
+const JWKS_CACHE = new Map();
+const JWKS_TTL_MS = 5 * 60 * 1000;
+
+function jsonResponse(body, status = 200) {
+  return new Response(JSON.stringify(body), {
+    status,
+    headers: {
+      "Content-Type": "application/json; charset=utf-8",
+      "Cache-Control": "no-store",
+      "X-Content-Type-Options": "nosniff",
+      "X-Frame-Options": "DENY",
+    },
+  });
+}
+
+function getCurrentJstMonth(now = new Date()) {
+  const jst = new Date(now.getTime() + 9 * 60 * 60 * 1000);
+  const y = jst.getUTCFullYear();
+  const m = String(jst.getUTCMonth() + 1).padStart(2, "0");
+  return `${y}-${m}`;
+}
+
+function base64UrlToUint8Array(str) {
+  const padded = String(str || "").replace(/-/g, "+").replace(/_/g, "/") + "=".repeat((4 - (String(str || "").length % 4)) % 4);
+  const bin = atob(padded);
+  const bytes = new Uint8Array(bin.length);
+  for (let i = 0; i < bin.length; i++) bytes[i] = bin.charCodeAt(i);
+  return bytes;
+}
+
+function decodeBase64UrlJson(segment) {
+  const bytes = base64UrlToUint8Array(segment);
+  return JSON.parse(new TextDecoder().decode(bytes));
+}
+
+function constantTimeEqual(a, b) {
+  const sa = new TextEncoder().encode(String(a || ""));
+  const sb = new TextEncoder().encode(String(b || ""));
+  if (sa.length !== sb.length || sa.length === 0) return false;
+  let diff = 0;
+  for (let i = 0; i < sa.length; i++) diff |= sa[i] ^ sb[i];
+  return diff === 0;
+}
+
+async function fetchJwks(teamDomain, fetchImpl, forceRefresh = false) {
+  const key = String(teamDomain || "").trim().toLowerCase();
+  const cached = JWKS_CACHE.get(key);
+  if (!forceRefresh && cached && Date.now() - cached.fetchedAt < JWKS_TTL_MS) {
+    return cached.keys;
+  }
+  const url = `https://${key}/cdn-cgi/access/certs`;
+  const resp = await fetchImpl(url, { method: "GET" });
+  if (!resp.ok) throw new Error(`JWKS fetch failed (${resp.status})`);
+  const data = await resp.json();
+  const keys = Array.isArray(data?.keys) ? data.keys : [];
+  JWKS_CACHE.set(key, { keys, fetchedAt: Date.now() });
+  return keys;
+}
+
+/**
+ * Cloudflare Access JWT を Web Crypto API（RS256）で厳密検証する（Fail-Closed）。
+ */
+export async function verifyCloudflareAccessJwt(token, env, fetchImpl = fetch) {
+  const teamDomain = String(env.CF_ACCESS_TEAM_DOMAIN || "").trim().replace(/^https?:\/\//, "").replace(/\/+$/, "");
+  const expectedAud = String(env.CF_ACCESS_AUD || "").trim();
+  if (!teamDomain || !expectedAud) {
+    return { ok: false, status: 503, error: "AUTH_NOT_CONFIGURED" };
+  }
+  const raw = String(token || "").trim();
+  const parts = raw.split(".");
+  if (parts.length !== 3) {
+    return { ok: false, status: 401, error: "INVALID_JWT_FORMAT" };
+  }
+
+  let header;
+  let payload;
+  try {
+    header = decodeBase64UrlJson(parts[0]);
+    payload = decodeBase64UrlJson(parts[1]);
+  } catch {
+    return { ok: false, status: 401, error: "INVALID_JWT_ENCODING" };
+  }
+
+  if (header?.alg !== "RS256" || !header?.kid) {
+    return { ok: false, status: 401, error: "UNSUPPORTED_JWT_ALG" };
+  }
+
+  const nowSec = Math.floor(Date.now() / 1000);
+  if (typeof payload?.exp !== "number" || payload.exp <= nowSec) {
+    return { ok: false, status: 401, error: "JWT_EXPIRED" };
+  }
+  if (typeof payload?.nbf === "number" && payload.nbf > nowSec + 60) {
+    return { ok: false, status: 401, error: "JWT_NOT_YET_VALID" };
+  }
+  const expectedIss = `https://${teamDomain}`;
+  if (String(payload?.iss || "").replace(/\/+$/, "") !== expectedIss) {
+    return { ok: false, status: 401, error: "JWT_ISS_MISMATCH" };
+  }
+  const audList = Array.isArray(payload?.aud) ? payload.aud : [payload?.aud];
+  if (!audList.includes(expectedAud)) {
+    return { ok: false, status: 401, error: "JWT_AUD_MISMATCH" };
+  }
+
+  const email = String(payload?.email || "").trim().toLowerCase();
+  if (!email || !email.includes("@")) {
+    return { ok: false, status: 401, error: "JWT_EMAIL_MISSING" };
+  }
+
+  let keys = [];
+  try {
+    if (Array.isArray(env.__TEST_JWKS)) {
+      keys = env.__TEST_JWKS;
+    } else {
+      keys = await fetchJwks(teamDomain, fetchImpl, false);
+    }
+  } catch {
+    return { ok: false, status: 503, error: "JWKS_UNAVAILABLE" };
+  }
+
+  let jwk = keys.find((k) => k.kid === header.kid);
+  if (!jwk && !Array.isArray(env.__TEST_JWKS)) {
+    try {
+      keys = await fetchJwks(teamDomain, fetchImpl, true);
+      jwk = keys.find((k) => k.kid === header.kid);
+    } catch {
+      return { ok: false, status: 503, error: "JWKS_UNAVAILABLE" };
+    }
+  }
+  if (!jwk) {
+    return { ok: false, status: 401, error: "JWT_KEY_NOT_FOUND" };
+  }
+
+  try {
+    const pubKey = await crypto.subtle.importKey(
+      "jwk",
+      jwk,
+      { name: "RSASSA-PKCS1-v1_5", hash: "SHA-256" },
+      false,
+      ["verify"]
+    );
+    const sigBytes = base64UrlToUint8Array(parts[2]);
+    const signedInput = new TextEncoder().encode(`${parts[0]}.${parts[1]}`);
+    const verified = await crypto.subtle.verify("RSASSA-PKCS1-v1_5", pubKey, sigBytes, signedInput);
+    if (!verified) {
+      return { ok: false, status: 401, error: "JWT_SIGNATURE_INVALID" };
+    }
+  } catch {
+    return { ok: false, status: 401, error: "JWT_VERIFY_ERROR" };
+  }
+
+  return { ok: true, email };
+}
+
+async function authenticateRequest(request, env, fetchImpl) {
+  // テスト専用バイパスは本番に存在しない ALLOW_TEST_AUTH === "1" かつ __TEST_AUTH_EMAIL 指定時のみ
+  if (env.ALLOW_TEST_AUTH === "1" && env.__TEST_AUTH_EMAIL) {
+    return { ok: true, email: String(env.__TEST_AUTH_EMAIL).trim().toLowerCase() };
+  }
+  const jwt = request.headers.get("Cf-Access-Jwt-Assertion") || "";
+  if (!jwt) {
+    return { ok: false, status: 401, error: "AUTH_REQUIRED" };
+  }
+  return verifyCloudflareAccessJwt(jwt, env, fetchImpl);
+}
+
+async function ensureQuotaRow(db, email, month, env) {
+  const baseLimit = Number(env.DEFAULT_MONTHLY_LIMIT_JPY || DEFAULT_BASE_LIMIT_JPY);
+  const nowIso = new Date().toISOString();
+  await db
+    .prepare(
+      "INSERT OR IGNORE INTO user_quotas (email, month, base_limit_jpy, bonus_jpy, used_jpy, updated_at) VALUES (?, ?, ?, 0.0, 0.0, ?)"
+    )
+    .bind(email, month, baseLimit, nowIso)
+    .run();
+  return db
+    .prepare("SELECT email, month, base_limit_jpy, bonus_jpy, used_jpy FROM user_quotas WHERE email = ? AND month = ?")
+    .bind(email, month)
+    .first();
+}
+
+async function getLatestConsent(db, email, termsVersion) {
+  return db
+    .prepare(
+      "SELECT terms_version, terms_sha256, accepted_at FROM consent_logs WHERE email = ? AND terms_version = ? ORDER BY id DESC LIMIT 1"
+    )
+    .bind(email, termsVersion)
+    .first();
+}
+
+async function callGeminiUpstream(modelId, systemPrompt, contents, apiKey, fetchImpl) {
+  const url = `https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(modelId)}:generateContent`;
+  const body = {
+    contents,
+    generationConfig: {
+      temperature: 0.3,
+      maxOutputTokens: MAX_OUTPUT_TOKENS,
+    },
+  };
+  if (systemPrompt) {
+    body.systemInstruction = { parts: [{ text: String(systemPrompt) }] };
+  }
+  const resp = await fetchImpl(url, {
+    method: "POST",
+    headers: {
+      "Content-Type": "application/json",
+      "x-goog-api-key": String(apiKey),
+    },
+    body: JSON.stringify(body),
+  });
+  if (!resp.ok) {
+    // 顧客へ内部モデル名や API キーを含む上流エラー詳細をそのまま返さない
+    const err = new Error("UPSTREAM_AI_ERROR");
+    err.upstreamStatus = resp.status;
+    throw err;
+  }
+  const data = await resp.json();
+  const cand = data?.candidates?.[0];
+  const text = (cand?.content?.parts || []).map((p) => p?.text || "").join("");
+  const usage = data?.usageMetadata || {};
+  return {
+    text,
+    inputTokens: Number(usage.promptTokenCount || 0),
+    outputTokens: Number(usage.candidatesTokenCount || 0),
+  };
+}
+
+function buildGeminiContents(history, userText, attachments) {
+  const contents = [];
+  if (Array.isArray(history)) {
+    for (const h of history.slice(-16)) {
+      const role = h?.role === "assistant" || h?.role === "model" ? "model" : "user";
+      const txt = String(h?.text || h?.content || "").trim();
+      if (txt) contents.push({ role, parts: [{ text: txt }] });
+    }
+  }
+  const userParts = [{ text: String(userText || "") }];
+  if (Array.isArray(attachments)) {
+    for (const att of attachments.slice(0, 6)) {
+      if (att?.base64 && att?.mime) {
+        userParts.push({ inlineData: { mimeType: String(att.mime), data: String(att.base64) } });
+      } else if (att?.text) {
+        userParts.push({ text: `\n[添付ファイル: ${String(att.name || "file")}]\n${String(att.text).slice(0, 15000)}` });
+      }
+    }
+  }
+  contents.push({ role: "user", parts: userParts });
+  return contents;
+}
+
+function stripBlockedFiles(aiText, blockedFilePaths) {
+  const blockedSet = new Set(blockedFilePaths);
+  return String(aiText || "").replace(/\[FILE:([^\]]+)\]([\s\S]*?)\[\/FILE\]/gi, (full, p) => {
+    const trimmed = String(p || "").trim();
+    if (blockedSet.has(trimmed)) {
+      return `（※対象外機能が含まれていたため、${trimmed} の出力を自動ブロックしました）`;
+    }
+    return full;
+  });
+}
+
+async function handleGetMe(request, env, fetchImpl) {
+  const auth = await authenticateRequest(request, env, fetchImpl);
+  if (!auth.ok) return jsonResponse({ error: auth.error }, auth.status);
+  if (!env.DB) return jsonResponse({ error: "DB_NOT_CONFIGURED" }, 503);
+
+  const month = getCurrentJstMonth();
+  const quotaRow = await ensureQuotaRow(env.DB, auth.email, month, env);
+  const termsSha256 = await computeSha256Hex(TERMS_TEXT);
+  const consent = await getLatestConsent(env.DB, auth.email, TERMS_VERSION);
+  const consentValid = Boolean(consent && consent.terms_sha256 === termsSha256);
+
+  return jsonResponse({
+    authenticated: true,
+    email: auth.email,
+    customerMode: true,
+    termsVersion: TERMS_VERSION,
+    termsSha256,
+    termsText: TERMS_TEXT,
+    consentRequired: !consentValid,
+    consentedVersion: consentValid ? consent.terms_version : null,
+    consentedAt: consentValid ? consent.accepted_at : null,
+    quota: toCustomerQuotaView(quotaRow, month),
+    modes: ALLOWED_MODES,
+  });
+}
+
+async function handlePostConsent(request, env, fetchImpl) {
+  const auth = await authenticateRequest(request, env, fetchImpl);
+  if (!auth.ok) return jsonResponse({ error: auth.error }, auth.status);
+  if (!env.DB) return jsonResponse({ error: "DB_NOT_CONFIGURED" }, 503);
+
+  let payload;
+  try {
+    payload = await request.json();
+  } catch {
+    return jsonResponse({ error: "INVALID_JSON" }, 400);
+  }
+
+  const expectedSha256 = await computeSha256Hex(TERMS_TEXT);
+  if (
+    payload?.termsVersion !== TERMS_VERSION ||
+    payload?.termsSha256 !== expectedSha256 ||
+    payload?.scrolledToBottom !== true ||
+    payload?.checkboxChecked !== true
+  ) {
+    return jsonResponse({ error: "CONSENT_VALIDATION_FAILED" }, 400);
+  }
+
+  const acceptedAt = new Date().toISOString();
+  const ip = String(request.headers.get("CF-Connecting-IP") || request.headers.get("X-Forwarded-For") || "").slice(0, 128);
+  const ua = String(request.headers.get("User-Agent") || "").slice(0, 256);
+
+  await env.DB.prepare(
+    "INSERT INTO consent_logs (email, terms_version, terms_sha256, accepted_at, ip_address, user_agent) VALUES (?, ?, ?, ?, ?, ?)"
+  )
+    .bind(auth.email, TERMS_VERSION, expectedSha256, acceptedAt, ip, ua)
+    .run();
+
+  return jsonResponse({
+    ok: true,
+    termsVersion: TERMS_VERSION,
+    termsSha256: expectedSha256,
+    acceptedAt,
+  });
+}
+
+async function handleAiProxy(request, env, endpointName, fetchImpl) {
+  const auth = await authenticateRequest(request, env, fetchImpl);
+  if (!auth.ok) return jsonResponse({ error: auth.error }, auth.status);
+  if (!env.DB) return jsonResponse({ error: "DB_NOT_CONFIGURED" }, 503);
+  if (!env.GEMINI_API_KEY) return jsonResponse({ error: "AI_SERVICE_UNAVAILABLE" }, 503);
+
+  const termsSha256 = await computeSha256Hex(TERMS_TEXT);
+  const consent = await getLatestConsent(env.DB, auth.email, TERMS_VERSION);
+  if (!consent || consent.terms_sha256 !== termsSha256) {
+    return jsonResponse(
+      {
+        error: "CONSENT_REQUIRED",
+        termsVersion: TERMS_VERSION,
+        termsSha256,
+        termsText: TERMS_TEXT,
+      },
+      403
+    );
+  }
+
+  let body;
+  try {
+    body = await request.json();
+  } catch {
+    return jsonResponse({ error: "INVALID_JSON" }, 400);
+  }
+
+  const month = getCurrentJstMonth();
+  const quotaBefore = await ensureQuotaRow(env.DB, auth.email, month, env);
+
+  const userText = String(body?.text || body?.userPrompt || "");
+  if (!userText.trim()) {
+    return jsonResponse({ error: "EMPTY_INPUT" }, 400);
+  }
+
+  const systemPrompt = String(body?.systemPrompt || "").slice(0, 20_000);
+  const attachments = Array.isArray(body?.attachments) ? body.attachments.slice(0, 6) : [];
+  const history = Array.isArray(body?.history) ? body.history.slice(-16) : [];
+  const attTextConcat = attachments
+    .map((a) => (a && typeof a.text === "string" ? a.text.slice(0, 15_000) : ""))
+    .join("\n");
+  const historyChars = history.reduce((acc, h) => acc + String(h?.text || h?.content || "").length, 0);
+  const totalInputChars = systemPrompt.length + userText.length + attTextConcat.length + historyChars;
+
+  if (totalInputChars > MAX_INPUT_CHARS) {
+    return jsonResponse(
+      {
+        error: "INPUT_TOO_LARGE",
+        message: "入力または添付資料が大きすぎます。内容を短く分けて送信してください。",
+      },
+      413
+    );
+  }
+
+  // 第1段：ユーザー要求および添付テキストに対象外機能が含まれていれば API 呼び出し前（クレジット消費0）で正式名称ブロック
+  if (endpointName === "chat") {
+    const reqViolations = detectOutOfScopeInRequest(`${userText}\n${attTextConcat}`);
+    if (reqViolations.length > 0) {
+      const notice = formatOutOfScopeNotice(reqViolations);
+      return jsonResponse({
+        text: `[STAGE:hearing]\n${notice}`,
+        quota: toCustomerQuotaView(quotaBefore, month),
+        blockedOutOfScope: reqViolations.map((r) => r.officialName),
+      });
+    }
+  }
+
+  const stage = endpointName === "review" ? "review" : String(body?.stage || "hearing");
+  const route = resolveModelRoute(body?.mode, stage, env);
+  const usdToJpy = Number(env.USD_TO_JPY || DEFAULT_USD_TO_JPY);
+  const dynamicReserveJpy = estimateDynamicReserveJpy(route.tier, totalInputChars, MAX_OUTPUT_TOKENS, usdToJpy);
+
+  // 原子的クレジット予約（実費が予約額を超えない動的上限で予約し、並列送信でも上限突破を許さない）
+  const nowIso = new Date().toISOString();
+  const reserveRes = await env.DB.prepare(
+    "UPDATE user_quotas SET used_jpy = used_jpy + ?, updated_at = ? WHERE email = ? AND month = ? AND (used_jpy + ?) <= (base_limit_jpy + bonus_jpy)"
+  )
+    .bind(dynamicReserveJpy, nowIso, auth.email, month, dynamicReserveJpy)
+    .run();
+
+  const changed = Number(reserveRes?.meta?.changes ?? reserveRes?.changes ?? 0);
+  if (changed !== 1) {
+    const latest = await ensureQuotaRow(env.DB, auth.email, month, env);
+    return jsonResponse(
+      {
+        error: "QUOTA_EXHAUSTED",
+        message: "今月の利用枠に達しました。来月のリセット後、または追加クレジットの付与後に再開できます。",
+        quota: toCustomerQuotaView(latest, month),
+      },
+      402
+    );
+  }
+
+  let settled = false;
+  try {
+    const contents =
+      endpointName === "review"
+        ? [{ role: "user", parts: [{ text: userText }] }]
+        : buildGeminiContents(history, userText, attachments);
+
+    const upstream = await callGeminiUpstream(route.modelId, systemPrompt, contents, env.GEMINI_API_KEY, fetchImpl);
+    const actualRawJpy = calculateCostJpy(
+      route.tier,
+      upstream.inputTokens,
+      upstream.outputTokens,
+      usdToJpy,
+      totalInputChars,
+      String(upstream.text || "").length
+    );
+    // 構造保証：実費精算は予約額（dynamicReserveJpy）以下へキャップし、月間上限の突破を物理的に防ぐ
+    const settledJpy = Math.min(dynamicReserveJpy, actualRawJpy);
+    const delta = Math.round((settledJpy - dynamicReserveJpy) * 10000) / 10000;
+    await env.DB.prepare(
+      "UPDATE user_quotas SET used_jpy = MAX(0.0, used_jpy + ?), updated_at = ? WHERE email = ? AND month = ?"
+    )
+      .bind(delta, new Date().toISOString(), auth.email, month)
+      .run();
+    settled = true;
+
+    // 第2段：AI 生成コード（[FILE:...]）に対象外機能が含まれていれば決定的に出力ブロック
+    let finalText = upstream.text;
+    let blockedNames = [];
+    if (endpointName === "chat") {
+      const codeViolations = scanAiFileBlocksForOutOfScope(finalText);
+      if (codeViolations.length > 0) {
+        const blockedPaths = codeViolations.map((v) => v.filePath);
+        blockedNames = [...new Set(codeViolations.flatMap((v) => v.rules.map((r) => r.officialName)))];
+        finalText = `${stripBlockedFiles(finalText, blockedPaths)}\n\n${formatOutOfScopeNotice(blockedNames)}`;
+      }
+    }
+
+    await env.DB.prepare(
+      "INSERT INTO usage_events (email, month, endpoint, mode, stage, model_tier, input_tokens, output_tokens, cost_jpy, blocked_out_of_scope, created_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)"
+    )
+      .bind(
+        auth.email,
+        month,
+        endpointName,
+        route.mode,
+        route.stage,
+        route.tier,
+        upstream.inputTokens,
+        upstream.outputTokens,
+        settledJpy,
+        blockedNames.length > 0 ? 1 : 0,
+        new Date().toISOString()
+      )
+      .run();
+
+    const updatedQuota = await ensureQuotaRow(env.DB, auth.email, month, env);
+    return jsonResponse({
+      text: finalText,
+      quota: toCustomerQuotaView(updatedQuota, month),
+      blockedOutOfScope: blockedNames,
+    });
+  } catch (err) {
+    if (!settled) {
+      await env.DB.prepare(
+        "UPDATE user_quotas SET used_jpy = MAX(0.0, used_jpy - ?), updated_at = ? WHERE email = ? AND month = ?"
+      )
+        .bind(dynamicReserveJpy, new Date().toISOString(), auth.email, month)
+        .run();
+    }
+    return jsonResponse(
+      {
+        error: "AI_UPSTREAM_FAILED",
+        message: "AI サービスとの通信で一時的なエラーが発生しました。少し待ってからもう一度お試しください。",
+      },
+      502
+    );
+  }
+}
+
+async function handleAdminAddCredits(request, env) {
+  if (!env.DB) return jsonResponse({ error: "DB_NOT_CONFIGURED" }, 503);
+  const adminToken = String(env.ADMIN_API_TOKEN || "").trim();
+  if (!adminToken) return jsonResponse({ error: "ADMIN_NOT_CONFIGURED" }, 503);
+
+  const authHeader = String(request.headers.get("Authorization") || "");
+  const provided = authHeader.startsWith("Bearer ") ? authHeader.slice(7).trim() : "";
+  if (!constantTimeEqual(provided, adminToken)) {
+    return jsonResponse({ error: "FORBIDDEN" }, 403);
+  }
+
+  let body;
+  try {
+    body = await request.json();
+  } catch {
+    return jsonResponse({ error: "INVALID_JSON" }, 400);
+  }
+
+  const email = String(body?.email || "").trim().toLowerCase();
+  const addCredits = Number(body?.addCredits);
+  const idempotencyKey = String(body?.idempotencyKey || "").trim();
+  const month = String(body?.month || getCurrentJstMonth()).trim();
+  const note = String(body?.note || "").slice(0, 200);
+
+  if (
+    !email.includes("@") ||
+    !Number.isSafeInteger(addCredits) ||
+    addCredits <= 0 ||
+    addCredits > 1_000_000 ||
+    !idempotencyKey ||
+    idempotencyKey.length > 128 ||
+    !/^\d{4}-\d{2}$/.test(month)
+  ) {
+    return jsonResponse({ error: "INVALID_GRANT_PARAMS" }, 400);
+  }
+
+  const addedJpy = jpyFromCredits(addCredits);
+  const nowIso = new Date().toISOString();
+  await ensureQuotaRow(env.DB, email, month, env);
+
+  // 原子的冪等挿入（並列リクエストでも UNIQUE 例外にならず changes === 1 の1回のみ加算する）
+  const insRes = await env.DB.prepare(
+    "INSERT OR IGNORE INTO credit_grants (idempotency_key, email, month, added_credits, added_jpy, note, created_at) VALUES (?, ?, ?, ?, ?, ?, ?)"
+  )
+    .bind(idempotencyKey, email, month, addCredits, addedJpy, note, nowIso)
+    .run();
+
+  const inserted = Number(insRes?.meta?.changes ?? insRes?.changes ?? 0);
+  if (inserted !== 1) {
+    const row = await ensureQuotaRow(env.DB, email, month, env);
+    return jsonResponse({ ok: true, idempotentReplay: true, quota: toCustomerQuotaView(row, month) });
+  }
+
+  await env.DB.prepare("UPDATE user_quotas SET bonus_jpy = bonus_jpy + ?, updated_at = ? WHERE email = ? AND month = ?")
+    .bind(addedJpy, nowIso, email, month)
+    .run();
+
+  const updated = await ensureQuotaRow(env.DB, email, month, env);
+  return jsonResponse({
+    ok: true,
+    idempotentReplay: false,
+    addedCredits: addCredits,
+    quota: toCustomerQuotaView(updated, month),
+  });
+}
+
+export async function handleWorkerRequest(request, env, ctx, fetchImpl = fetch) {
+  const url = new URL(request.url);
+  const path = url.pathname;
+
+  if (path === "/api/me" && request.method === "GET") {
+    return handleGetMe(request, env, fetchImpl);
+  }
+  if (path === "/api/consent" && request.method === "POST") {
+    return handlePostConsent(request, env, fetchImpl);
+  }
+  if (path === "/api/chat" && request.method === "POST") {
+    return handleAiProxy(request, env, "chat", fetchImpl);
+  }
+  if (path === "/api/review" && request.method === "POST") {
+    return handleAiProxy(request, env, "review", fetchImpl);
+  }
+  if (path === "/api/admin/credits" && request.method === "POST") {
+    return handleAdminAddCredits(request, env);
+  }
+  if (path.startsWith("/api/")) {
+    return jsonResponse({ error: "NOT_FOUND" }, 404);
+  }
+
+  if (env.ASSETS && typeof env.ASSETS.fetch === "function") {
+    return env.ASSETS.fetch(request);
+  }
+  return new Response("Not Found", { status: 404 });
+}
+
+export default {
+  async fetch(request, env, ctx) {
+    return handleWorkerRequest(request, env, ctx, fetch);
+  },
+};

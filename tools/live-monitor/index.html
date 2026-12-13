@@ -910,6 +910,118 @@
       .chat-input { flex: 1; min-width: 0; font-size: 16px; padding: 7px 10px; min-height: 36px; }
       .send-btn { flex-shrink: 0; padding: 8px 12px; font-size: 13px; height: 36px; }
     }
+    /* Customer Self-Serve Mode UI (ADR-0010) */
+    body.customer-mode #btnKeySettings,
+    body.customer-mode #btnDrive {
+      display: none !important;
+    }
+    .customer-bar {
+      display: none;
+      flex-direction: column;
+      gap: 6px;
+      padding: 8px 12px;
+      background: rgba(10, 18, 34, 0.72);
+      border-bottom: 1px solid rgba(110, 165, 255, 0.18);
+    }
+    body.customer-mode .customer-bar {
+      display: flex;
+    }
+    .customer-bar-top {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 8px;
+      flex-wrap: wrap;
+    }
+    .mode-switcher {
+      display: inline-flex;
+      background: rgba(15, 28, 52, 0.85);
+      border: 1px solid rgba(120, 175, 255, 0.25);
+      border-radius: 8px;
+      padding: 2px;
+      gap: 2px;
+    }
+    .mode-btn {
+      border: none;
+      background: transparent;
+      color: #9fb7d8;
+      font-size: 11px;
+      font-weight: 600;
+      padding: 4px 9px;
+      border-radius: 6px;
+      cursor: pointer;
+      transition: background 0.15s, color 0.15s;
+    }
+    .mode-btn.active {
+      background: linear-gradient(135deg, #2b6ff7, #1c54cf);
+      color: #ffffff;
+    }
+    .credit-meter {
+      display: flex;
+      flex-direction: column;
+      gap: 4px;
+      width: 100%;
+    }
+    .credit-meter-head {
+      display: flex;
+      justify-content: space-between;
+      align-items: center;
+      font-size: 11px;
+      color: #cfe0ff;
+    }
+    .credit-bar-track {
+      width: 100%;
+      height: 7px;
+      border-radius: 999px;
+      background: rgba(255, 255, 255, 0.12);
+      overflow: hidden;
+    }
+    .credit-bar-fill {
+      height: 100%;
+      width: 100%;
+      border-radius: 999px;
+      background: linear-gradient(90deg, #3b82f6, #60a5fa);
+      transition: width 0.25s ease, background 0.25s ease;
+    }
+    .credit-bar-fill.low {
+      background: linear-gradient(90deg, #f59e0b, #fbbf24);
+    }
+    .credit-bar-fill.empty {
+      background: #ef4444;
+    }
+    .consent-terms-box {
+      max-height: 280px;
+      overflow-y: auto;
+      padding: 12px;
+      border-radius: 10px;
+      border: 1px solid rgba(130, 180, 255, 0.25);
+      background: rgba(8, 14, 28, 0.85);
+      color: #d8e6ff;
+      font-size: 12.5px;
+      line-height: 1.65;
+      white-space: pre-wrap;
+      margin: 10px 0;
+    }
+    .consent-scroll-hint {
+      font-size: 11.5px;
+      color: #fbbf24;
+      margin-bottom: 8px;
+    }
+    .consent-scroll-hint.done {
+      color: #4ade80;
+    }
+    .consent-check-row {
+      display: flex;
+      align-items: flex-start;
+      gap: 8px;
+      font-size: 12.5px;
+      color: #e6f0ff;
+      margin: 8px 0 12px;
+      cursor: pointer;
+    }
+    .consent-check-row input {
+      margin-top: 3px;
+    }
   </style>
 </head>
 <body>
@@ -949,6 +1061,25 @@
     <div class="chat-head">
       <span>LinQ Assistant</span>
       <span class="chat-head-stage" id="chatStageBadge">1. ヒアリング</span>
+    </div>
+    <div class="customer-bar" id="customerBar" aria-label="モード選択と利用クレジット">
+      <div class="customer-bar-top">
+        <span style="font-size:11px;color:#9fb7d8;">制作モード</span>
+        <div class="mode-switcher" id="modeSwitcher" role="radiogroup" aria-label="制作モード切替">
+          <button type="button" class="mode-btn active" data-mode="normal" aria-pressed="true">Normal</button>
+          <button type="button" class="mode-btn" data-mode="high" aria-pressed="false">High</button>
+          <button type="button" class="mode-btn" data-mode="ultra" aria-pressed="false">Ultra</button>
+        </div>
+      </div>
+      <div class="credit-meter">
+        <div class="credit-meter-head">
+          <span id="creditMeterLabel">今月の利用枠</span>
+          <span id="creditMeterText">読み込み中…</span>
+        </div>
+        <div class="credit-bar-track" role="progressbar" aria-valuemin="0" aria-valuemax="100" aria-valuenow="100" id="creditBarTrack">
+          <div class="credit-bar-fill" id="creditBarFill"></div>
+        </div>
+      </div>
     </div>
     <div class="demo-chat-notice" id="demoChatNotice">🎬 実演デモ表示中 — 左のチャットや設定は変更されません（終了後にそのまま使えます）</div>
     <div class="machine-bar" id="machineBar">
@@ -1097,6 +1228,23 @@
       <div class="modal-actions">
         <button type="button" id="btnDriveRelogin">Google再ログイン</button>
         <button type="button" id="btnCloseDrive">閉じる</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- Clickwrap Terms of Service Consent Modal (ADR-0010) -->
+  <div class="modal-backdrop" id="consentModal" role="dialog" aria-modal="true" aria-label="利用規約の確認と同意">
+    <div class="modal-box" style="width:min(560px,94vw);max-height:92vh;overflow-y:auto;">
+      <h3>LinQ 利用規約・重要確認事項</h3>
+      <p style="font-size:12px;color:#b8cceb;margin:4px 0 8px;">ご利用を始める前に、以下の内容を最後までご確認のうえ同意してください。</p>
+      <div class="consent-terms-box" id="consentTermsBox" tabindex="0"></div>
+      <div class="consent-scroll-hint" id="consentScrollHint">⬇ 規約の最後までスクロールすると同意チェックが有効になります</div>
+      <label class="consent-check-row" for="consentCheckbox">
+        <input type="checkbox" id="consentCheckbox" disabled>
+        <span>上記の利用規約・重要確認事項を読み、内容に同意します</span>
+      </label>
+      <div class="modal-actions">
+        <button type="button" class="save-btn" id="btnConsentAccept" disabled>同意して LinQ を始める</button>
       </div>
     </div>
   </div>
