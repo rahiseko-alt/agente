@@ -4,12 +4,12 @@
 
 ## 1. 初回セットアップ（恒平さん側・1回のみ）
 
-1. **Cloudflare D1 データベース作成とテーブル初期化**
+1. **Cloudflare D1 データベース作成とバインディング登録・テーブル初期化**
    ```sh
    npx wrangler d1 create linq-customer-db
-   # 出力された database_id を wrangler.jsonc の REPLACE_WITH_CLOUDFLARE_D1_DATABASE_ID へ貼る
    npx wrangler d1 execute linq-customer-db --remote --file=./workers/schema.sql
    ```
+   - 作成した D1 データベースを、Cloudflare 管理画面（Workers → `linq` → Settings → Bindings → Add → D1 database、変数名 `DB`）で紐付けるか、`wrangler.jsonc` に実際の `database_id` を追記します。
 
 2. **必須シークレット・環境変数の登録**
    ```sh
