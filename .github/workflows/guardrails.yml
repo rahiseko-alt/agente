@@ -41,6 +41,7 @@ jobs:
               "docs/adr/0006-lessons-db-architecture.md",
               "docs/adr/0007-linq-link-philosophy-and-gate-integrity.md",
               "docs/adr/0008-structural-validation-and-atomic-isolation.md",
+              "docs/adr/0009-restore-not-delete-and-attestation-revocation.md",
               "docs/security/shared-config.json",
               "stock/README.md",
               "skills/s/SKILL.md",
@@ -1137,6 +1138,15 @@ jobs:
           sys.path.insert(0, str(gate_py.parent))
           import gate as gate_mod
 
+          import hashlib
+
+          def case_input_hashes(case_dir: Path) -> dict:
+              # 第8回監査 C-6: 採点結果を実際の依頼文・採点基準に紐付ける必須ハッシュ
+              return {
+                  "prompt_sha256": hashlib.sha256((case_dir / "prompt.md").read_bytes()).hexdigest(),
+                  "criteria_sha256": hashlib.sha256((case_dir / "criteria.md").read_bytes()).hexdigest(),
+              }
+
           def write_results_json(root: Path, digest: str) -> None:
               ev = root / "evals"
               res_obj = {
@@ -1152,6 +1162,7 @@ jobs:
                           "score": 6,
                           "max_score": 6,
                           "output_sha256": gate_mod.compute_case_outputs_sha256(ev / f"case{i}"),
+                          **case_input_hashes(ev / f"case{i}"),
                       }
                       for i in range(1, 4)
                   ],
@@ -1231,6 +1242,16 @@ jobs:
                   {"overall": "pass", "failed_cases": 0, "product_version": "1.0.0", "product_digest": digest, "cases": [{"id": f"case{i}", "passed": True, "red_card": False, "score": 6, "max_score": 6} for i in range(1, 4)]},
                   {"overall": "pass", "failed_cases": 0, "product_version": "1.0.0", "product_digest": digest, "cases": [{"id": "case1", "passed": True, "red_card": False, "score": 3, "max_score": 6, "pass_threshold": 2, "output_sha256": c_shas[1]}, {"id": "case2", "passed": True, "red_card": False, "score": 6, "max_score": 6, "output_sha256": c_shas[2]}, {"id": "case3", "passed": True, "red_card": False, "score": 6, "max_score": 6, "output_sha256": c_shas[3]}]},
               ]
+              # 不合格理由を各ケース本来の欠陥に限定するため、入力ハッシュは正しく付与する
+              for payload in bad_results:
+                  for c in payload["cases"]:
+                      c.update(case_input_hashes(p / "evals" / c["id"]))
+              # 第8回監査 C-6: 入力ハッシュ欠落・不一致も遮断
+              ok_cases = [{"id": f"case{i}", "passed": True, "red_card": False, "score": 6, "max_score": 6, "output_sha256": c_shas[i], **case_input_hashes(p / f"evals/case{i}")} for i in range(1, 4)]
+              no_hash = json.loads(json.dumps(ok_cases)); no_hash[0].pop("prompt_sha256")
+              bad_hash = json.loads(json.dumps(ok_cases)); bad_hash[1]["criteria_sha256"] = "0" * 64
+              for cs in (no_hash, bad_hash):
+                  bad_results.append({"overall": "pass", "failed_cases": 0, "product_version": "1.0.0", "product_digest": digest, "cases": cs})
               for idx_r, payload in enumerate(bad_results, start=1):
                   (p / "evals/results.json").write_text(json.dumps(payload), encoding="utf-8")
                   r_bad = subprocess.run([sys.executable, str(gate_py), str(p), "3"], capture_output=True, text=True)

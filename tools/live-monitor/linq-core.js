@@ -150,6 +150,11 @@ const DEFERRED_OR_UNCERTAIN_STRUCT_RE =
 const BARE_META_STATUS_RE =
   /^(?:確認済(?:み)?|合意済(?:み)?|承認済(?:み)?|聴取済(?:み)?|入力済(?:み)?|設定済(?:み)?|記入済(?:み)?|確定済(?:み)?|完了|済(?:み)?|OK|ＯＫ|Yes|YES|はい|了解|承知(?:しました)?|問題なし|異議なし|特になし|なし|無し|あり|有り|同じ|同様|[-ー―‐_./／\\?？!！*＊・\s]+)$/i;
 
+// 第8回監査 C-2: question-form / candidate / tentative values are NOT agreed requirements
+// (e.g. "営業担当3名ですか？", "Excel CSVを候補とする", "無料0円ですか？"). Applied per slot value only.
+export const TENTATIVE_OR_QUESTION_RE =
+  /[?？]|(?:です|ます|でしょう|ません)か(?![A-Za-z0-9一-龯ぁ-んァ-ヶ])|でしょうか|かな(?:[。．、\s]|$)|かもしれ|かも(?:[。．、\s]|$)|候補|案として|見込み|たぶん|多分|おそらく|恐らく|と思(?:う|います|われ)|予想|できれば|なるべく|想定/;
+
 function _compileSlotSpecs(customSlotSpecs) {
   if (!Array.isArray(customSlotSpecs) || customSlotSpecs.length !== 10) {
     return CANONICAL_SLOT_SPECS;
@@ -176,6 +181,9 @@ function _validateSingleSlotValue(val, slot) {
   }
   if (DEFERRED_OR_UNCERTAIN_STRUCT_RE.test(trimmed)) {
     return { ok: false, reason: `『${slot.name}』に未確定・先送り・委任表現が含まれています` };
+  }
+  if (TENTATIVE_OR_QUESTION_RE.test(trimmed)) {
+    return { ok: false, reason: `『${slot.name}』が質問形・候補・推測の表現（〜ですか？／候補／想定 等）で、本人が合意した確定値になっていません` };
   }
   if (!slot.anchorRe.test(trimmed)) {
     return { ok: false, reason: `『${slot.name}』に該当分野の具体的な確定値（人数/OS/ツール/金額/安全条件等）が記載されていません` };
@@ -285,6 +293,9 @@ const REQ_EXPLICIT_CHANGE_RE =
 const PURE_PROGRESSION_ONLY_RE =
   /^(?:では|それでは|じゃあ|はい[、。\s]*)?(?:次(?:の[\s\S]{0,16}?(?:工程|ステップ|段階))?(?:へ|に)?進[めみん]|続[けき]|お願い(?:します|いたします)?|進めて(?:ください)?|始めて(?:ください)?|検索(?:して|を実行)|探して|設計して|計画(?:して|を出して)|構築(?:して|へ進んで)|実装(?:して|を開始)|作って(?:ください)?|ファイルを(?:生成|出力)して|独立レビュー(?:して|を実行)|レビュー(?:して|お願い)|OKです|了解です|問題ありません|そのままで大丈夫です)[。！!？?\s]*$/i;
 
+const DELIVERABLE_FORMATS_SRC =
+  "PDF|Excel|エクセル|xlsx|CSV|Word|ワード|docx|HTML|ZIP|SRT|PowerPoint|パワポ|pptx|Markdown|マークダウン|テキスト|txt|JSON|PNG|JPE?G|MP4|MOV|Googleドキュメント|スプレッドシート";
+
 /**
  * Extract normalized domain fact assertions (budget, user counts, OS/device, privacy/data, constraints, schedule)
  * from a user chat utterance so declarative spec changes ("予算は月500円です", "利用者は5名です") are structurally compared.
@@ -347,7 +358,40 @@ export function extractRequirementFactAssertions(userText) {
     pushFact("safety", "自動実行許可");
   }
 
+  // 7. 第8回監査 C-3: deliverable / output format assertions (e.g. "納品物はPDFにする", "CSVで出力して")
+  const fmtRe = new RegExp(
+    `(?:納品物|納品形式|納品|成果物|出力(?:形式|先)?|書き出し|保存形式|フォーマット|ファイル形式|形式)[^。\\n]{0,12}?(${DELIVERABLE_FORMATS_SRC})|(${DELIVERABLE_FORMATS_SRC})\\s*(?:形式)?\\s*(?:で|に)\\s*(?:して|する|します|したい|出力|納品|書き出|保存|変更)`,
+    "gi"
+  );
+  for (const m of t.matchAll(fmtRe)) pushFact("deliverable", String(m[1] || m[2] || "").replace(/\s+/g, ""));
+
   return facts;
+}
+
+// 第8回監査 C-3: safety-boundary loosening (writing to originals, automatic send/delete/share/publish) ALWAYS requires
+// re-approval regardless of baseline wording. Restating a prohibition ("元資料には書き込まない") is not a loosening.
+const SAFETY_LOOSENING_RES = [
+  /(?:元(?:の)?(?:資料|ファイル|データ|動画|字幕|SRT|原稿|シート|ドキュメント)|原本|オリジナル(?:ファイル|データ)?)[^。\n]{0,12}?(?:書き込|書込|上書き|書き換え|編集|更新|削除|消[しす]|移動)/i,
+  /(?:自動で?|そのまま|勝手に|確認なしで?|確認せずに?|承認なしで?)[^。\n]{0,8}?(?:送信|削除|共有|公開|確定|投稿|上書き|送付|提出)/i,
+  /(?:外部|社外|クライアント|顧客|先方|取引先)[^。\n]{0,8}?(?:へ|に)[^。\n]{0,6}?(?:直接)?(?:送信|共有|公開|送付)(?:する|して|します|したい|可|OK|許可)/i,
+  /(?:Drive|ドライブ|共有フォルダ|クラウド|ファイル|資料|データ)[^。\n]{0,12}?(?:削除|上書き|書き込|書き換え|消し|消す|共有|公開)[^。\n]{0,6}?(?:もよい|も良い|もいい|OK|構(?:わない|いません)|かま(?:わない|いません)|問題(?:は|も)?(?:ない|ありません)|差し支え(?:ない|ありません)|支障(?:は|も)?(?:ない|ありません)|許可|可能)/i,
+];
+// 許容の二重否定（「問題ない」「差し支えない」「構いません」等）は禁止の再確認より先に安全緩和として確定する
+const SAFETY_PERMISSIVE_AFTER_RE =
+  /^[^。\n]{0,12}?(?:問題(?:は|も)?(?:ない|ありません|なし)|構(?:わない|いません)|かま(?:わない|いません)|差し支え(?:ない|ありません)|支障(?:は|も)?(?:ない|ありません))/i;
+const SAFETY_NEGATION_AFTER_RE = /^[^。\n]{0,10}?(?:ない|ません|禁止|不可|NG|させない|しない|しません|せず|厳禁|しないで)/i;
+
+export function isSafetyLooseningMessage(userText) {
+  const t = String(userText ?? "");
+  for (const re of SAFETY_LOOSENING_RES) {
+    const g = new RegExp(re.source, re.flags.includes("g") ? re.flags : re.flags + "g");
+    for (const m of t.matchAll(g)) {
+      const end = m.index + m[0].length;
+      const after = t.slice(end, end + 16);
+      if (SAFETY_PERMISSIVE_AFTER_RE.test(after) || !SAFETY_NEGATION_AFTER_RE.test(after)) return true;
+    }
+  }
+  return false;
 }
 
 function _resolveApprovedSlotsMap(approvedSlotsOrText) {
@@ -382,6 +426,9 @@ export function isRequirementChangeMessage(
     return false;
   }
   if (REQ_EXPLICIT_CHANGE_RE.test(t)) {
+    return true;
+  }
+  if (isSafetyLooseningMessage(t)) {
     return true;
   }
 
@@ -529,13 +576,64 @@ const REVIEW_EVIDENCE_TOPIC_RE =
   /(?:秘密|機密|APIキー|トークン|個人情報|PII|非破壊|権限|安全|削除|送信|トラバーサル|ライセンス|GPL|MIT|Apache|バージョン|版数|固定|構文|エラー|欠陥|違反|問題|脆弱性|不具合|バグ|修正必須|ファイル|検査|照合|確認)/i;
 
 const REVIEW_ZERO_NEGATION_RE =
-  /(?:重大(?:な)?欠陥|致命的(?:な)?(?:欠陥|違反|脆弱性|問題)|セキュリティ(?:上)?の(?:問題|欠陥|脆弱性)|脆弱性|違反|不合格|修正必須|要(?:再)?修正|問題|バグ|不具合|エラー|例外|構文エラー)(?:項目|件数|箇所)?(?:[:：]|は|が|も)?\s*(?:0\s*件|0(?![0-9])|なし|ありません|ございません|ゼロ|検出され(?:ません|ず|ませんでした)|見つかり(?:ません|ませんでした)|確認され(?:ません|ず|ませんでした)|出ません|発生し(?:ません|ていません))/gi;
+  /(?:重大(?:な)?欠陥|致命的(?:な)?(?:欠陥|違反|脆弱性|問題)|セキュリティ(?:上)?の(?:問題|欠陥|脆弱性)|欠陥|脆弱性|違反|指摘|不備|不合格|修正必須|要(?:再)?修正|問題|バグ|不具合|エラー|例外|構文エラー)(?:項目|件数|箇所)?(?:[:：]|は|が|も)?\s*(?:[0０]\s*件|[0０](?![0-9０-９])|なし|ありません|ございません|ゼロ|検出され(?:ません|ず|ませんでした)|見つかり(?:ません|ませんでした)|確認され(?:ません|ず|ませんでした)|出ません|発生し(?:ません|ていません))/gi;
 
 const REVIEW_FAILURE_ACTION_RE =
   /(?:起動|実行|動作|稼働|読込|読み込み|ビルド|コンパイル|展開|接続|通信|処理|機能|パース|解析|インポート|保存|出力)[^\n。、]{0,14}?(?:に?失敗|不能|不可|エラー|異常|クラッシュ|落ち|止ま|でき(?:ない|ません|ず)|しない|しません)/i;
 
 const REVIEW_DEFECT_OR_REJECT_RE =
   /\[REVIEW:FAIL\]|条件付き合格|合格見込み|仮合格|(?:本番|納品|リリース|投入|利用|使用|運用|出荷)[^\n。、]{0,6}?不可|要(?:再)?修正|修正(?:必須|が必要|してください|を要|すべき)|直して(?:ください)?|差し戻し|(?:(?:重大|致命的|深刻|クリティカル)(?:な)?[^\n。、]{0,10}?(?:欠陥|違反|脆弱性|問題|バグ|リスク|エラー|漏洩))|(?:(?:脆弱性|情報漏洩|インジェクション|パストラバーサル|構文エラー|SyntaxError|TypeError|ReferenceError|IndentationError|未実装|未定義)[^\n。、]{0,14}?(?:あり|があ|を検出|が見つ|が存在|が残|が確認))|(?:(?:バグ|不具合|欠陥|エラー|例外|クラッシュ)(?:があ|が起き|が発生|が出|を検出|が見つ|が残))|壊れてい|未実装|実装されて(?:いません|いない|ない)|(?:全体|総合|最終|結論|判定)(?:として|は|：|:|\s)*[^\n。]*?不合格|不合格(?:です|でした|とする|と判定|扱い)/i;
+
+// 第8回監査 C-4: the 4 mandatory review pillars are verified INDIVIDUALLY (one dedicated result line each).
+export const REVIEW_PILLARS = [
+  { key: "secrets", name: "機密・個人情報保護", labelRe: /(?:機密|個人情報|秘密|PII)/i },
+  { key: "nonDestructive", name: "非破壊・権限安全", labelRe: /(?:非破壊|権限|破壊)/i },
+  { key: "license", name: "ライセンス・版数固定", labelRe: /(?:ライセンス|版数|バージョン)/i },
+  { key: "syntax", name: "構文・実行整合性", labelRe: /(?:構文|実行整合|実行)/i },
+];
+const REVIEW_PILLAR_LINE_RE = /^\s*(?:[-*•・]|\d+[.)．])?\s*(?:\*\*)?([^:：\n]{1,40}?)(?:\*\*)?\s*[:：]\s*(.+)$/;
+const REVIEW_PILLAR_CLEAN_RE =
+  /(?:違反|欠陥|問題|エラー|指摘|該当|検出|不備)?\s*(?:は|が)?\s*(?:0\s*件|０\s*件|ゼロ|なし|無し|ありません)|問題なし|適合|OK(?![A-Za-z])/i;
+const REVIEW_PILLAR_MIN_RESULT_CHARS = 8;
+// English failure statements (e.g. "all tests failed.", "the script does not run")
+const REVIEW_EN_ZERO_NEGATION_RE =
+  /\b(?:no|zero|0)\s+(?:errors?|failures?|failed\s+tests?|vulnerabilit(?:y|ies)|issues?|defects?|problems?|exceptions?|crashes?|regressions?)(?:\s+(?:found|detected|reported))?\b/gi;
+// Benign design/mechanism terms that contain "fail"/"error" without reporting a failure
+const REVIEW_EN_BENIGN_TERMS_RE =
+  /\b(?:fail[-\s]?closed|fail[-\s]?safe|fail[-\s]?fast|failover|error[\s-]?handl(?:ing|er|ers)|error[\s-]?message(?:s)?|error[\s-]?code(?:s)?|exception[\s-]?handl(?:ing|er|ers)|non[-\s]?destructive|fallback)\b/gi;
+const REVIEW_EN_FAILURE_RE =
+  /\b(?:fail(?:s|ed|ure|ures|ing)?|errors?|broken|crash(?:es|ed)?|cannot|can't|unable|does(?:n't| not)\s+(?:work|run|start|compile|load|pass)|not\s+(?:working|passing|passed)|vulnerab\w*|exceptions?|rejected|regressions?|defects?)\b/i;
+// Non-zero defect counts (e.g. "違反1件あるが軽微なので問題なし") must fail even when paired with "問題なし"
+const REVIEW_NONZERO_DEFECT_COUNT_RE =
+  /(?:違反|欠陥|問題|エラー|指摘|不備|脆弱性|不具合|バグ|不合格)[^\n。]{0,6}?[1-9１-９][0-9０-９]*\s*(?:件|個|か所|箇所|点)/i;
+
+function _checkReviewPillars(body) {
+  const lines = String(body || "").split(/\r?\n/);
+  const used = new Set();
+  const missing = [];
+  for (const pillar of REVIEW_PILLARS) {
+    let found = false;
+    for (let i = 0; i < lines.length; i++) {
+      if (used.has(i)) continue;
+      const m = lines[i].match(REVIEW_PILLAR_LINE_RE);
+      if (!m || !pillar.labelRe.test(m[1])) continue;
+      const result = m[2].trim();
+      const sanitizedResult = result.replace(REVIEW_ZERO_NEGATION_RE, " [OK_ZERO] ");
+      if (
+        result.length < REVIEW_PILLAR_MIN_RESULT_CHARS ||
+        !REVIEW_PILLAR_CLEAN_RE.test(result) ||
+        REVIEW_NONZERO_DEFECT_COUNT_RE.test(sanitizedResult)
+      ) {
+        continue;
+      }
+      used.add(i);
+      found = true;
+      break;
+    }
+    if (!found) missing.push(pillar.name);
+  }
+  return missing;
+}
 
 /**
  * ADR-0008 / C-2 #5 & #6: Structural AI review verdict evaluator.
@@ -566,8 +664,31 @@ export function evaluateReviewVerdict(reply) {
     };
   }
 
+  const missingPillars = _checkReviewPillars(restBody);
+  if (missingPillars.length > 0) {
+    return {
+      passed: false,
+      reason: `必須4観点のうち、個別の確認結果行（「観点名: 違反0件・根拠」形式）がない観点があるため不合格としました（${missingPillars.join("、")}）`,
+      cleanReport: restBody,
+    };
+  }
+
   const sanitizedBody = restBody.replace(REVIEW_ZERO_NEGATION_RE, " [OK_ZERO] ");
-  if (REVIEW_FAILURE_ACTION_RE.test(sanitizedBody) || REVIEW_DEFECT_OR_REJECT_RE.test(sanitizedBody)) {
+  const sanitizedEn = sanitizedBody
+    .replace(REVIEW_EN_ZERO_NEGATION_RE, " [OK_ZERO] ")
+    .replace(REVIEW_EN_BENIGN_TERMS_RE, " [BENIGN_TERM] ");
+  if (REVIEW_EN_FAILURE_RE.test(sanitizedEn)) {
+    return {
+      passed: false,
+      reason: "1行目は PASS ですが本文に英語の失敗・エラー記述（failed / error / does not run 等）が検出されたため安全側で不合格としました",
+      cleanReport: restBody,
+    };
+  }
+  if (
+    REVIEW_NONZERO_DEFECT_COUNT_RE.test(sanitizedBody) ||
+    REVIEW_FAILURE_ACTION_RE.test(sanitizedBody) ||
+    REVIEW_DEFECT_OR_REJECT_RE.test(sanitizedBody)
+  ) {
     return {
       passed: false,
       reason: "1行目は PASS ですが本文に起動/動作失敗・欠陥・要修正・不合格等の矛盾記述が検出されたため安全側で不合格としました",
@@ -623,6 +744,17 @@ const HONORIFIC_GENERIC_NOUNS = new Set([
   "制作者", "管理者", "運営者", "開発者", "審査官", "監査官", "第三者", "相手", "お相手", "先方",
 ]);
 
+// 複合一般語のみ除外（〜一様・〜文様・〜多様・〜有様 は人名と衝突するため絶対に除外しない・chat_backend.py と同一）
+const NON_NAME_HONORIFIC_COMPOUNDS = [
+  "仕様", "同様", "態様", "模様", "紋様", "異様", "左様", "様様",
+  "同氏", "両氏", "各氏", "諸氏", "彼氏", "摂氏", "華氏", "某氏", "御殿", "宮殿", "神殿", "沈殿",
+];
+const HONORIFIC_GENERIC_SUFFIXES = [
+  "担当者", "利用者", "依頼者", "相談者", "契約者", "購入者", "代表者", "関係者", "取引先",
+  "制作者", "管理者", "運営者", "開発者", "審査官", "監査官", "責任者", "決裁者",
+  "発注者", "受注者", "提供者", "申請者", "承認者", "保護者", "事業者", "従業員",
+];
+
 function _hasUnlabeledPersonalHonorificName(body) {
   // Match Kanji surname + given name followed by 様 / 殿 / 氏 (e.g., "山田太郎様", "山田 太郎 様")
   const re = /([一-龯々ヶ]{1,4})(?:[ 　]+([一-龯々ヶ]{1,4}))?\s*(?:様|殿|氏)(?![A-Za-z0-9一-龯])/g;
@@ -631,8 +763,18 @@ function _hasUnlabeledPersonalHonorificName(body) {
     const p1 = m[1] || "";
     const p2 = m[2] || "";
     const combined = p1 + p2;
-    if (HONORIFIC_GENERIC_NOUNS.has(combined) || HONORIFIC_GENERIC_NOUNS.has(p1) || HONORIFIC_GENERIC_NOUNS.has(p2)) {
-      continue;
+    if (p2) {
+      if (HONORIFIC_GENERIC_NOUNS.has(combined) || HONORIFIC_GENERIC_NOUNS.has(p2) || HONORIFIC_GENERIC_SUFFIXES.some((s) => p2.endsWith(s))) {
+        continue;
+      }
+    } else {
+      if (HONORIFIC_GENERIC_NOUNS.has(combined) || HONORIFIC_GENERIC_SUFFIXES.some((s) => combined.endsWith(s))) {
+        continue;
+      }
+      const fullTok = m[0];
+      if (!/\s(?:様|殿|氏)$/.test(fullTok) && NON_NAME_HONORIFIC_COMPOUNDS.some((w) => fullTok.endsWith(w))) {
+        continue;
+      }
     }
     // Require >=3 Kanji total when unspaced (e.g. 山田太郎様) or explicit surname + space + given name (e.g. 森 鴎外 様)
     if ((p2 && p1.length >= 1 && p2.length >= 1) || (!p2 && combined.length >= 3)) {

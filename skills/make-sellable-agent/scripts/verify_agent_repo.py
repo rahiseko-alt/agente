@@ -13,6 +13,7 @@ import argparse
 import html as html_lib
 import json
 import re
+import stat
 import struct
 import sys
 import zipfile
@@ -307,7 +308,11 @@ def verify_zip_archive(zip_path: Path, is_update_zip: bool, errors: list[str]) -
             seen_pre: set[str] = set()
             seen_lower: dict[str, str] = {}
             has_pre_err = False
-            for n in names:
+            for info in infos:
+                n = info.filename
+                if stat.S_ISLNK((info.external_attr >> 16) & 0o170000):
+                    errors.append(f"{label}: シンボリックリンクエントリは許可されていません: {n}")
+                    has_pre_err = True
                 norm = n.replace("\\", "/")
                 if "\x00" in norm or norm.startswith("/") or re.match(r"^[A-Za-z]:", norm) or ".." in norm.split("/"):
                     errors.append(f"{label}: 危険なパス（絶対パス・ドライブ指定・パストラバーサル）が含まれています: {n}")

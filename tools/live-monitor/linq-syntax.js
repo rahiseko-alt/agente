@@ -43,6 +43,17 @@ const PY_RESERVED_KEYWORDS = new Set([
   "not", "or", "pass", "raise", "return", "try", "while", "with", "yield",
 ]);
 
+// 第8回監査 C-5: words that may legally precede a value/name on the same line (exclude value literals true/false/null/this/super)
+const JS_ADJACENCY_ALLOWED_WORDS = new Set([
+  "break", "case", "catch", "class", "const", "continue", "debugger", "default", "delete", "do", "else", "enum",
+  "export", "extends", "finally", "for", "function", "if", "import", "in", "instanceof", "new", "return",
+  "switch", "throw", "try", "typeof", "var", "void", "while", "with", "yield", "let", "static", "await",
+  "async", "of", "get", "set", "from", "as", "implements", "interface", "package", "private", "protected", "public",
+  "accessor",
+]);
+const PY_SOFT_KEYWORDS_LEADING = new Set(["match", "case", "type"]);
+const PY_VALUE_KEYWORDS = new Set(["True", "False", "None"]);
+
 const PY_COLON_HEADERS = new Set([
   "def", "class", "if", "elif", "else", "for", "while", "try", "except", "finally", "with",
 ]);
@@ -369,10 +380,22 @@ export function checkJavaScriptSyntax(src) {
   if (error) return error;
   if (tokens.length === 0) return "";
 
+  const isJsValueTok = (t) =>
+    Boolean(t) &&
+    (t.type === "number" ||
+      t.type === "string" ||
+      (t.type === "ident" && !t.value.startsWith("#") && !JS_ADJACENCY_ALLOWED_WORDS.has(t.value)));
+
   for (let i = 0; i < tokens.length; i++) {
     const tok = tokens[i];
     const prev = i > 0 ? tokens[i - 1] : null;
     const next = i + 1 < tokens.length ? tokens[i + 1] : null;
+
+    // 第8回監査 C-5: two values/names side by side on the same line without an operator (e.g. `const x = 1 2;`, `foo bar`)
+    // Different lines are skipped because of automatic semicolon insertion.
+    if (prev && prev.line === tok.line && isJsValueTok(prev) && isJsValueTok(tok)) {
+      return `L${tok.line}: 値や名前が演算子なしで並んでいます ('${prev.value} ${tok.value}')`;
+    }
 
     // Prevent property-access false positives (`obj.const`, `obj.import`, `obj.function`, `{ const: 1 }`)
     const isPropName =
@@ -858,6 +881,26 @@ export function checkPythonSyntax(src) {
       const st = stmts[sIdx];
       const first = st[0];
       const last = st[st.length - 1];
+
+      // 第8回監査 C-5: two values/names side by side without an operator (e.g. `return 1 2`, `return True 1`, `x = None 2`)
+      for (let k = 1; k < st.length; k++) {
+        const a = st[k - 1];
+        const b = st[k];
+        const pyValKind = (t) =>
+          t.type === "number"
+            ? "num"
+            : t.type === "string"
+              ? "str"
+              : t.type === "ident" && (PY_VALUE_KEYWORDS.has(t.value) || !PY_RESERVED_KEYWORDS.has(t.value))
+                ? "id"
+                : "";
+        const aKind = pyValKind(a);
+        const bKind = pyValKind(b);
+        if (!aKind || !bKind) continue;
+        if (aKind === "str" && bKind === "str") continue; // implicit string concatenation is legal
+        if (aKind === "id" && k - 1 === 0 && PY_SOFT_KEYWORDS_LEADING.has(a.value)) continue; // match / case / type statements
+        return `L${b.line}: 値や名前が演算子なしで並んでいます ('${a.value} ${b.value}')`;
+      }
 
       // Decorator line `@decorator`
       if (first.depth === 0 && first.type === "op" && first.value === "@") {

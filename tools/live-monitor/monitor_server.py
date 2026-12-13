@@ -13,6 +13,7 @@ Endpoints:
   POST /api/event            -> updates 3D monitor state
   POST /api/gate-state       -> 2-phase one-time challenge & HMAC-verified gate state endpoint (auth required)
   POST /api/explore-oss      -> server-side direct GitHub OSS verification endpoint (auth required)
+  POST /api/syntax-check     -> official-parser syntax check (ast.parse / node --check, never executes) (auth required)
   POST /api/chat             -> local AI chat / sandboxed CLI turn (auth required)
   POST /api/cancel           -> terminates active CLI process trees (auth required)
 """
@@ -39,6 +40,7 @@ HOST = "127.0.0.1"
 DEFAULT_PORT = 8787
 KEEPALIVE_SECONDS = 15.0
 MAX_BODY_BYTES = 128 * 1024
+MAX_SYNTAX_BODY_BYTES = 4 * 1024 * 1024  # /api/syntax-check carries whole deliverable files
 
 STATE_DEFAULTS: dict[str, dict[str, Any]] = {
     "idle": {"tag": "IDLE", "title": "待機中", "agents": 1},
@@ -330,7 +332,7 @@ class MonitorHandler(BaseHTTPRequestHandler):
             return
 
         path = self.path.split("?", 1)[0]
-        protected_paths = ("/api/chat", "/api/cancel", "/api/gate-state", "/api/explore-oss")
+        protected_paths = ("/api/chat", "/api/cancel", "/api/gate-state", "/api/explore-oss", "/api/syntax-check")
         if path not in ("/api/event", *protected_paths):
             self._send_json(HTTPStatus.NOT_FOUND, {"error": "Not found"})
             return
@@ -363,7 +365,8 @@ class MonitorHandler(BaseHTTPRequestHandler):
         except ValueError:
             self._send_json(HTTPStatus.BAD_REQUEST, {"error": "Invalid Content-Length"})
             return
-        if length < 0 or length > MAX_BODY_BYTES:
+        body_limit = MAX_SYNTAX_BODY_BYTES if path == "/api/syntax-check" else MAX_BODY_BYTES
+        if length < 0 or length > body_limit:
             self._send_json(HTTPStatus.REQUEST_ENTITY_TOO_LARGE, {"error": "Payload too large"})
             return
 
@@ -376,6 +379,12 @@ class MonitorHandler(BaseHTTPRequestHandler):
 
         if not isinstance(payload, dict):
             self._send_json(HTTPStatus.BAD_REQUEST, {"error": "JSON body must be an object"})
+            return
+
+        if path == "/api/syntax-check":
+            from chat_backend import formal_syntax_check
+            res = formal_syntax_check(payload.get("files"))
+            self._send_json(HTTPStatus.OK if res.get("ok") else HTTPStatus.BAD_REQUEST, res)
             return
 
         if path == "/api/explore-oss":

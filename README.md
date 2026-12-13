@@ -29,7 +29,7 @@
 │   └── workflows/
 │       └── guardrails.yml    # push / PR 時に自動で走る機械的検査（全16項目）
 ├── docs/
-│   ├── adr/                  # 設計上の重要な決定記録（ADR-0001〜0008）
+│   ├── adr/                  # 設計上の重要な決定記録（ADR-0001〜0009）
 │   ├── agents/handover.md    # 引き継ぎメモ（最新3件を維持）
 │   ├── lessons/              # 匿名化済みの3層教訓テキスト正本（L-001〜）
 │   ├── plans/                # 制作フロー記録置き場
@@ -83,7 +83,7 @@
 
 push および PR 時に以下 **全16項目** を自動検査し、違反があればマージを強制ブロックします。
 
-1. **必須ファイル存在・件数整合チェック**: `AGENTS.md`、`CLAUDE.md`、`CONTEXT.md`、`GLOSSARY.md`、`docs/adr/`、`docs/security/shared-config.json`、`tools/live-monitor/`、顧客テンプレート一式など必須ファイル（70件）の存在と README 記載件数の一致を確認
+1. **必須ファイル存在・件数整合チェック**: `AGENTS.md`、`CLAUDE.md`、`CONTEXT.md`、`GLOSSARY.md`、`docs/adr/`、`docs/security/shared-config.json`、`tools/live-monitor/`、顧客テンプレート一式など必須ファイル（71件）の存在と README 記載件数の一致を確認
 2. **秘密情報混入チェック**: `docs/security/shared-config.json` の共通パターン（`sk-proj-`・`sk-ant-`・Google APIキー・GitHub PAT・秘密鍵・生値代入・`.env` 等）に基づき全ファイルをスキャン
 3. **ツール固有禁止記述チェック**: 特定AIツール専用のフォルダ・コマンド・参照記法や禁止補助スクリプトが混入していないか（`stock/` は除外）
 4. **`CONTEXT.md` の `_Avoid_` チェック**: 登録された禁止呼び名・廃止済み旧部品名が他のファイルに使われていないか

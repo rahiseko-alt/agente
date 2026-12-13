@@ -4,6 +4,21 @@
 
 ---
 
+## 2026-12-08 第3回総合監査・再レビュー全件改修（Link原則・SHA-256完全性・単一正本化）と致命的バッドシナリオ10本全合格
+
+- **決めたこと**:
+  - LinQ の中核思想 **「Link（自作コード肥大化を避け、既存SaaS・公式MCP/API・安全な実績OSSをリンクし、コードは薄いツナギ・クッション・安全ガードに徹する）」** を `docs/adr/0007-linq-link-philosophy-and-gate-integrity.md`・`README.md`・`tools/live-monitor/` に明文化し、単一設定正本 `docs/security/shared-config.json` と純粋 ES Module コア `tools/live-monitor/linq-core.js` へ責務を分離した。
+  - 第3回総合監査（`R3-01〜R3-07`・`H-08`・`P1` Fail-Closed・Host検証・Drive添付直前再照会・異種プロバイダキー漏洩遮断・教訓DB排他ロック）および再レビュー2回目（`R1〜R4`・`M2〜M11`・`D4`・必須58件同期・CSP/SRI・独立レビュアーモデル/プロバイダ分離・プロンプト費用試算とAnthropicキャッシュ）を全件実装した。
+  - 致命的バッドシナリオ10本（`BS-01〜BS-10`）を作成し、独立サブエージェント3体で2巡のブラインド検証を実施。途中で検出した抜け道（重複判定行、正規表＋不合格本文、入れ子 `shell=True`、`ZipExtFile._left` 切り詰めを悪用した6バイト＋CRC偽装105MB DEFLATE ZIP爆弾、Drive許可フォルダ空欄時のOAuth起動、インラインJS重複 `let`、Cisco `skill-scanner` の上限なし `while` 検知）をすべて塞ぎ、**敵対的シナリオ `10/10 PASS`・実ブラウザUI `6/6 PASS`・独立コードレビュー `合格（違反0件）`・GitHub Actions Guardrails 全15検査合格（コミット `4045775` / Run `48069734908`）** を確認した。
+- **次にやること**（次回最初に開くスキル：案件進行時は `dev-flow`、本番デプロイ確認または教訓整理時は `lessons-db`）:
+  1. 恒平さんのタイミングで Cloudflare Workers 本番環境（`https://linq.rahiseko.workers.dev/`）へ最新静的アセット（`index.html` / `linq-core.js` / `about.html` / `agente-brain.json` / `_headers`）を再デプロイし、実 API キーと Google Drive 許可フォルダでの本番疎通を確認する。
+  2. 今回機械検査（`guardrails.yml` ステップ13〜15）へ直接昇格した再発防止策を踏まえ、既存の `L-003` 卒業（`deprecate`）や「Python `ZipExtFile` の `file_size` 切り詰め罠」等の教訓DB登録要否を事前確認のうえ判断する。
+  3. 動画編集案件の制作記録（`video-editing-assist-build-records`）の独立再調査追記・新 `gate.py` 通過・実機 MacBook Pro 受入確認を進める。
+- **未解決の問題**（※2026-12-08 時点の記録。次回はブランチ・PR・状態を必ず再確認すること）:
+  - Cloudflare Workers 本番 URL（`https://linq.rahiseko.workers.dev/`）への今回コミット分の再デプロイと、実 API キー・実 Google Drive フォルダでの本番疎通は未実施（ローカルサーバー＋実ブラウザ検証は完了）。
+  - `main` ブランチ保護の `enforce_admins` は単独運用の便宜上 `false`、また `guardrails.yml` の `actions/checkout`（v4 SHA固定）に対する GitHub Actions Runner 側の Node 20 廃止予定警告（動作影響なし）が出ており、将来 v5 以降のコミット SHA への更新余地がある。
+  - 動画編集案件の Google 公式リモート Drive MCP 個人アカウント動作および過去コミット機密確認は引き続き未実施。
+
 ## 2026-12-08 LinQ 本番公開（Cloudflare Workers＋Access）と第2回総合監査・独立レビュー統合修正パック完了
 
 - **決めたこと**:
