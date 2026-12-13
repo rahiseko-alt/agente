@@ -3,7 +3,7 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>動画編集アシスタント 操作マニュアル (v1.1.0)</title>
+<title>動画編集アシスタント 操作マニュアル (v1.2.0)</title>
 <style>
   body { font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", "Hiragino Sans", "Meiryo", sans-serif; max-width: 860px; margin: 0 auto; padding: 20px; line-height: 1.75; color: #1f2937; background: #f9fafb; }
   header { background: #ffffff; border: 1px solid #e5e7eb; border-radius: 10px; padding: 18px 22px; margin-bottom: 16px; }
@@ -25,7 +25,7 @@
 </head>
 <body>
 <header>
-  <h1>動画編集アシスタント 操作マニュアル（v1.1.0）</h1>
+  <h1>動画編集アシスタント 操作マニュアル（v1.2.0）</h1>
   <p class="subtitle">MacBook Pro ＋ Premiere Pro 向け。ネット接続なしでそのままブラウザで読めます。上のタブから見たい手順を選んでください。</p>
 </header>
 
@@ -42,7 +42,7 @@
 
   <h3>ステップ 1: フォルダを置いて AI アプリで開く</h3>
   <ol>
-    <li>お渡しした ZIP ファイル（<code>video-editing-assist-agent-v1.1.0.zip</code>）を MacBook Pro でダブルクリックして解凍します。</li>
+    <li>お渡しした ZIP ファイル（<code>video-editing-assist-agent-v1.2.0.zip</code>）を MacBook Pro でダブルクリックして解凍します。</li>
     <li>お使いの AI アプリ（Claude Desktop、Cursor、Antigravity、Codex 等）で、解凍した <code>video-editing-assist-agent</code> フォルダを開きます。</li>
     <li>使用する AI モデルは <strong>標準上位〜バランス型以上</strong>（例：Claude Sonnet、Gemini Pro / 上位 Flash、GPT 標準上位など）をお選びください（超軽量・極端に古いモデルはタイムコード崩れや当て字が起きやすいため非推奨です）。</li>
   </ol>
@@ -54,14 +54,16 @@
   </ol>
 
   <h3>ステップ 2: Google ドライブへ接続する（元動画は外付け SSD のままで OK）</h3>
-  <div class="note"><strong>標準・おすすめ（パターンA・黒い画面不要）</strong>: PC への追加ソフト不要で、Google ログインするだけで読み取り専用接続できます。</div>
+  <div class="note"><strong>標準・おすすめ（パターンA・黒い画面不要）</strong>: PC への追加ソフト不要で、Google ログインするだけで接続できます。</div>
   <ol>
     <li>AI アプリの「設定（Settings）→ コネクタ（Connectors）または連携設定」を開きます。</li>
     <li>同じフォルダの <code>mcp-config.json</code> に記載のアドレス（または管理用リモート URL）を登録します。</li>
-    <li><strong>「接続（Connect）」</strong> を押し、仕事用の Google アカウントでログインして読み取りを許可します。</li>
+    <li><strong>「接続（Connect）」</strong> を押し、仕事用の Google アカウントでログインして許可します。</li>
   </ol>
+  <div class="warn"><strong>ご注意</strong>: この接続は「読み取り専用」ではなく、ファイルの作成・更新・移動・ゴミ箱移動・共有などの道具も含まれます。エージェントは手順書で「読むだけ」と決めていますが、AI アプリが Google ドライブ操作の承認を求めてきたら内容を確認し、<strong>書き込み・共有系の操作は「常に許可」にしないでください</strong>。</div>
 
-  <h4>パターンB（切り替え予備）: 厳格な秘密保持（NDA）案件でクラウド経由不可のとき</h4>
+  <h4>パターンB（切り替え予備）: 中継サーバーを通さず Mac から直接つなぎたいとき</h4>
+  <div class="warn"><strong>大事な注意</strong>: パターンBでも、読み込んだ資料の内容は AI の回答を作るためにお使いの AI 提供元（クラウド）へ送られます。「Mac の中だけで完結」はしません。資料を外部の AI 提供元へ一切送れない契約の案件では、その資料を本エージェントで扱わないでください。【要確認：取引先との契約内容】</div>
   <ol>
     <li>Mac の「ターミナル」を開き、実行ツール <code>uv</code> を入れます（初回のみ：<code>brew install uv</code>）。</li>
     <li>Google 認証 JSON ファイルを <strong>このフォルダの外</strong>（例：<code>/Users/（ユーザー名）/Documents/google-auth/client_secret.json</code>）へ保存します。</li>
@@ -82,8 +84,9 @@
 
   <h3>ステップ 3: 動作確認（「点検」と Premiere Pro 読み込みテスト）</h3>
   <ol>
-    <li>AI アプリで <code>点検</code> と送り、「版数（1.1.0）」「設定の記入漏れなし」「Google ドライブ接続 OK」を確認します。</li>
+    <li>AI アプリで <code>点検</code> と送り、「版数（1.2.0）」「設定の記入漏れなし」「Google ドライブ接続 OK」を確認します。</li>
     <li>別名保存した <code>〇〇_修正済.srt</code>（UTF-8・BOM なし）を Premiere Pro で読み込むときは、<strong>ファイル &gt; 読み込み</strong> から選択し、タイムライン配置時に <strong>形式：「字幕（Subtitle）」、タイムコード：「ソースタイムコード」</strong> を選ぶとズレなく配置できます。</li>
+    <li><strong>連番・タイムコードの機械照合（おすすめ）</strong>: Mac の「ターミナル」でこのフォルダを開き、<code>python3 tools/srt_tool.py check 元ファイル名.srt 元ファイル名_修正済.srt</code> を実行します。【合格】と出れば連番とタイムコードは元のままです（初回に「開発者ツールのインストール」を求められたら画面の案内どおりインストールしてください）。</li>
   </ol>
 </section>
 
@@ -171,7 +174,7 @@
   <ol>
     <li><strong>更新前バックアップ（必須）</strong>: Finder で <code>video-editing-assist-agent</code> を右クリック →「複製」し、<code>video-editing-assist-agent_backup_YYYYMMDD</code> として残します。</li>
     <li><strong>上書き反映</strong>: 届いた差分更新 ZIP（保護領域を除外済み）を展開し、中のファイル群を元のフォルダへ「統合／置き換える」で反映します。</li>
-    <li><strong>確認</strong>: AI アプリで <code>点検</code> を実行し、<code>VERSION</code> が新しい番号（例：<code>1.1.0</code>）かつ「Google ドライブ接続 OK」であることを確認します。</li>
+    <li><strong>確認</strong>: AI アプリで <code>点検</code> を実行し、<code>VERSION</code> が新しい番号（例：<code>1.2.1</code>）かつ「Google ドライブ接続 OK」であることを確認します。</li>
   </ol>
 
   <h3>アップデート失敗時のロールバック（元に戻す手順）</h3>

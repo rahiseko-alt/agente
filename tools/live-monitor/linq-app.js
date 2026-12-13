@@ -114,6 +114,7 @@ export function bootLinqStudio() {
   // Per-operation AbortControllers (never clobbering one another)
   const inFlightControllers = new Set();
   let reviewAbortController = null;
+  let formalSyntaxNote = ""; // 第8回監査 C-5: which syntax checker actually ran (shown in the review result)
   let searchAbortController = null;
   let driveSearchAbortController = null;
   let modelFetchAbortController = null;
@@ -624,7 +625,13 @@ export function bootLinqStudio() {
         headers: getAuthHeaders(),
         body: JSON.stringify(body),
       });
-      return r.ok ? await r.json() : null;
+      if (!r.ok) return null;
+      const res = await r.json();
+      if (action !== "reset" && res && typeof res === "object" && targetProjectId === flowState.projectId) {
+        if (typeof res.req_attestation === "string") serverGateAttestations.reqAttestation = res.req_attestation;
+        if (typeof res.exp_attestation === "string") serverGateAttestations.expAttestation = res.exp_attestation;
+      }
+      return res;
     } catch (_) {
       return null;
     }
@@ -1040,7 +1047,8 @@ export function bootLinqStudio() {
       throw new Error(`選択中のレビュアー接続先（${provider}）とAPIキーの形式が一致しないため、他社への誤送信を安全遮断しました。`);
     }
 
-    assertOutboundPromptSafe(userPrompt);
+    // 第8回監査 B-5: inspect the FINAL outbound payload as a whole (system prompt + user prompt)
+    assertOutboundPromptSafe(`${systemPrompt || ""}\n${userPrompt || ""}`);
     const inChars = String(systemPrompt || "").length + String(userPrompt || "").length;
     const projected = estimateTurnCostUsd(provider, model, inChars, 3000, 0).costUsd;
     ensureProjectBudgetAllowsCall(projected);
@@ -1166,6 +1174,37 @@ export function bootLinqStudio() {
 
       // 1. Mandatory mechanical static & real token/indentation syntax checks across FULL file contents
       const staticIssues = runMechanicalStaticChecks(generatedFiles, sharedSecrets);
+      // 第8回監査 C-5: when the local backend is connected, ALSO run the official parsers (ast.parse / node --check)
+      formalSyntaxNote = "";
+      if (liveBackendAvailable) {
+        try {
+          const codeFiles = {};
+          for (const { path, content } of getSortedDeliverableEntries(generatedFiles)) {
+            if (/\.(?:py|js|mjs|cjs)$/i.test(path)) codeFiles[path] = content;
+          }
+          if (Object.keys(codeFiles).length > 0) {
+            const fr = await fetch("/api/syntax-check", {
+              method: "POST",
+              headers: getAuthHeaders(),
+              body: JSON.stringify({ files: codeFiles }),
+            });
+            const fd = await fr.json();
+            if (!fr.ok || !fd.ok) {
+              staticIssues.push(`正式構文検査を実行できませんでした（${(fd && fd.error) || `HTTP ${fr.status}`}）`);
+            } else {
+              (fd.issues || []).forEach((i) => staticIssues.push(i));
+              formalSyntaxNote = (fd.skipped || []).length
+                ? `正式構文検査: ${fd.checked.length}件実施／未実施 ${fd.skipped.length}件（${fd.skipped.join("、")}）`
+                : `正式構文検査（Python ast・Node.js）: ${fd.checked.length}件実施`;
+            }
+          }
+        } catch (err) {
+          staticIssues.push(`正式構文検査の通信に失敗しました（${err.message}）`);
+        }
+        if (myEpoch !== sessionEpoch || myProjectId !== flowState.projectId) return;
+      } else {
+        formalSyntaxNote = "構文検査はブラウザ内の簡易検査のみです（正式な言語処理系での検査は未実施）";
+      }
       if (staticIssues.length > 0) {
         flowState.reviewPassed = false;
         flowState.reviewedDigest = "";
@@ -1193,7 +1232,11 @@ export function bootLinqStudio() {
         "2. 非破壊・権限安全（元データ破壊・勝手な送信/削除・危険コマンド・トラバーサルゼロ）\n" +
         "3. ライセンス・版数固定（GPL/AGPL無断同梱ゼロ・外部部品のバージョン厳密固定）\n" +
         "4. 構文・実行整合性（構文エラー・未定義参照・起動/実行失敗の欠陥ゼロ）\n" +
-        "返答の1行目は必ず `[REVIEW:PASS]` または `[REVIEW:FAIL]` のどちらか単独とし、2行目以降に必ず上記4観点それぞれの確認結果（例：`- 機密・個人情報検査: 違反0件` 等）と具体的な根拠を記載してください（根拠本文のない `[REVIEW:PASS]` は機械ゲートで自動拒否されます）。" +
+        "返答の1行目は必ず `[REVIEW:PASS]` または `[REVIEW:FAIL]` のどちらか単独とし、2行目以降に必ず次の4行を1観点1行で記載してください（1行でも欠ける・根拠がない `[REVIEW:PASS]` は機械ゲートで自動拒否されます）：\n" +
+        "- 機密・個人情報保護: 違反0件（確認したファイルと根拠）\n" +
+        "- 非破壊・権限安全: 違反0件（確認したファイルと根拠）\n" +
+        "- ライセンス・版数固定: 違反0件（確認したファイルと根拠）\n" +
+        "- 構文・実行整合性: 違反0件（確認したファイルと根拠）" +
         reviewerRuleSkill +
         reviewerLessons;
 
@@ -1239,7 +1282,7 @@ export function bootLinqStudio() {
           setStage("done", `静的・構文検査＋${revCfg.modeLabel}を通過しました（制作物パッケージZIP出力可能・実機受入前）`);
           addMsg(
             "ai",
-            `✅ 静的・構文検査（全${entries.length}件全文）＋${revCfg.modeLabel} 通過\n・ファイル群ダイジェスト: ${snapshotDigest}\n・最終ZIP SHA-256: ${finalZipSha256}\n\n${cleanReport}\n\n※ ブラウザ上での静的・AI検査のため、最終的な実行動作確認・受入確認は導入先環境で行ってください。`
+            `✅ 静的・構文検査（全${entries.length}件全文）＋${revCfg.modeLabel} 通過\n・ファイル群ダイジェスト: ${snapshotDigest}\n・最終ZIP SHA-256: ${finalZipSha256}\n・${formalSyntaxNote || "構文検査: 対象コードファイルなし"}\n\n${cleanReport}\n\n※ ブラウザ上での静的・AI検査のため、最終的な実行動作確認・受入確認は導入先環境で行ってください。`
           );
           appendZipDownloadButton();
           return;
@@ -1386,7 +1429,9 @@ export function bootLinqStudio() {
         if (!r.ok || !d.ok) {
           return { repos: [], error: d.error || `GitHub検索HTTP ${r.status}`, expAttestation: "" };
         }
-        return { error: null, repos: d.repos || [], expAttestation: d.exp_attestation || "" };
+        // 第8回監査 B-4: keep the server-issued evidence object verbatim (its attestation is bound to the content digest)
+        const serverEvidence = d.exploration_evidence && typeof d.exploration_evidence === "object" ? d.exploration_evidence : null;
+        return { error: null, repos: d.repos || [], expAttestation: d.exp_attestation || "", serverEvidence };
       } catch (err) {
         if (err && err.name === "AbortError") return { repos: [], error: "ABORTED", expAttestation: "" };
         return { repos: [], error: `サーバー側GitHub検索エラー: ${err.message}`, expAttestation: "" };
@@ -1439,11 +1484,13 @@ export function bootLinqStudio() {
     let repos = [];
     let error = "";
     let expAttestation = "";
+    let serverEvidence = null;
     try {
       const res = await searchRealGitHubOSS(searchQuery, ctrl.signal);
       repos = res.repos;
       error = res.error;
       expAttestation = res.expAttestation || "";
+      serverEvidence = res.serverEvidence || null;
     } finally {
       if (searchAbortController === ctrl) searchAbortController = null;
     }
@@ -1457,16 +1504,18 @@ export function bootLinqStudio() {
     if (expAttestation) {
       serverGateAttestations.expAttestation = expAttestation;
     }
-    flowState.explorationEvidence = {
-      verified: true,
-      mode: "github_api",
-      query: searchQuery,
-      verifiedAt: new Date().toISOString(),
-      specHash: flowState.requirementsHash,
-      specVersion: flowState.approvedSpecVersion,
-      repos,
-      ...(expAttestation ? { serverAttestation: expAttestation } : {}),
-    };
+    flowState.explorationEvidence = serverEvidence && expAttestation
+      ? serverEvidence
+      : {
+          verified: true,
+          mode: "github_api",
+          query: searchQuery,
+          verifiedAt: new Date().toISOString(),
+          specHash: flowState.requirementsHash,
+          specVersion: flowState.approvedSpecVersion,
+          repos,
+          ...(expAttestation ? { serverAttestation: expAttestation } : {}),
+        };
     currentPartsData = {
       ...currentPartsData,
       oss: repos.map((r) => ({ name: r.name, keep: r.keep })),
@@ -1552,6 +1601,7 @@ export function bootLinqStudio() {
     exBtn.addEventListener("click", async () => {
       if (exEpoch !== sessionEpoch || exProjectId !== flowState.projectId || exSpecHash !== flowState.requirementsHash) return;
       let expAttest = "";
+      let serverStdEvidence = null;
       if (liveBackendAvailable) {
         try {
           const prepR = await fetch("/api/gate-state", {
@@ -1589,21 +1639,26 @@ export function bootLinqStudio() {
           }
           expAttest = confD.exp_attestation || "";
           serverGateAttestations.expAttestation = expAttest;
+          if (confD.exploration_evidence && typeof confD.exploration_evidence === "object") {
+            serverStdEvidence = confD.exploration_evidence;
+          }
         } catch (err) {
           addMsg("ai", `🔒 サーバー側探索確認通信エラー: ${err.message}`);
           return;
         }
       }
       if (exEpoch !== sessionEpoch || exProjectId !== flowState.projectId || exSpecHash !== flowState.requirementsHash) return;
-      flowState.explorationEvidence = {
-        verified: true,
-        mode: "standard_only_confirmed",
-        verifiedAt: new Date().toISOString(),
-        specHash: exSpecHash,
-        specVersion: exSpecVersion,
-        reason: reasonText,
-        ...(expAttest ? { serverAttestation: expAttest } : {}),
-      };
+      flowState.explorationEvidence = serverStdEvidence && expAttest
+        ? serverStdEvidence
+        : {
+            verified: true,
+            mode: "standard_only_confirmed",
+            verifiedAt: new Date().toISOString(),
+            specHash: exSpecHash,
+            specVersion: exSpecVersion,
+            reason: reasonText,
+            ...(expAttest ? { serverAttestation: expAttest } : {}),
+          };
       exBtn.disabled = true;
       exBtn.textContent = "✓ 標準機能のみ採用（探索対象外確認済み）";
       updateMachineBar();
@@ -1922,6 +1977,8 @@ export function bootLinqStudio() {
 
     const sysPrompt = getFullSystemPrompt(currentStage, combinedText);
     const recent = getCompactHistory();
+    // 第8回監査 B-5: inspect the FINAL assembled outbound payload (system prompt + recent history + this turn)
+    assertOutboundPromptSafe([String(sysPrompt || ""), ...recent.map((t) => String(t.text || "")), combinedText].join("\n"));
     const binaryCount = attachments.filter((f) => f.kind === "binary").length;
     const approxInChars = String(sysPrompt || "").length + combinedText.length + recent.reduce((s, t) => s + String(t.text || "").length, 0);
     const usedModel = model || defaults[provider] || "";

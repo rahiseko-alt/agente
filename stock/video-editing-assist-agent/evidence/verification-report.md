@@ -1,7 +1,23 @@
-# 動作確認・機械検証証跡（video-editing-assist-agent v1.1.0）
+# 動作確認・機械検証証跡（video-editing-assist-agent v1.2.0）
 
+- 検証日: 2026-12-13（制作者側の検証環境・Linux）
 - 検証対象: `stock/video-editing-assist-agent`
-- マニュアル HTML タイトル: `動画編集アシスタント 操作マニュアル (v1.1.0)`
-- ヘッドレスブラウザ（Chromium）描画エラー: `0件`（UIボタン・タブ要素 `4件` 正常描画）
-- スクリーンショット証跡: `evidence/manual-preview.png`（202036 bytes）
-- パッケージ機械検証: `verify_agent_repo.py stock/video-editing-assist-agent --mode customer` 合格
+
+## 実施して確認できたこと
+
+| 確認内容 | 方法 | 結果 |
+|---|---|---|
+| パッケージ構成・秘密情報混入・マニュアル網羅 | `python3 skills/make-sellable-agent/scripts/verify_agent_repo.py stock/video-editing-assist-agent --mode customer` | 合格（`OK: 機械検証全項目合格`） |
+| マニュアル HTML の表示 | ヘッドレスブラウザ（Chromium）で `docs/manual/manual.html` を開く | タイトル `動画編集アシスタント 操作マニュアル (v1.2.0)`・タブ 4 件・画面エラー 0 件。画像は `evidence/manual-preview.png` |
+| SRT 機械照合の道具 | `python3 tools/srt_tool_selftest.py`（一時フォルダの見本 SRT のみ使用） | 合格（12 項目：本文だけの整形＝合格、タイムコード1文字ずれ・件数変化・連番違い・ミリ秒のピリオド化・BOM 付き・連番空白混入＝不合格、崩れた出力からの復元＝合格、既存ファイル・元ファイル・壊れたリンクへの上書き＝中止し元ファイル無変更、件数違いの復元＝中止、負のオプション＝中止） |
+
+## まだ実施していないこと（未確認）
+
+- **Premiere Pro への実読み込み**: 復元・照合した SRT を Premiere Pro で読み込む確認は、制作者側では未実施です（Premiere Pro が無い環境のため）。お客様の実機での受入確認で確かめます。
+- **Google ドライブ接続の実機確認**: 標準のリモート接続で「指定 1 案件以外を読まない」「書き込み系の道具を使わない」ことの実機確認は未実施です。AI への指示と AI アプリの承認画面による運用上の守りであり、技術的に書き込みを止める仕組みではありません。
+- **お客様の実機での受入確認（UAT）**: 未実施です。
+- **お客様の Mac での `python3` の有無**: 未確認です。macOS では初回に開発者ツールのインストールを求められる場合があります。
+
+## 前の版（v1.1.0）からの訂正
+
+- v1.1.0 の説明にあった「標準接続は読み取り専用」「パターンBは Mac 内完結」は不正確だったため撤回しました（`CHANGELOG.md` の 1.2.0 を参照）。

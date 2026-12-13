@@ -53,6 +53,9 @@ _GATE_LOCK = threading.Lock()
 _SERVER_ATTEST_KEY = secrets.token_bytes(32)
 _SERVER_PROJECT_GATES: dict[str, dict[str, Any]] = {}
 _PENDING_CHALLENGES: dict[str, dict[str, Any]] = {}
+# 第8回監査 B-4: per-project gate generations (separate `req` & `exp`). Bumped whenever a gate is cleared, downgraded,
+# re-approved, or re-explored (even on failed re-exploration), and bound into HMAC attestations to defeat replay.
+_GATE_GENERATIONS: dict[str, dict[str, int]] = {}
 _PROJECT_TURN_LOCKS: dict[str, threading.Lock] = {}
 
 _BRAIN_CACHE_LOCK = threading.Lock()
@@ -503,6 +506,16 @@ _HONORIFIC_GENERIC_NOUNS = {
     "企業", "貴社", "御社", "会社", "法人", "店舗", "会員", "患者", "生徒", "保護者", "先生", "講師",
     "制作者", "管理者", "運営者", "開発者", "審査官", "監査官", "第三者", "相手", "お相手", "先方",
 }
+# 複合一般語のみ除外（〜一様・〜文様・〜多様・〜有様 は人名と衝突するため絶対に除外しない）
+_NON_NAME_HONORIFIC_COMPOUNDS = (
+    "仕様", "同様", "態様", "模様", "紋様", "異様", "左様", "様様",
+    "同氏", "両氏", "各氏", "諸氏", "彼氏", "摂氏", "華氏", "某氏", "御殿", "宮殿", "神殿", "沈殿",
+)
+_HONORIFIC_GENERIC_SUFFIXES = (
+    "担当者", "利用者", "依頼者", "相談者", "契約者", "購入者", "代表者", "関係者", "取引先",
+    "制作者", "管理者", "運営者", "開発者", "審査官", "監査官", "責任者", "決裁者",
+    "発注者", "受注者", "提供者", "申請者", "承認者", "保護者", "事業者", "従業員",
+)
 _HONORIFIC_NAME_RE = re.compile(r"([一-龯々ヶ]{1,4})(?:[ 　]+([一-龯々ヶ]{1,4}))?\s*(?:様|殿|氏)(?![A-Za-z0-9一-龯])")
 
 _SAFE_SPDX_LICENSES = {"MIT", "Apache-2.0", "BSD-2-Clause", "BSD-3-Clause", "ISC", "MPL-2.0", "0BSD", "Unlicense"}
@@ -515,6 +528,46 @@ _BARE_META_STATUS_RE = re.compile(
     r"^(?:確認済(?:み)?|合意済(?:み)?|承認済(?:み)?|聴取済(?:み)?|入力済(?:み)?|設定済(?:み)?|記入済(?:み)?|確定済(?:み)?|完了|済(?:み)?|OK|ＯＫ|Yes|YES|はい|了解|承知(?:しました)?|問題なし|異議なし|特になし|なし|無し|あり|有り|同じ|同様|[-ー―‐_./／\\?？!！*＊・\s]+)$",
     re.IGNORECASE,
 )
+# 第8回監査 C-2: question-form / candidate / tentative slot values are not agreed requirements (linq-core.js と同一)
+_TENTATIVE_OR_QUESTION_RE = re.compile(
+    r"[?？]|(?:です|ます|でしょう|ません)か(?![A-Za-z0-9一-龯ぁ-んァ-ヶ])|でしょうか|かな(?:[。．、\s]|$)|かもしれ|かも(?:[。．、\s]|$)|候補|案として|見込み|たぶん|多分|おそらく|恐らく|と思(?:う|います|われ)|予想|できれば|なるべく|想定"
+)
+# 第8回監査 C-3: safety-boundary loosening always requires re-approval (linq-core.js と同一)
+_SAFETY_LOOSENING_RES = [
+    re.compile(r"(?:元(?:の)?(?:資料|ファイル|データ|動画|字幕|SRT|原稿|シート|ドキュメント)|原本|オリジナル(?:ファイル|データ)?)[^。\n]{0,12}?(?:書き込|書込|上書き|書き換え|編集|更新|削除|消[しす]|移動)", re.IGNORECASE),
+    re.compile(r"(?:自動で?|そのまま|勝手に|確認なしで?|確認せずに?|承認なしで?)[^。\n]{0,8}?(?:送信|削除|共有|公開|確定|投稿|上書き|送付|提出)", re.IGNORECASE),
+    re.compile(r"(?:外部|社外|クライアント|顧客|先方|取引先)[^。\n]{0,8}?(?:へ|に)[^。\n]{0,6}?(?:直接)?(?:送信|共有|公開|送付)(?:する|して|します|したい|可|OK|許可)", re.IGNORECASE),
+    re.compile(
+        r"(?:Drive|ドライブ|共有フォルダ|クラウド|ファイル|資料|データ)[^。\n]{0,12}?(?:削除|上書き|書き込|書き換え|消し|消す|共有|公開)[^。\n]{0,6}?(?:もよい|も良い|もいい|OK|構(?:わない|いません)|かま(?:わない|いません)|問題(?:は|も)?(?:ない|ありません)|差し支え(?:ない|ありません)|支障(?:は|も)?(?:ない|ありません)|許可|可能)",
+        re.IGNORECASE,
+    ),
+]
+# 許容の二重否定（「問題ない」「差し支えない」「構いません」等）は禁止の再確認より先に安全緩和として確定する
+_SAFETY_PERMISSIVE_AFTER_RE = re.compile(
+    r"^[^。\n]{0,12}?(?:問題(?:は|も)?(?:ない|ありません|なし)|構(?:わない|いません)|かま(?:わない|いません)|差し支え(?:ない|ありません)|支障(?:は|も)?(?:ない|ありません))",
+    re.IGNORECASE,
+)
+_SAFETY_NEGATION_AFTER_RE = re.compile(r"^[^。\n]{0,10}?(?:ない|ません|禁止|不可|NG|させない|しない|しません|せず|厳禁|しないで)", re.IGNORECASE)
+_DELIVERABLE_FORMATS_SRC = (
+    "PDF|Excel|エクセル|xlsx|CSV|Word|ワード|docx|HTML|ZIP|SRT|PowerPoint|パワポ|pptx|Markdown|マークダウン|テキスト|txt|JSON|PNG|JPE?G|MP4|MOV|Googleドキュメント|スプレッドシート"
+)
+_DELIVERABLE_FMT_RE = re.compile(
+    rf"(?:納品物|納品形式|納品|成果物|出力(?:形式|先)?|書き出し|保存形式|フォーマット|ファイル形式|形式)[^。\n]{{0,12}}?({_DELIVERABLE_FORMATS_SRC})"
+    rf"|({_DELIVERABLE_FORMATS_SRC})\s*(?:形式)?\s*(?:で|に)\s*(?:して|する|します|したい|出力|納品|書き出|保存|変更)",
+    re.IGNORECASE,
+)
+
+
+def is_safety_loosening_message(text: str) -> bool:
+    t = text or ""
+    for rx in _SAFETY_LOOSENING_RES:
+        for m in rx.finditer(t):
+            after = t[m.end(): m.end() + 16]
+            if _SAFETY_PERMISSIVE_AFTER_RE.match(after) or not _SAFETY_NEGATION_AFTER_RE.match(after):
+                return True
+    return False
+
+
 _PURE_PROGRESSION_ONLY_RE = re.compile(
     r"^(?:では|それでは|じゃあ|はい[、。\s]*)?(?:次(?:の[\s\S]{0,16}?(?:工程|ステップ|段階))?(?:へ|に)?進[めみん]|続[けき]|お願い(?:します|いたします)?|進めて(?:ください)?|始めて(?:ください)?|検索(?:して|を実行)|探して|設計して|計画(?:して|を出して)|構築(?:して|へ進んで)|実装(?:して|を開始)|作って(?:ください)?|ファイルを(?:生成|出力)して|独立レビュー(?:して|を実行)|レビュー(?:して|お願い)|OKです|了解です|問題ありません|そのままで大丈夫です)[。！!？?\s]*$",
     re.IGNORECASE,
@@ -551,8 +604,15 @@ def _has_unlabeled_personal_name(text: str) -> bool:
         p1 = m.group(1) or ""
         p2 = m.group(2) or ""
         comb = p1 + p2
-        if comb in _HONORIFIC_GENERIC_NOUNS or p1 in _HONORIFIC_GENERIC_NOUNS or p2 in _HONORIFIC_GENERIC_NOUNS:
-            continue
+        if p2:
+            if comb in _HONORIFIC_GENERIC_NOUNS or p2 in _HONORIFIC_GENERIC_NOUNS or p2.endswith(_HONORIFIC_GENERIC_SUFFIXES):
+                continue
+        else:
+            if comb in _HONORIFIC_GENERIC_NOUNS or comb.endswith(_HONORIFIC_GENERIC_SUFFIXES):
+                continue
+            full_tok = m.group(0)
+            if not re.search(r"\s(?:様|殿|氏)$", full_tok) and full_tok.endswith(_NON_NAME_HONORIFIC_COMPOUNDS):
+                continue
         if (p2 and len(p1) >= 1 and len(p2) >= 1) or (not p2 and len(comb) >= 3):
             return True
     return False
@@ -624,6 +684,7 @@ def validate_requirements_text_structural(text: str) -> tuple[bool, list[str], d
                 len(val_p) < 2
                 or _BARE_META_STATUS_RE.match(val_p)
                 or _DEFERRED_OR_UNCERTAIN_RE.search(val_p)
+                or _TENTATIVE_OR_QUESTION_RE.search(val_p)
                 or not slot["anchor_re"].search(val_p)
             ):
                 continue
@@ -670,6 +731,8 @@ def is_server_requirement_change_message(
         return False
     if _REQ_EXPLICIT_CHANGE_RE.search(t):
         return True
+    if is_safety_loosening_message(t):
+        return True
 
     facts: list[tuple[str, str]] = []
     for m in re.finditer(r"(\d[\d,]*\s*(?:万円|千円|円|ドル|usd)|[¥￥$]\s*\d[\d,]*|0円|ゼロ円)", t, re.IGNORECASE):
@@ -710,6 +773,8 @@ def is_server_requirement_change_message(
         facts.append(("schedule", re.sub(r"\s+", "", sm.group(1)).lower()))
     if re.search(r"(?:自動送信|そのまま送信|上書き保存|自動削除)[^。\n]{0,10}(?:する|したい|許可|OK)", t, re.IGNORECASE):
         facts.append(("safety", "自動実行許可"))
+    for m in _DELIVERABLE_FMT_RE.finditer(t):
+        facts.append(("deliverable", re.sub(r"\s+", "", (m.group(1) or m.group(2) or "")).lower()))
 
     if not facts:
         return False
@@ -806,15 +871,83 @@ def _server_validate_exploration_evidence(ev: Any, expected_spec_hash: str = "")
     return False
 
 
-def _sign_server_attestation(kind: str, project_id: str, spec_version: int, spec_hash: str) -> str:
-    msg = f"{kind}:{project_id}:{spec_version}:{spec_hash}".encode("utf-8")
+def _gate_gen_locked(project_id: str, kind: str) -> int:
+    """Caller must hold _GATE_LOCK. `kind` is 'req' or 'exp'."""
+    entry = _GATE_GENERATIONS.get(project_id)
+    if not isinstance(entry, dict):
+        return 0
+    return int(entry.get(kind, 0))
+
+
+def _bump_gate_gen_locked(project_id: str, kind: str) -> int:
+    """Caller must hold _GATE_LOCK. Invalidates attestations for `kind` ('req', 'exp', or 'both')."""
+    entry = _GATE_GENERATIONS.setdefault(project_id, {"req": 0, "exp": 0})
+    if kind == "both":
+        entry["req"] = int(entry.get("req", 0)) + 1
+        entry["exp"] = int(entry.get("exp", 0)) + 1
+        return entry["req"]
+    nxt = int(entry.get(kind, 0)) + 1
+    entry[kind] = nxt
+    return nxt
+
+
+def _purge_project_challenges_locked(project_id: str, kind: str | None = None) -> None:
+    """Caller must hold _GATE_LOCK."""
+    stale = [
+        k
+        for k, v in _PENDING_CHALLENGES.items()
+        if v.get("project_id") == project_id and (kind is None or v.get("kind") == kind)
+    ]
+    for k in stale:
+        _PENDING_CHALLENGES.pop(k, None)
+
+
+def _normalize_json_value(v: Any) -> Any:
+    """Make a JSON value canonical across JS/Python round-trips (integral floats -> int)."""
+    if isinstance(v, bool) or v is None or isinstance(v, (int, str)):
+        return v
+    if isinstance(v, float):
+        return int(v) if v.is_integer() else v
+    if isinstance(v, dict):
+        return {str(k): _normalize_json_value(x) for k, x in v.items()}
+    if isinstance(v, (list, tuple)):
+        return [_normalize_json_value(x) for x in v]
+    return str(v)
+
+
+def canonical_evidence_digest(ev: Any) -> str:
+    """第8回監査 B-4: SHA-256 of the exploration evidence CONTENT (excluding the attestation field itself)."""
+    if not isinstance(ev, dict):
+        return ""
+    body = {k: v for k, v in ev.items() if k != "serverAttestation"}
+    raw = json.dumps(_normalize_json_value(body), sort_keys=True, ensure_ascii=False, separators=(",", ":"))
+    return hashlib.sha256(raw.encode("utf-8")).hexdigest()
+
+
+def _sign_server_attestation(
+    kind: str,
+    project_id: str,
+    spec_version: int,
+    spec_hash: str,
+    generation: int,
+    evidence_digest: str = "",
+) -> str:
+    msg = f"{kind}:{project_id}:{spec_version}:{spec_hash}:g{int(generation)}:{evidence_digest}".encode("utf-8")
     return hmac.new(_SERVER_ATTEST_KEY, msg, hashlib.sha256).hexdigest()
 
 
-def _verify_server_attestation(token: str, kind: str, project_id: str, spec_version: int, spec_hash: str) -> bool:
+def _verify_server_attestation(
+    token: str,
+    kind: str,
+    project_id: str,
+    spec_version: int,
+    spec_hash: str,
+    generation: int,
+    evidence_digest: str = "",
+) -> bool:
     if not token or not isinstance(token, str):
         return False
-    expected = _sign_server_attestation(kind, project_id, spec_version, spec_hash)
+    expected = _sign_server_attestation(kind, project_id, spec_version, spec_hash, generation, evidence_digest)
     return hmac.compare_digest(token, expected)
 
 
@@ -893,7 +1026,9 @@ def confirm_requirements_approval(
         ):
             return {"ok": False, "error": "承認チャレンジトークンが無効・期限切れ・または仕様ハッシュと不一致です。"}
 
-        req_attest = _sign_server_attestation("req", pid, sver, spec_hash)
+        req_gen = _bump_gate_gen_locked(pid, "both")
+        _purge_project_challenges_locked(pid)
+        req_attest = _sign_server_attestation("req", pid, sver, spec_hash, req_gen)
         _SERVER_PROJECT_GATES[pid] = {
             "requirements_verified": True,
             "exploration_verified": False,
@@ -960,6 +1095,7 @@ def confirm_standard_only_exploration(
     sver = max(1, int(spec_version or 1))
     if not SAFE_PROJECT_ID_RE.match(pid) or not tok:
         return {"ok": False, "error": "不正な案件IDまたは探索確認トークンです。"}
+    caller_reason = str(reason or "").strip()
     with _GATE_LOCK:
         _purge_expired_challenges_locked()
         ch = _PENDING_CHALLENGES.pop(tok, None)
@@ -975,9 +1111,11 @@ def confirm_standard_only_exploration(
             or int(ch.get("spec_version") or 0) != sver
         ):
             return {"ok": False, "error": "探索確認トークンが無効・期限切れ・または承認済み仕様と不一致です。"}
-        final_reason = (reason or str(ch.get("reason") or "")).strip()
-        now_iso = datetime.now(timezone.utc).isoformat().replace("+00:00", "Z")
-        exp_attest = _sign_server_attestation("exp", pid, sver, spec_hash)
+        ch_reason = str(ch.get("reason") or "").strip()
+        if caller_reason and caller_reason != ch_reason:
+            return {"ok": False, "error": "探索確認の理由が事前確認時と一致しません。"}
+        final_reason = ch_reason
+        now_iso = datetime.now(timezone.utc).isoformat(timespec="milliseconds").replace("+00:00", "Z")
         ev = {
             "verified": True,
             "mode": "standard_only_confirmed",
@@ -985,8 +1123,12 @@ def confirm_standard_only_exploration(
             "specHash": spec_hash,
             "specVersion": sver,
             "reason": final_reason,
-            "serverAttestation": exp_attest,
         }
+        exp_gen = _bump_gate_gen_locked(pid, "exp")
+        exp_attest = _sign_server_attestation(
+            "exp", pid, sver, spec_hash, exp_gen, canonical_evidence_digest(ev)
+        )
+        ev["serverAttestation"] = exp_attest
         cur["exploration_verified"] = True
         cur["exploration_evidence"] = ev
         cur["exp_attestation"] = exp_attest
@@ -1048,6 +1190,13 @@ def explore_and_verify_github_oss(
 
     items = (data.get("items") or [])[:4] if isinstance(data, dict) else []
     if not items:
+        with _GATE_LOCK:
+            cur = _SERVER_PROJECT_GATES.get(pid)
+            if cur:
+                cur["exploration_verified"] = False
+                cur.pop("exploration_evidence", None)
+                cur.pop("exp_attestation", None)
+            _bump_gate_gen_locked(pid, "exp")
         return {"ok": False, "error": f"「{q}」に一致するOSSリポジトリは見つかりませんでした。", "repos": []}
 
     repos: list[dict[str, Any]] = []
@@ -1070,11 +1219,12 @@ def explore_and_verify_github_oss(
         repos.append(cand)
 
     has_vetted = any(r.get("keep") for r in repos)
-    now_iso = datetime.now(timezone.utc).isoformat().replace("+00:00", "Z")
+    now_iso = datetime.now(timezone.utc).isoformat(timespec="milliseconds").replace("+00:00", "Z")
     sver = max(1, sver_in)
     spec_hash = spec_hash.strip().lower()
     exp_attest = ""
     registered = False
+    server_ev: dict[str, Any] | None = None
 
     with _GATE_LOCK:
         cur = _SERVER_PROJECT_GATES.get(pid)
@@ -1083,6 +1233,7 @@ def explore_and_verify_github_oss(
                 cur["exploration_verified"] = False
                 cur.pop("exploration_evidence", None)
                 cur.pop("exp_attestation", None)
+            _bump_gate_gen_locked(pid, "exp")
             return {
                 "ok": False,
                 "error": "安全基準（ライセンス・更新状況・アーカイブ有無）を満たす候補がありませんでした。",
@@ -1099,7 +1250,6 @@ def explore_and_verify_github_oss(
         ):
             bound_hash = str(cur.get("spec_hash") or spec_hash)
             bound_ver = int(cur.get("spec_version") or sver)
-            exp_attest = _sign_server_attestation("exp", pid, bound_ver, bound_hash)
             ev = {
                 "verified": True,
                 "mode": "github_api",
@@ -1108,8 +1258,13 @@ def explore_and_verify_github_oss(
                 "specHash": bound_hash,
                 "specVersion": bound_ver,
                 "repos": repos,
-                "serverAttestation": exp_attest,
             }
+            exp_gen = _bump_gate_gen_locked(pid, "exp")
+            exp_attest = _sign_server_attestation(
+                "exp", pid, bound_ver, bound_hash, exp_gen, canonical_evidence_digest(ev)
+            )
+            ev["serverAttestation"] = exp_attest
+            server_ev = ev
             cur["exploration_verified"] = True
             cur["exploration_evidence"] = ev
             cur["exp_attestation"] = exp_attest
@@ -1123,6 +1278,7 @@ def explore_and_verify_github_oss(
         "exploration_verified": registered,
         "verified_at": now_iso,
         "exp_attestation": exp_attest,
+        "exploration_evidence": server_ev,
     }
 
 
@@ -1154,28 +1310,49 @@ def verify_and_register_project_gate(
     else:
         ev_attest = str(exp_attestation or "")
 
+    supplied_ev_digest = canonical_evidence_digest(exploration_evidence)
+
     with _GATE_LOCK:
         existing = _SERVER_PROJECT_GATES.get(pid) or {}
+        req_gen = _gate_gen_locked(pid, "req")
+        exp_gen = _gate_gen_locked(pid, "exp")
         already_req_ok = bool(
             existing.get("requirements_verified")
             and existing.get("spec_hash") == spec_hash
             and int(existing.get("spec_version") or 0) == sver
         )
-        signed_req_ok = bool(req_struct_ok and _verify_server_attestation(req_attestation, "req", pid, sver, spec_hash))
+        # 第8回監査 B-4: attestations are bound to the current gate generation -> a revoked gate cannot be revived by replay
+        signed_req_ok = bool(req_struct_ok and _verify_server_attestation(req_attestation, "req", pid, sver, spec_hash, req_gen))
         final_req_ok = bool(req_struct_ok and (already_req_ok or signed_req_ok))
 
+        existing_ev = existing.get("exploration_evidence")
         already_exp_ok = bool(
             final_req_ok
             and existing.get("exploration_verified")
             and existing.get("spec_hash") == spec_hash
+            and supplied_ev_digest
+            and supplied_ev_digest == canonical_evidence_digest(existing_ev)
         )
+        # 第8回監査 B-4: exploration attestation is bound to the evidence CONTENT digest, not only to the spec hash
         signed_exp_ok = bool(
             final_req_ok
             and exp_struct_ok
-            and _verify_server_attestation(ev_attest, "exp", pid, sver, spec_hash)
+            and supplied_ev_digest
+            and _verify_server_attestation(ev_attest, "exp", pid, sver, spec_hash, exp_gen, supplied_ev_digest)
         )
         final_exp_ok = bool(final_req_ok and exp_struct_ok and (already_exp_ok or signed_exp_ok))
 
+        req_downgraded = bool(existing.get("requirements_verified")) and not final_req_ok
+        exp_downgraded = bool(existing.get("exploration_verified")) and not final_exp_ok
+        if req_downgraded:
+            _bump_gate_gen_locked(pid, "both")
+            _purge_project_challenges_locked(pid)
+        elif exp_downgraded:
+            _bump_gate_gen_locked(pid, "exp")
+            _purge_project_challenges_locked(pid, kind="standard_only")
+
+        new_req_gen = _gate_gen_locked(pid, "req")
+        new_exp_gen = _gate_gen_locked(pid, "exp")
         _SERVER_PROJECT_GATES[pid] = {
             "requirements_verified": final_req_ok,
             "exploration_verified": final_exp_ok,
@@ -1184,15 +1361,19 @@ def verify_and_register_project_gate(
             "spec_version": sver if final_req_ok else 0,
             "approved_slots": slots if final_req_ok else {},
             "exploration_evidence": exploration_evidence if final_exp_ok else None,
-            "req_attestation": _sign_server_attestation("req", pid, sver, spec_hash) if final_req_ok else "",
-            "exp_attestation": _sign_server_attestation("exp", pid, sver, spec_hash) if final_exp_ok else "",
+            "req_attestation": _sign_server_attestation("req", pid, sver, spec_hash, new_req_gen) if final_req_ok else "",
+            "exp_attestation": _sign_server_attestation("exp", pid, sver, spec_hash, new_exp_gen, supplied_ev_digest) if final_exp_ok else "",
         }
+        new_req_attest = _SERVER_PROJECT_GATES[pid]["req_attestation"]
+        new_exp_attest = _SERVER_PROJECT_GATES[pid]["exp_attestation"]
 
     return {
         "ok": True,
         "project_id": pid,
         "requirements_verified": final_req_ok,
         "exploration_verified": final_exp_ok,
+        "req_attestation": new_req_attest,
+        "exp_attestation": new_exp_attest,
     }
 
 
@@ -1200,9 +1381,8 @@ def clear_server_project_gate(project_id: str) -> None:
     pid = (project_id or "").strip()
     with _GATE_LOCK:
         _SERVER_PROJECT_GATES.pop(pid, None)
-        stale_tokens = [k for k, v in _PENDING_CHALLENGES.items() if v.get("project_id") == pid]
-        for k in stale_tokens:
-            _PENDING_CHALLENGES.pop(k, None)
+        _bump_gate_gen_locked(pid, "both")  # 第8回監査 B-4: revoke every attestation issued before this reset
+        _purge_project_challenges_locked(pid)
 
 
 def get_server_project_gate(project_id: str) -> dict[str, Any]:
@@ -1256,21 +1436,82 @@ def resolve_isolated_project_workspace(
     return target
 
 
-class _OversizeMarker:
-    """Pre-existing file larger than MAX_WORKSPACE_FILE_BYTES: tracked by size + mtime (content not held in memory)."""
+class WorkspaceSnapshotError(RuntimeError):
+    """Raised when the pre-CLI workspace snapshot cannot be taken completely (Fail-Closed: the CLI must NOT run)."""
 
-    __slots__ = ("size", "mtime_ns")
 
-    def __init__(self, size: int, mtime_ns: int) -> None:
+def _sha256_of_file(p: Path) -> str:
+    h = hashlib.sha256()
+    with open(p, "rb") as fh:
+        for chunk in iter(lambda: fh.read(1024 * 1024), b""):
+            h.update(chunk)
+    return h.hexdigest()
+
+
+class _OversizeBackup:
+    """第8回監査 B-3: Pre-existing file larger than MAX_WORKSPACE_FILE_BYTES.
+    The full original bytes are copied to an on-disk backup OUTSIDE the isolated workspace (not held in memory),
+    so a tampered/deleted large file is RESTORED byte-for-byte instead of being deleted."""
+
+    __slots__ = ("size", "sha256", "backup_path")
+
+    def __init__(self, size: int, sha256: str, backup_path: Path) -> None:
         self.size = size
-        self.mtime_ns = mtime_ns
+        self.sha256 = sha256
+        self.backup_path = backup_path
 
     def matches(self, p: Path) -> bool:
         try:
-            st = p.stat()
+            if _is_link_or_junction(p):
+                return False
+            st = os.lstat(p)
+            if not stat.S_ISREG(st.st_mode) or st.st_size != self.size:
+                return False
+            return _sha256_of_file(p) == self.sha256
         except OSError:
             return False
-        return st.st_size == self.size and st.st_mtime_ns == self.mtime_ns
+
+    def restore_to(self, fp: Path) -> None:
+        """Atomically restore original bytes (copy to a temp file in the same folder, verify hash, then os.replace)."""
+        tmp = fp.parent / f".linq-restore-{secrets.token_hex(8)}.tmp"
+        try:
+            shutil.copyfile(self.backup_path, tmp)
+            if _sha256_of_file(tmp) != self.sha256:
+                raise OSError("バックアップの SHA-256 が一致しません")
+            os.replace(tmp, fp)
+        finally:
+            if os.path.lexists(tmp):
+                try:
+                    tmp.unlink()
+                except OSError:
+                    pass
+
+
+def _atomic_write_bytes(fp: Path, data: bytes) -> None:
+    """Atomically replace `fp` with `data` via a sibling temp file (succeeds even if existing `fp` is chmod 0444/0000)."""
+    tmp = fp.parent / f".linq-restore-{secrets.token_hex(8)}.tmp"
+    try:
+        tmp.write_bytes(data)
+        os.replace(tmp, fp)
+    finally:
+        if os.path.lexists(tmp):
+            try:
+                tmp.unlink()
+            except OSError:
+                pass
+
+
+class WorkspaceSnapshot(dict):
+    """dict[rel_path -> bytes | _OversizeBackup] + on-disk backup folder for large files (call discard() when done)."""
+
+    def __init__(self) -> None:
+        super().__init__()
+        self.backup_dir: Path | None = None
+
+    def discard(self) -> None:
+        if self.backup_dir is not None:
+            shutil.rmtree(self.backup_dir, ignore_errors=True)
+            self.backup_dir = None
 
 
 def _is_link_or_junction(p: Path) -> bool:
@@ -1284,15 +1525,23 @@ def _is_link_or_junction(p: Path) -> bool:
         attrs = getattr(os.lstat(p), "st_file_attributes", 0)
         reparse = getattr(stat, "FILE_ATTRIBUTE_REPARSE_POINT", 0x400)
         return bool(attrs & reparse)
+    except FileNotFoundError:
+        return False
     except OSError:
         return True
 
 
-def _walk_workspace(ws_dir: Path) -> list[tuple[Path, str]]:
-    """Walk the workspace WITHOUT following symlinks/junctions. Returns (path, kind) with kind in link/file/dir,
-    ordered deepest-first so callers can safely delete children before parents."""
+def _walk_workspace(ws_dir: Path, walk_errors: list[str] | None = None) -> list[tuple[Path, str]]:
+    """Walk the workspace WITHOUT following symlinks/junctions.
+    Returns (path, kind) with kind in ('link', 'file', 'special', 'dir'), deepest-first.
+    FIFOs, sockets, and device nodes are classified as 'special' so callers never block reading them."""
     out: list[tuple[Path, str]] = []
-    for root, dirs, files in os.walk(ws_dir, topdown=True, followlinks=False):
+
+    def _on_err(exc: OSError) -> None:
+        if walk_errors is not None:
+            walk_errors.append(f"{getattr(exc, 'filename', None) or ws_dir}: {exc}")
+
+    for root, dirs, files in os.walk(ws_dir, topdown=True, followlinks=False, onerror=_on_err):
         root_p = Path(root)
         keep_dirs = []
         for d in dirs:
@@ -1305,37 +1554,153 @@ def _walk_workspace(ws_dir: Path) -> list[tuple[Path, str]]:
         dirs[:] = keep_dirs  # never descend into links / junctions
         for f in files:
             fp = root_p / f
-            out.append((fp, "link" if _is_link_or_junction(fp) else "file"))
+            if _is_link_or_junction(fp):
+                out.append((fp, "link"))
+                continue
+            try:
+                st = os.lstat(fp)
+                out.append((fp, "file" if stat.S_ISREG(st.st_mode) else "special"))
+            except OSError:
+                out.append((fp, "special"))
     out.sort(key=lambda t: len(t[0].parts), reverse=True)
     return out
 
 
-def _snapshot_workspace(ws_dir: Path) -> dict[str, Any]:
-    """Capture complete content snapshot of isolated workspace before spawning CLI."""
-    snap: dict[str, Any] = {}
+def _ensure_dirs_writable_inside(ws_resolved: Path, target_dir: Path | None = None) -> None:
+    """Ensure non-symlink directories inside `ws_resolved` grant owner rwx (0o700) so restore can write/unlink."""
+    if target_dir is not None:
+        try:
+            rel_parts = target_dir.relative_to(ws_resolved).parts
+        except ValueError:
+            return
+        cur = ws_resolved
+        for part in ("", *rel_parts):
+            if part:
+                cur = cur / part
+            if _is_link_or_junction(cur):
+                return
+            try:
+                st = os.lstat(cur)
+                if stat.S_ISDIR(st.st_mode) and (st.st_mode & 0o700) != 0o700:
+                    os.chmod(cur, stat.S_IMODE(st.st_mode) | 0o700)
+            except OSError:
+                return
+        return
+
+    try:
+        if not _is_link_or_junction(ws_resolved):
+            st_root = os.lstat(ws_resolved)
+            if stat.S_ISDIR(st_root.st_mode) and (st_root.st_mode & 0o700) != 0o700:
+                os.chmod(ws_resolved, stat.S_IMODE(st_root.st_mode) | 0o700)
+    except OSError:
+        return
+
+    for root, dirs, _files in os.walk(ws_resolved, topdown=True, followlinks=False):
+        root_p = Path(root)
+        keep = []
+        for d in dirs:
+            dp = root_p / d
+            if _is_link_or_junction(dp):
+                continue
+            try:
+                st = os.lstat(dp)
+                if stat.S_ISDIR(st.st_mode):
+                    if (st.st_mode & 0o700) != 0o700:
+                        os.chmod(dp, stat.S_IMODE(st.st_mode) | 0o700)
+                    keep.append(d)
+            except OSError:
+                pass
+        dirs[:] = keep
+
+
+MAX_SNAPSHOT_MEM_BYTES = 256 * 1024 * 1024  # 256MB: spill additional files to on-disk backup instead of OOM
+MAX_SNAPSHOT_BACKUP_TOTAL_BYTES = 2 * 1024 * 1024 * 1024  # 2GB: refuse to run the CLI rather than run without a backup
+
+
+def _snapshot_workspace(ws_dir: Path) -> WorkspaceSnapshot:
+    """Capture a COMPLETE restorable snapshot of the isolated workspace before spawning the CLI.
+
+    第8回監査 B-3: small files (up to memory cap) are held in memory; larger files are copied byte-for-byte
+    to an on-disk backup folder outside the workspace. Any special file (FIFO/socket), unreadable dir/file,
+    or failed backup raises WorkspaceSnapshotError (Fail-Closed) so the CLI never runs without restore data.
+    """
+    snap = WorkspaceSnapshot()
     if not ws_dir.is_dir():
         return snap
-    for p, kind in _walk_workspace(ws_dir):
-        if kind != "file":
-            continue
-        rel = p.relative_to(ws_dir).as_posix()
-        try:
-            st = p.stat()
-            if st.st_size <= MAX_WORKSPACE_FILE_BYTES:
-                snap[rel] = p.read_bytes()
-            else:
-                snap[rel] = _OversizeMarker(st.st_size, st.st_mtime_ns)
-        except OSError:
-            pass
+    ws_resolved = ws_dir.resolve()
+    mem_total = 0
+    backup_total = 0
+    walk_errs: list[str] = []
+    try:
+        entries = _walk_workspace(ws_dir, walk_errors=walk_errs)
+        if walk_errs:
+            raise WorkspaceSnapshotError(f"作業場所の走査に失敗したため実行を中止しました（{walk_errs[0]}）。")
+        for p, kind in entries:
+            rel = p.relative_to(ws_dir).as_posix()
+            if kind == "special":
+                raise WorkspaceSnapshotError(f"{rel}: 通常ファイル以外（FIFO/ソケット等）が含まれるため実行を中止しました。")
+            if kind != "file":
+                continue
+            try:
+                st = os.lstat(p)
+                if not stat.S_ISREG(st.st_mode):
+                    raise WorkspaceSnapshotError(f"{rel}: 通常ファイルではないため実行を中止しました。")
+                if st.st_size <= MAX_WORKSPACE_FILE_BYTES and mem_total + st.st_size <= MAX_SNAPSHOT_MEM_BYTES:
+                    raw = p.read_bytes()
+                    st_after = os.lstat(p)
+                    if (
+                        len(raw) != st.st_size
+                        or st_after.st_ino != st.st_ino
+                        or st_after.st_dev != st.st_dev
+                        or st_after.st_size != st.st_size
+                        or st_after.st_mtime_ns != st.st_mtime_ns
+                    ):
+                        raise WorkspaceSnapshotError(f"{rel}: 退避中にファイルが変化したため実行を中止しました。")
+                    mem_total += len(raw)
+                    snap[rel] = raw
+                    continue
+                backup_total += st.st_size
+                if backup_total > MAX_SNAPSHOT_BACKUP_TOTAL_BYTES:
+                    raise WorkspaceSnapshotError(
+                        "作業場所の退避合計サイズが上限（2GB）を超えるため、元に戻せる保証がなく実行を中止しました。"
+                    )
+                if snap.backup_dir is None:
+                    bdir = Path(tempfile.mkdtemp(prefix="linq-ws-backup-")).resolve()
+                    if bdir == ws_resolved or ws_resolved in bdir.parents:
+                        shutil.rmtree(bdir, ignore_errors=True)
+                        raise WorkspaceSnapshotError("退避先が作業場所の内側になるため実行を中止しました。")
+                    snap.backup_dir = bdir
+                bpath = snap.backup_dir / f"{len(snap):06d}.bin"
+                shutil.copyfile(p, bpath)
+                digest = _sha256_of_file(bpath)
+                st_after = os.lstat(p)
+                if (
+                    st_after.st_ino != st.st_ino
+                    or st_after.st_dev != st.st_dev
+                    or st_after.st_size != st.st_size
+                    or st_after.st_mtime_ns != st.st_mtime_ns
+                    or bpath.stat().st_size != st.st_size
+                ):
+                    raise WorkspaceSnapshotError(f"{rel}: 退避中にファイルが変化したため実行を中止しました。")
+                snap[rel] = _OversizeBackup(st.st_size, digest, bpath)
+            except OSError as exc:
+                raise WorkspaceSnapshotError(f"{rel}: 実行前の退避（バックアップ）に失敗したため実行を中止しました（{exc}）。") from exc
+    except BaseException:
+        snap.discard()
+        raise
     return snap
 
 
-def _restore_workspace_snapshot(ws_dir: Path, snap: dict[str, Any]) -> None:
+def _restore_workspace_snapshot(ws_dir: Path, snap: dict[str, Any]) -> list[str]:
+    """Roll the workspace back to `snap`. Returns a list of restore failures (empty = fully restored)."""
+    failures: list[str] = []
     if not ws_dir.is_dir():
-        return
+        return failures
     ws_resolved = ws_dir.resolve()
-    # Remove links/junctions (the link itself only, never its target) and new files not in snapshot
-    for p, kind in _walk_workspace(ws_dir):
+    _ensure_dirs_writable_inside(ws_resolved)
+    restore_walk_errs: list[str] = []
+    # Remove links/junctions (link only, never target), special files (FIFO/socket), and extra files not in snapshot
+    for p, kind in _walk_workspace(ws_dir, walk_errors=restore_walk_errs):
         rel = p.relative_to(ws_dir).as_posix()
         if kind == "link":
             try:
@@ -1344,41 +1709,56 @@ def _restore_workspace_snapshot(ws_dir: Path, snap: dict[str, Any]) -> None:
                 try:
                     os.rmdir(p)  # Windows directory junction / dir symlink (removes the link, not the target)
                 except OSError:
-                    pass
+                    failures.append(f"{rel}: リンクを取り除けませんでした")
+        elif kind == "special":
+            try:
+                p.unlink()
+            except OSError:
+                failures.append(f"{rel}: 特殊ファイルを取り除けませんでした")
         elif kind == "file" and rel not in snap:
             try:
                 if p.resolve().is_relative_to(ws_resolved):
                     p.unlink()
             except OSError:
-                pass
+                failures.append(f"{rel}: 許可されていない新規ファイルを取り除けませんでした")
         elif kind == "dir":
             try:
                 if not any(p.iterdir()):
                     p.rmdir()
             except OSError:
                 pass
-    # Restore original file contents (never follow links or escape the isolated workspace)
+    for we in restore_walk_errs:
+        failures.append(f"作業場所の走査に失敗しました: {we}")
+    # Restore original file contents atomically (never follow links or escape the isolated workspace)
     for rel, content in snap.items():
         fp = ws_dir / rel
+        _ensure_dirs_writable_inside(ws_resolved, fp.parent)
         try:
             inside = fp.resolve().is_relative_to(ws_resolved) and fp.parent.resolve().is_relative_to(ws_resolved)
         except OSError:
             inside = False
-        if fp.is_symlink() or not inside:
-            continue
-        if isinstance(content, _OversizeMarker):
-            # Original bytes were never held; a tampered oversize file must not remain unchecked -> remove it.
-            if fp.is_file() and not content.matches(fp):
-                try:
-                    fp.unlink()
-                except OSError:
-                    pass
+        if (os.path.lexists(fp) and _is_link_or_junction(fp)) or not inside:
+            failures.append(f"{rel}: 作業場所の外を指すため復元を見送りました")
             continue
         try:
             fp.parent.mkdir(parents=True, exist_ok=True)
-            fp.write_bytes(content)
-        except OSError:
-            continue
+            if isinstance(content, _OversizeBackup):
+                if not content.matches(fp):
+                    content.restore_to(fp)
+                continue
+            already_same = False
+            try:
+                st_cur = os.lstat(fp)
+                if stat.S_ISREG(st_cur.st_mode) and st_cur.st_size == len(content):
+                    already_same = fp.read_bytes() == content
+            except OSError:
+                already_same = False
+            if already_same:
+                continue
+            _atomic_write_bytes(fp, content)
+        except OSError as exc:
+            failures.append(f"{rel}: 元の内容へ復元できませんでした（{exc}）")
+    return failures
 
 
 def enforce_workspace_file_policy(ws_dir: Path, before_snap: dict[str, Any], can_write: bool) -> list[str]:
@@ -1389,11 +1769,15 @@ def enforce_workspace_file_policy(ws_dir: Path, before_snap: dict[str, Any], can
 
     ws_resolved = ws_dir.resolve()
     seen_rels: set[str] = set()
+    walk_errs: list[str] = []
 
-    for p, kind in _walk_workspace(ws_dir):
+    for p, kind in _walk_workspace(ws_dir, walk_errors=walk_errs):
         rel = p.relative_to(ws_dir).as_posix()
         if kind == "link":
             violations.append(f"{rel}: シンボリックリンク／ジャンクションの作成は禁止されています")
+            continue
+        if kind == "special":
+            violations.append(f"{rel}: 特殊ファイル（FIFO/ソケット等）の作成は禁止されています")
             continue
         if kind != "file":
             continue
@@ -1407,47 +1791,127 @@ def enforce_workspace_file_policy(ws_dir: Path, before_snap: dict[str, Any], can
 
         seen_rels.add(rel)
         prev = before_snap.get(rel)
-        if isinstance(prev, _OversizeMarker):
+        if isinstance(prev, _OversizeBackup):
             if not prev.matches(p):
-                violations.append(f"{rel}: 既存の大容量ファイル（5MB超）の変更を検出しました")
-                try:
-                    if p.stat().st_size <= MAX_WORKSPACE_FILE_BYTES:
-                        raw_t = p.read_bytes()
-                        if b"\x00" not in raw_t:
-                            hits_t = scan_outbound_secrets(raw_t.decode("utf-8", errors="ignore"))
-                            if hits_t:
-                                violations.append(f"{rel}: 生成ファイル内に禁止機密・個人情報（{'・'.join(hits_t)}）を検出しました")
-                except OSError:
-                    pass
+                violations.append(f"{rel}: 既存の大容量ファイル（5MB超）の変更を検出しました（退避済みの元データへ復元します）")
             continue
         if not can_write:
-            if rel not in before_snap or p.read_bytes() != before_snap[rel]:
+            if rel not in before_snap:
                 violations.append(f"{rel}: 読み取り専用工程でのファイル作成・変更を検出しました")
+            else:
+                try:
+                    st_ro = os.lstat(p)
+                    if not stat.S_ISREG(st_ro.st_mode) or st_ro.st_size != len(before_snap[rel]) or p.read_bytes() != before_snap[rel]:
+                        violations.append(f"{rel}: 読み取り専用工程でのファイル作成・変更を検出しました")
+                except OSError as exc:
+                    violations.append(f"{rel}: 読み取り専用工程でのファイル改変または読取不能を検出しました（{exc}）")
             continue
 
         for seg in rel.split("/"):
             if WINDOWS_RESERVED_NAME_RE.match(seg) or seg.endswith((".", " ")):
                 violations.append(f"{rel}: Windows 非互換ファイル名を検出しました")
                 break
-        size = p.stat().st_size
+        try:
+            st_cur = os.lstat(p)
+            size = st_cur.st_size
+        except OSError as exc:
+            violations.append(f"{rel}: ファイル情報の取得に失敗したため安全側で巻き戻します（{exc}）")
+            continue
         if size > MAX_WORKSPACE_FILE_BYTES:
             violations.append(f"{rel}: ファイルサイズ上限（5MB）を超えています")
             continue
-        raw = p.read_bytes()
+        try:
+            raw = p.read_bytes()
+        except OSError as exc:
+            violations.append(f"{rel}: ファイルの読み取りに失敗したため安全側で巻き戻します（{exc}）")
+            continue
         if b"\x00" not in raw:
             text = raw.decode("utf-8", errors="ignore")
             sec_hits = scan_outbound_secrets(text)
             if sec_hits:
                 violations.append(f"{rel}: 生成ファイル内に禁止機密・個人情報（{'・'.join(sec_hits)}）を検出しました")
 
+    for werr in walk_errs:
+        violations.append(f"作業場所内のフォルダ読み取り失敗を検出したため安全側で巻き戻します（{werr}）")
+
     if not can_write:
         deleted = set(before_snap.keys()) - seen_rels
         for d_rel in sorted(deleted):
             violations.append(f"{d_rel}: 読み取り専用工程でのファイル削除を検出しました")
+    else:
+        for d_rel in sorted(k for k, v in before_snap.items() if isinstance(v, _OversizeBackup) and k not in seen_rels):
+            violations.append(f"{d_rel}: 既存の大容量ファイル（5MB超）の削除を検出しました（退避済みの元データへ復元します）")
 
     if violations:
-        _restore_workspace_snapshot(ws_dir, before_snap)
+        for fail in _restore_workspace_snapshot(ws_dir, before_snap):
+            violations.append(f"⚠ 復元失敗: {fail}")
     return violations
+
+
+FORMAL_SYNTAX_MAX_FILES = 200
+FORMAL_SYNTAX_MAX_FILE_BYTES = 512 * 1024
+
+
+def formal_syntax_check(files: Any) -> dict[str, Any]:
+    """第8回監査 C-5: run the OFFICIAL language parsers locally (Python `ast.parse`, Node.js `node --check`).
+
+    Never executes the code. Returns {"ok", "passed", "issues", "checked", "skipped"}; a file type whose official
+    parser is not available is reported in `skipped` (never silently treated as passed).
+    """
+    import ast as _ast
+
+    if not isinstance(files, dict) or len(files) > FORMAL_SYNTAX_MAX_FILES:
+        return {
+            "ok": False,
+            "passed": False,
+            "error": "files は 200 件以内のオブジェクトで指定してください。",
+            "issues": [],
+            "checked": [],
+            "skipped": [],
+        }
+    issues: list[str] = []
+    checked: list[str] = []
+    skipped: list[str] = []
+    node_bin = shutil.which("node")
+    for raw_path, content in files.items():
+        path = str(raw_path)
+        if not isinstance(content, str) or len(content.encode("utf-8")) > FORMAL_SYNTAX_MAX_FILE_BYTES:
+            skipped.append(f"{path}（サイズ超過または不正な内容）")
+            continue
+        low = path.lower()
+        if low.endswith(".py"):
+            try:
+                _ast.parse(content, filename=path)
+                checked.append(path)
+            except SyntaxError as exc:
+                issues.append(f"{path} L{exc.lineno}: Python 正式構文エラー: {exc.msg}")
+                checked.append(path)
+        elif low.endswith((".js", ".mjs", ".cjs")):
+            if not node_bin:
+                skipped.append(f"{path}（Node.js 未導入のため正式検査不可）")
+                continue
+            if low.endswith(".mjs"):
+                suffix = ".mjs"
+            elif low.endswith(".cjs"):
+                suffix = ".cjs"
+            elif re.search(r"^\s*(?:import|export)\s", content, re.M):
+                suffix = ".mjs"
+            else:
+                suffix = ".js"
+            with tempfile.TemporaryDirectory(prefix="linq-syntax-") as td:
+                tmpf = Path(td) / f"check{suffix}"
+                tmpf.write_text(content, encoding="utf-8")
+                try:
+                    cp = subprocess.run([node_bin, "--check", str(tmpf)], capture_output=True, text=True, timeout=20)
+                except (OSError, subprocess.TimeoutExpired) as exc:
+                    skipped.append(f"{path}（Node.js 実行失敗: {exc}）")
+                    continue
+            checked.append(path)
+            if cp.returncode != 0:
+                first = next((ln for ln in (cp.stderr or "").splitlines() if "SyntaxError" in ln), (cp.stderr or "").strip()[:200])
+                issues.append(f"{path}: JavaScript 正式構文エラー: {first}")
+    # `ok` means the check itself ran; `passed` means zero syntax issues were found.
+    return {"ok": True, "passed": not issues, "issues": issues, "checked": checked, "skipped": skipped}
 
 
 def validate_cli_execution_gate(
@@ -1568,6 +2032,7 @@ def run_chat_turn(
             "final_state": "idle",
         }
 
+    before_snap: WorkspaceSnapshot = WorkspaceSnapshot()
     try:
         if bid == "none":
             broker.update({"state": "idle", "tag": "SETUP", "title": "AIバックエンド未接続"})
@@ -1583,13 +2048,17 @@ def run_chat_turn(
             }
 
         workspace_dir: Path | None = None
-        before_snap: dict[str, bytes] = {}
         if bid in ("claude", "codex"):
             try:
                 workspace_dir = resolve_isolated_project_workspace(repo_root, pid)
                 before_snap = _snapshot_workspace(workspace_dir)
-            except ValueError as exc:
-                broker.update({"state": "idle", "tag": "BLOCKED", "title": "不正な案件IDのため実行を遮断しました"})
+            except (ValueError, WorkspaceSnapshotError) as exc:
+                is_snap_err = isinstance(exc, WorkspaceSnapshotError)
+                broker.update({
+                    "state": "idle",
+                    "tag": "BLOCKED",
+                    "title": "実行前の退避に失敗したため実行を遮断しました" if is_snap_err else "不正な案件IDのため実行を遮断しました",
+                })
                 return {
                     "ok": False,
                     "blocked": True,
@@ -1605,6 +2074,18 @@ def run_chat_turn(
             context_text=combined_outbound,
             brain_path=brain_path,
         )
+
+        # 第8回監査 B-5: scan the FINAL assembled outbound payload (system prompt incl. approved requirements & lessons)
+        final_findings = scan_outbound_secrets(turn_system_prompt)
+        if final_findings:
+            broker.update({"state": "idle", "tag": "BLOCKED", "title": "送信前機密検査により遮断しました"})
+            return {
+                "ok": False,
+                "blocked": True,
+                "backend": backend,
+                "reply": f"🔒 最終送信データ（システム指示・承認済み要件を含む）の機密検査で禁止情報（{'・'.join(final_findings)}）を検出したため、送信を遮断しました。",
+                "final_state": "idle",
+            }
 
         is_build = can_write or bool(BUILD_INTENT_RE.search(message))
         broker.update({
@@ -1639,21 +2120,31 @@ def run_chat_turn(
             else:
                 reply = _call_anthropic(turn_system_prompt, message, history)
         except Exception as exc:
+            restore_fail: list[str] = []
             if workspace_dir is not None:
-                _restore_workspace_snapshot(workspace_dir, before_snap)
+                restore_fail = _restore_workspace_snapshot(workspace_dir, before_snap)
             with _PROC_LOCK:
                 cancelled = _CANCEL_EPOCH != start_epoch
             broker.update({"state": "idle", "tag": "CANCELLED" if cancelled else "ERROR", "title": "処理を停止しました" if cancelled else "エラーで安全停止しました"})
+            base_msg = "（処理を停止しました）" if cancelled else f"AI呼び出し中にエラーが発生しました: {exc}"
+            if restore_fail:
+                base_msg += "\n⚠ 作業場所の一部を元に戻せませんでした:\n" + "\n".join(f"・{f}" for f in restore_fail)
             return {
                 "ok": False,
                 "cancelled": cancelled,
                 "backend": backend,
-                "reply": "（処理を停止しました）" if cancelled else f"AI呼び出し中にエラーが発生しました: {exc}",
+                "reply": base_msg,
                 "final_state": "idle",
             }
 
         if workspace_dir is not None:
-            ws_violations = enforce_workspace_file_policy(workspace_dir, before_snap, can_write=can_write)
+            try:
+                ws_violations = enforce_workspace_file_policy(workspace_dir, before_snap, can_write=can_write)
+            except Exception as exc:
+                restore_fail = _restore_workspace_snapshot(workspace_dir, before_snap)
+                ws_violations = [f"ファイル境界検査中に予期せぬエラーが発生したため安全側でロールバックしました（{exc}）"]
+                for fail in restore_fail:
+                    ws_violations.append(f"⚠ 復元失敗: {fail}")
             if ws_violations:
                 broker.update({"state": "idle", "tag": "BLOCKED", "title": "ファイル操作境界違反を検出しロールバックしました"})
                 return {
@@ -1665,10 +2156,13 @@ def run_chat_turn(
                 }
 
         with _PROC_LOCK:
-            if _CANCEL_EPOCH != start_epoch:
-                if workspace_dir is not None:
-                    _restore_workspace_snapshot(workspace_dir, before_snap)
-                return {"ok": False, "cancelled": True, "backend": backend, "reply": "（処理を停止しました）", "final_state": "idle"}
+            cancelled_late = _CANCEL_EPOCH != start_epoch
+        if cancelled_late:
+            late_fail = _restore_workspace_snapshot(workspace_dir, before_snap) if workspace_dir is not None else []
+            msg = "（処理を停止しました）"
+            if late_fail:
+                msg += "\n⚠ 作業場所の一部を元に戻せませんでした:\n" + "\n".join(f"・{f}" for f in late_fail)
+            return {"ok": False, "cancelled": True, "backend": backend, "reply": msg, "final_state": "idle"}
 
         final_state = "done" if is_build else "idle"
         broker.update({
@@ -1686,4 +2180,5 @@ def run_chat_turn(
             "final_state": final_state,
         }
     finally:
+        before_snap.discard()
         proj_lock.release()

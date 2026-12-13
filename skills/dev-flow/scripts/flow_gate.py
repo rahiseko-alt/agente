@@ -15,6 +15,10 @@ from pathlib import Path
 import re
 import sys
 
+# 第8回監査 C-2: 質問形・候補・推測の値は本人合意済みの確定値ではない（linq-core.js / chat_backend.py と同一）
+TENTATIVE_OR_QUESTION_RE = re.compile(
+    r"[?？]|(?:です|ます|でしょう|ません)か(?![A-Za-z0-9一-龯ぁ-んァ-ヶ])|でしょうか|かな(?:[。．、\s]|$)|かもしれ|かも(?:[。．、\s]|$)|候補|案として|見込み|たぶん|多分|おそらく|恐らく|と思(?:う|います|われ)|予想|できれば|なるべく|想定"
+)
 DEFERRED_OR_UNCERTAIN_RE = re.compile(
     r"(?:決ま|確定|分か|わか|判明|揃|そろ|固ま|まとま)[りる]次第|次第(?:決定|連絡|共有|確定|相談)?|"
     r"(?:確認|検討|調整|相談|調査|稟議|見積(?:もり)?|承認|選定|協議|ヒアリング)(?:中|待ち|予定|の上|のうえ|次第|後)|"
@@ -188,6 +192,11 @@ def main() -> None:
                 if DEFERRED_OR_UNCERTAIN_RE.search(body):
                     errors.append(
                         f"ステップ1（グリリング）: 確定条件『{slot_name}』の内容に未確定・先送り・委任表現が含まれています。"
+                    )
+                    continue
+                if TENTATIVE_OR_QUESTION_RE.search(body):
+                    errors.append(
+                        f"ステップ1（グリリング）: 確定条件『{slot_name}』が質問形・候補・推測の表現（〜ですか？／候補／想定 等）で、本人が合意した確定値になっていません。"
                     )
                     continue
                 if not anchor_re.search(body):

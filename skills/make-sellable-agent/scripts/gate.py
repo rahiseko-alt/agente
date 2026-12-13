@@ -14,6 +14,7 @@ import json
 import math
 from pathlib import Path
 import re
+import stat
 import sys
 
 PLACEHOLDER_RE = re.compile(
@@ -44,23 +45,23 @@ OVERALL_FAIL_PROSE_RE = re.compile(
     r"(?:(?:全体|総合|最終|結論|判定)(?:として|的に|結果|は|：|:|\s)*[^\n。]*?不合格)|(?:不合格(?:です|でした|と(?:する|します|した|判定|なった|なる)|である|扱い))"
 )
 DIGEST_EXCLUDED_PARTS = {".git", "__pycache__", "node_modules", ".DS_Store", "evals"}
-DIGEST_EXCLUDED_PREFIXES = ("customer/", "docs/agent/")
+# customer/・docs/agent/ = 顧客保護領域。evidence/・操作フロー.md = stock/ 管理用の付帯資料（納品 ZIP には入れない）
+DIGEST_EXCLUDED_PREFIXES = ("customer/", "docs/agent/", "evidence/")
+DIGEST_EXCLUDED_ROOT_FILES = {"操作フロー.md"}
 MIN_SUBSTANTIVE_OUTPUT_CHARS = 12
 
 
-def compute_agent_dir_digest(agent_dir: Path) -> str:
-    """R4-A03: 本体フォルダの決定論的 SHA-256 ダイジェスト（OS非依存のPOSIXパス文字列順ソート）。"""
-    files: list[tuple[str, bytes]] = []
-    for p in agent_dir.rglob("*"):
-        if not p.is_file():
-            continue
-        rel = p.relative_to(agent_dir).as_posix()
-        if any(part in DIGEST_EXCLUDED_PARTS for part in p.relative_to(agent_dir).parts):
-            continue
-        if any(rel.startswith(pref) for pref in DIGEST_EXCLUDED_PREFIXES):
-            continue
-        files.append((rel, p.read_bytes()))
-    files.sort(key=lambda item: item[0])
+def _digest_included(rel: str) -> bool:
+    parts = rel.split("/")
+    if any(part in DIGEST_EXCLUDED_PARTS for part in parts):
+        return False
+    if any(rel.startswith(pref) for pref in DIGEST_EXCLUDED_PREFIXES):
+        return False
+    return rel not in DIGEST_EXCLUDED_ROOT_FILES
+
+
+def _digest_of_entries(files: list[tuple[str, bytes]]) -> str:
+    files = sorted(files, key=lambda item: item[0])
     h = hashlib.sha256()
     for rel, raw in files:
         h.update(rel.encode("utf-8"))
@@ -70,6 +71,81 @@ def compute_agent_dir_digest(agent_dir: Path) -> str:
         h.update(raw)
         h.update(b"\x00\x00")
     return f"sha256:{len(files)}:{h.hexdigest()}"
+
+
+def compute_agent_dir_digest(agent_dir: Path) -> str:
+    """R4-A03: 本体フォルダの決定論的 SHA-256 ダイジェスト（OS非依存のPOSIXパス文字列順ソート）。"""
+    files: list[tuple[str, bytes]] = []
+    for p in agent_dir.rglob("*"):
+        if not p.is_file():
+            continue
+        rel = p.relative_to(agent_dir).as_posix()
+        if _digest_included(rel):
+            files.append((rel, p.read_bytes()))
+    return _digest_of_entries(files)
+
+
+def compute_zip_product_digest(zip_path: Path) -> str:
+    """第8回監査 C-6: 納品 ZIP の中身から、compute_agent_dir_digest と同じ規則でダイジェストを計算する。
+    ZIP 内の全ファイルが1つの安全な最上位フォルダ配下にある場合のみその1階層を取り除いて比較する（展開はしない）。
+    前提: ヘッダサイズと CRC を二重偽装した ZIP 爆弾への生ストリーム検査は verify_agent_repo.verify_zip_archive を先に通すこと。"""
+    import zipfile
+
+    MAX_ZIP_ENTRIES = 2000
+    MAX_UNCOMPRESSED_BYTES = 100 * 1024 * 1024  # 100 MB
+
+    with zipfile.ZipFile(zip_path) as zf:
+        infos = zf.infolist()
+        if not infos:
+            raise ValueError("ZIP が空です")
+        if len(infos) > MAX_ZIP_ENTRIES:
+            raise ValueError(f"ZIP のエントリ数が上限（{MAX_ZIP_ENTRIES}件）を超えています: {len(infos)}")
+        if sum(i.file_size for i in infos) > MAX_UNCOMPRESSED_BYTES or sum(i.compress_size for i in infos) > MAX_UNCOMPRESSED_BYTES:
+            raise ValueError("ZIP のサイズが上限（100MB）を超えています")
+
+        # Validate EVERY entry (including directories) BEFORE checking single top-folder stripping
+        for info in infos:
+            name = info.filename
+            norm = name.replace("\\", "/")
+            if info.flag_bits & 0x1:
+                raise ValueError(f"ZIP 内に暗号化エントリが含まれています: {name}")
+            if stat.S_ISLNK((info.external_attr >> 16) & 0o170000):
+                raise ValueError(f"ZIP 内にシンボリックリンクが含まれています: {name}")
+            if "\x00" in norm or norm.startswith("/") or re.match(r"^[A-Za-z]:", norm) or ".." in norm.split("/"):
+                raise ValueError(f"ZIP 内に危険なパスがあります: {name}")
+
+        file_infos = [i for i in infos if not i.is_dir()]
+        names = [i.filename.replace("\\", "/") for i in file_infos]
+        tops = {n.split("/", 1)[0] for n in names}
+        top_seg = next(iter(tops)) if len(tops) == 1 else ""
+        strip_top = bool(
+            names
+            and len(tops) == 1
+            and all("/" in n for n in names)
+            and top_seg not in ("", ".", "..")
+            and ":" not in top_seg
+        )
+        seen_rels: set[str] = set()
+        files: list[tuple[str, bytes]] = []
+        actual_total = 0
+        for info, name in zip(file_infos, names):
+            rel = name.split("/", 1)[1] if strip_top else name
+            if not rel or rel.startswith("/") or re.match(r"^[A-Za-z]:", rel) or ".." in rel.split("/") or rel in seen_rels:
+                raise ValueError(f"ZIP 内に不正または重複するパスがあります: {name}")
+            seen_rels.add(rel)
+            if _digest_included(rel):
+                chunks: list[bytes] = []
+                with zf.open(info, "r") as zfh:
+                    while True:
+                        buf = zfh.read(65536)
+                        if not buf:
+                            break
+                        actual_total += len(buf)
+                        if actual_total > MAX_UNCOMPRESSED_BYTES:
+                            raise ValueError("ZIP の展開サイズが上限（100MB）を超えています")
+                        chunks.append(buf)
+                files.append((rel, b"".join(chunks)))
+    return _digest_of_entries(files)
 
 
 def compute_case_outputs_sha256(case_dir: Path) -> str:
@@ -281,15 +357,12 @@ def verify_stage3_evals(project_dir: Path, agent_dirs: list[Path], summary_text:
             )
             row_err = True
 
-        if "prompt_sha256" in row:
-            p_file = evals_dir / cid / "prompt.md"
-            if p_file.is_file() and str(row.get("prompt_sha256") or "").strip() != _sha256_file(p_file):
-                err.append(f"evals/results.json のケース '{cid}' の prompt_sha256 が prompt.md と一致しません")
-                row_err = True
-        if "criteria_sha256" in row:
-            c_file = evals_dir / cid / "criteria.md"
-            if c_file.is_file() and str(row.get("criteria_sha256") or "").strip() != _sha256_file(c_file):
-                err.append(f"evals/results.json のケース '{cid}' の criteria_sha256 が criteria.md と一致しません")
+        # 第8回監査 C-6: prompt_sha256 / criteria_sha256 are MANDATORY (bind the score to the exact input & rubric)
+        for fname, key in (("prompt.md", "prompt_sha256"), ("criteria.md", "criteria_sha256")):
+            f_path = evals_dir / cid / fname
+            rec_sha = row.get(key)
+            if not isinstance(rec_sha, str) or not f_path.is_file() or rec_sha.strip() != _sha256_file(f_path):
+                err.append(f"evals/results.json のケース '{cid}' に必須の {key} が無いか {fname} と一致しません")
                 row_err = True
 
     missing_in_json = sorted(case_dir_names - seen_ids)
@@ -373,11 +446,38 @@ def verify_stage4_package(project_dir: Path, agent_dirs: list[Path], acc_text: s
     target_ver = (agent_dirs[0] / "VERSION").read_text(encoding="utf-8-sig").strip() if agent_dirs else ""
     matched_primary = [z for z in primary_zips if target_ver and target_ver in z.name] or [primary_zips[-1]]
 
+    failed_primary: set[Path] = set()
     for zp in matched_primary:
         zip_errs: list[str] = []
         var_mod.verify_zip_archive(zp, is_update_zip=False, errors=zip_errs)
+        if zip_errs:
+            failed_primary.add(zp)
         for ze in zip_errs:
             err.append(f"ZIP検証エラー ({zp.name}): {ze}")
+
+    # 第8回監査 C-6: 採点した製品と納品 ZIP の中身が同一であることを、results.json の product_digest で機械照合する
+    graded_digest = ""
+    rj = project_dir / "evals" / "results.json"
+    try:
+        rd = json.loads(rj.read_text(encoding="utf-8-sig")) if rj.is_file() else {}
+        graded_digest = str(rd.get("product_digest") or "").strip() if isinstance(rd, dict) else ""
+    except (OSError, json.JSONDecodeError):
+        graded_digest = ""
+    if not graded_digest.startswith("sha256:"):
+        err.append("evals/results.json の product_digest が読めないため、採点対象と納品 ZIP の同一性を確認できません")
+    else:
+        for zp in matched_primary:
+            if zp in failed_primary:
+                continue
+            try:
+                zd = compute_zip_product_digest(zp)
+            except Exception as exc:  # noqa: BLE001 - any unreadable ZIP must fail closed
+                err.append(f"納品 ZIP ({zp.name}) の中身のダイジェストを計算できません: {exc}")
+                continue
+            if zd != graded_digest:
+                err.append(
+                    f"納品 ZIP ({zp.name}) の中身 {zd} が採点対象の製品 {graded_digest} と一致しません（採点後の差し替え・混入の疑い）"
+                )
 
     for uz in update_zips:
         if target_ver and target_ver not in uz.name:

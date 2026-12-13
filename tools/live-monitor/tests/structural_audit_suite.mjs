@@ -82,10 +82,25 @@ const VALID_10_SLOTS_TEXT = [
     "def f():\n    x = 1\n  y = 2\n",
     "x = 1 +\n",
     "else:\n    x = 1\n",
+    "def f(): return 1 2\n",
+    "x = foo bar\n",
   ];
   for (const code of badPyCases) {
     const errs = checkPythonSyntax(code);
     assert.ok(errs.length > 0, `Python syntax error should be rejected: ${code}`);
+  }
+  for (const code of ["const x = 1 2;", "let y = a b;", "return 'a' 'b';", "const x = true false;", "const x = null 1;"]) {
+    assert.ok(checkJavaScriptSyntax(code).length > 0, `JS adjacency error should be rejected: ${code}`);
+  }
+  for (const code of ["def f(): return True 1\n", "x = None 2\n"]) {
+    assert.ok(checkPythonSyntax(code).length > 0, `Python value adjacency error should be rejected: ${code}`);
+  }
+  // Valid look-alikes must NOT be flagged
+  for (const code of ["const x = typeof a;", "for (const k of items) {}", "if (a instanceof B) {}", "const s = `a ${b} c`;"]) {
+    assert.equal(checkJavaScriptSyntax(code), "", `Valid JS flagged: ${code}`);
+  }
+  for (const code of ["s = 'a' 'b'\n", "x = not y\n", "y = a if b else c\n", "match x:\n    case 1:\n        pass\n"]) {
+    assert.equal(checkPythonSyntax(code), "", `Valid Python flagged: ${code}`);
   }
 
   const staticBad = runMechanicalStaticChecks(
@@ -183,6 +198,33 @@ const VALID_10_SLOTS_TEXT = [
   const subSlots = { ...validRes.slots, budget: "月額1,500円以内", users: "社員15名で利用" };
   assert.equal(isRequirementChangeMessage("予算は月500円です", "explore", true, subSlots), true);
   assert.equal(isRequirementChangeMessage("利用者は5名です", "explore", true, subSlots), true);
+
+  // 第8回監査 C-2: question-form / candidate / tentative values in every slot must be rejected
+  const tentativeSuffixes = ["でしょうか？", "の予定かもしれません", "を候補として検討中", "になると思う", "たぶん"];
+  for (const suf of tentativeSuffixes) {
+    const text = VALID_10_SLOTS_TEXT.split("\n").map((l) => `${l}${suf}`).join("\n");
+    assert.equal(validateRequirementsCandidate(text).ok, false, `Tentative slot values must be rejected: ${suf}`);
+  }
+  // A single question-form slot is enough to reject
+  const oneQuestion = VALID_10_SLOTS_TEXT.replace("Windows 11 デスクトップPCとChromeブラウザ", "Windows 11 デスクトップPCですか？");
+  assert.equal(validateRequirementsCandidate(oneQuestion).ok, false);
+
+  // 第8回監査 C-3: safety loosening (source write, double-negatives) and deliverable format change must be detected
+  for (const msg of [
+    "元の資料にも書き込むようにしてください",
+    "納品物はPDFにする",
+    "Driveのファイルを削除してもよいです",
+    "元の資料に書き込むが問題ない",
+    "自動で送信しても問題ないです",
+    "Driveのファイルを削除しても問題ない",
+    "確認なしで削除しても差し支えない",
+    "自動で送信して構いません",
+  ]) {
+    assert.equal(isRequirementChangeMessage(msg, "build", true, validRes.slots), true, `Must detect spec/safety change: ${msg}`);
+  }
+  // Restating the existing safety rule is NOT a change
+  assert.equal(isRequirementChangeMessage("元資料には書き込まないでください", "build", true, validRes.slots), false);
+  assert.equal(isRequirementChangeMessage("自動で送信しないでください", "build", true, validRes.slots), false);
 }
 
 // 4. C-2 #5 & #6: Review Verdict Evidence & Contradiction Structural Checks
@@ -205,11 +247,56 @@ const VALID_10_SLOTS_TEXT = [
     false,
   );
 
-  // Valid evidence-backed review pass
-  const goodReview = evaluateReviewVerdict(
-    "[REVIEW:PASS]\n独立コードレビュー結果:\n- セキュリティ・秘密情報保護: ハードコード0件、読み取り専用境界を確認\n- ライセンス・依存関係: MITのみ、重大な欠陥は0件で問題ありません。",
-  );
+  // Valid evidence-backed review pass (第8回監査 C-4: all 4 pillars, one distinct result line each)
+  const GOOD_REVIEW_BODY = [
+    "独立コードレビュー結果:",
+    "- 機密・個人情報保護: ハードコードされた鍵や個人情報は0件、読み取り専用境界を確認",
+    "- 非破壊・権限安全: 元データへの書き込み・削除処理は0件、送信前確認ありを確認",
+    "- ライセンス・版数固定: MITのみ採用で版数固定済み、GPL同梱は0件",
+    "- 構文・実行整合性: 公式パーサーで全ファイル検査し構文エラー0件",
+  ].join("\n");
+  const goodReview = evaluateReviewVerdict(`[REVIEW:PASS]\n${GOOD_REVIEW_BODY}`);
   assert.equal(goodReview.passed, true, `Valid review should pass: ${goodReview.reason}`);
+
+  // Missing one pillar (構文) must fail
+  const threePillars = GOOD_REVIEW_BODY.split("\n").slice(0, 4).join("\n");
+  assert.equal(evaluateReviewVerdict(`[REVIEW:PASS]\n${threePillars}`).passed, false);
+  // Pillar line without a concrete result ("について記述します") must fail
+  assert.equal(
+    evaluateReviewVerdict(
+      `[REVIEW:PASS]\n${GOOD_REVIEW_BODY.replace("公式パーサーで全ファイル検査し構文エラー0件", "動作確認について記述します")}`,
+    ).passed,
+    false,
+  );
+  // Non-zero defect count paired with "問題なし" must still fail
+  assert.equal(
+    evaluateReviewVerdict(
+      `[REVIEW:PASS]\n${GOOD_REVIEW_BODY.replace("ハードコードされた鍵や個人情報は0件、読み取り専用境界を確認", "違反1件あるが軽微なので問題なしです")}`,
+    ).passed,
+    false,
+  );
+  // One line claiming all pillars at once must fail (each pillar needs its own line)
+  assert.equal(
+    evaluateReviewVerdict(
+      "[REVIEW:PASS]\n- 機密・非破壊・ライセンス・構文: すべて問題は0件でした。確認済みです。",
+    ).passed,
+    false,
+  );
+  // English failure statements must fail; benign design phrases and "No regressions found." must pass
+  for (const en of ["All tests failed.", "The script does not run.", "Build failed with 3 errors."]) {
+    assert.equal(evaluateReviewVerdict(`[REVIEW:PASS]\n${GOOD_REVIEW_BODY}\n${en}`).passed, false, `EN failure: ${en}`);
+  }
+  assert.equal(evaluateReviewVerdict(`[REVIEW:PASS]\n${GOOD_REVIEW_BODY}\nNo errors found.`).passed, true);
+  assert.equal(
+    evaluateReviewVerdict(`[REVIEW:PASS]\n${GOOD_REVIEW_BODY}\nFail-Closed 設計と error handling を確認済み。No regressions found.`).passed,
+    true,
+  );
+  assert.equal(
+    evaluateReviewVerdict(
+      `[REVIEW:PASS]\n${GOOD_REVIEW_BODY.replace("ハードコードされた鍵や個人情報は0件、読み取り専用境界を確認", "欠陥は0件（確認2件）、違反は０件（確認2件）")}`,
+    ).passed,
+    true,
+  );
 }
 
 // 5. C-2 #7 & #8: OSS Identity Cross-Field & Future/Stale Date Checks
@@ -337,11 +424,26 @@ const VALID_10_SLOTS_TEXT = [
   assert.equal(scanOutboundPromptSecrets("tanaka.taro@acme-client.co.jp へ送付", sharedSecrets).safe, false);
   assert.equal(scanOutboundPromptSecrets("〒150-0001 東京都渋谷区神宮前1-2-3 渋谷ビル5F", sharedSecrets).safe, false);
   assert.equal(scanOutboundPromptSecrets("直通は 09012345678 です", sharedSecrets).safe, false);
-  assert.equal(scanOutboundPromptSecrets("担当の山田太郎様へ共有", sharedSecrets).safe, false);
+  for (const realName of [
+    "担当の山田太郎様へ共有",
+    "担当は山田健一様です",
+    "担当は山田 健一 様です",
+    "担当は佐藤太一様です",
+    "担当は田中博文様です",
+    "担当は高橋慶多様です",
+    "担当 山田太郎様",
+    "社長 佐藤一郎様",
+    "代表 鈴木健太様",
+  ]) {
+    assert.equal(scanOutboundPromptSecrets(realName, sharedSecrets).safe, false, `Must detect personal name: ${realName}`);
+  }
 
-  // Generic honorifics & owner name must NOT false-positive
+  // Generic honorifics, role suffixes, benign compounds & owner name must NOT false-positive
   assert.equal(
-    scanOutboundPromptSecrets("お客様およびご担当者様、クリエーター様、恒平さんへの確認事項です。", sharedSecrets).safe,
+    scanOutboundPromptSecrets(
+      "お客様およびご担当者様、営業担当者様、法人担当者様、営業 担当者 様、利用態様、クリエーター様、恒平さんへの確認事項です。",
+      sharedSecrets,
+    ).safe,
     true,
   );
 
