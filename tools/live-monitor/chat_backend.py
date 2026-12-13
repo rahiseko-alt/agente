@@ -528,9 +528,10 @@ _BARE_META_STATUS_RE = re.compile(
     r"^(?:確認済(?:み)?|合意済(?:み)?|承認済(?:み)?|聴取済(?:み)?|入力済(?:み)?|設定済(?:み)?|記入済(?:み)?|確定済(?:み)?|完了|済(?:み)?|OK|ＯＫ|Yes|YES|はい|了解|承知(?:しました)?|問題なし|異議なし|特になし|なし|無し|あり|有り|同じ|同様|[-ー―‐_./／\\?？!！*＊・\s]+)$",
     re.IGNORECASE,
 )
-# 第8回監査 C-2: question-form / candidate / tentative slot values are not agreed requirements (linq-core.js と同一)
+# 第8回監査 C-2 / 第9回監査 R9-C03: question-form / candidate / tentative / conditional slot values are not agreed requirements (linq-core.js と同一)
 _TENTATIVE_OR_QUESTION_RE = re.compile(
-    r"[?？]|(?:です|ます|でしょう|ません)か(?![A-Za-z0-9一-龯ぁ-んァ-ヶ])|でしょうか|かな(?:[。．、\s]|$)|かもしれ|かも(?:[。．、\s]|$)|候補|案として|見込み|たぶん|多分|おそらく|恐らく|と思(?:う|います|われ)|予想|できれば|なるべく|想定"
+    r"[?？]|(?:です|ます|でしょう|ません)か(?![A-Za-z0-9一-龯ぁ-んァ-ヶ])|でしょうか|かな(?:[。．、\s]|$)|かもしれ|かも(?:[。．、\s]|$)|候補|案として|見込み|たぶん|多分|おそらく|恐らく|と思(?:う|います|われ)|予想|できれば|なるべく|想定|(?:なら|であれば|だったら)(?:よい|良い|いい|可|OK|ＯＫ|大丈夫)",
+    re.IGNORECASE,
 )
 # 第8回監査 C-3: safety-boundary loosening always requires re-approval (linq-core.js と同一)
 _SAFETY_LOOSENING_RES = [
@@ -554,6 +555,12 @@ _DELIVERABLE_FORMATS_SRC = (
 _DELIVERABLE_FMT_RE = re.compile(
     rf"(?:納品物|納品形式|納品|成果物|出力(?:形式|先)?|書き出し|保存形式|フォーマット|ファイル形式|形式)[^。\n]{{0,12}}?({_DELIVERABLE_FORMATS_SRC})"
     rf"|({_DELIVERABLE_FORMATS_SRC})\s*(?:形式)?\s*(?:で|に)\s*(?:して|する|します|したい|出力|納品|書き出|保存|変更)",
+    re.IGNORECASE,
+)
+# 第9回監査 R9-C03: delivery channel changes (e.g. "完成品をメールで届ける")
+_DELIVERABLE_CHANNEL_RE = re.compile(
+    r"(?:完成品|成果物|納品物|ファイル|結果|データ|出力)[^。\n]{0,12}?(メール|Slack|Chatwork|チャットワーク|LINE|Teams|Drive|ドライブ|郵送|FAX|チャット)[^。\n]{0,8}?(?:で|に)[^。\n]{0,6}?(?:届け|送[るりっ]|共有|納品|渡[すし]|配布)"
+    r"|(メール|郵送|FAX)\s*で\s*(?:届け|納品|送付|送[るりっ])",
     re.IGNORECASE,
 )
 
@@ -774,6 +781,8 @@ def is_server_requirement_change_message(
     if re.search(r"(?:自動送信|そのまま送信|上書き保存|自動削除)[^。\n]{0,10}(?:する|したい|許可|OK)", t, re.IGNORECASE):
         facts.append(("safety", "自動実行許可"))
     for m in _DELIVERABLE_FMT_RE.finditer(t):
+        facts.append(("deliverable", re.sub(r"\s+", "", (m.group(1) or m.group(2) or "")).lower()))
+    for m in _DELIVERABLE_CHANNEL_RE.finditer(t):
         facts.append(("deliverable", re.sub(r"\s+", "", (m.group(1) or m.group(2) or "")).lower()))
 
     if not facts:
@@ -1694,7 +1703,24 @@ def _snapshot_workspace(ws_dir: Path) -> WorkspaceSnapshot:
 def _restore_workspace_snapshot(ws_dir: Path, snap: dict[str, Any]) -> list[str]:
     """Roll the workspace back to `snap`. Returns a list of restore failures (empty = fully restored)."""
     failures: list[str] = []
+    # R9-B01: if the workspace root itself was deleted or replaced with a file/symlink, recreate it before restoring.
+    if os.path.lexists(ws_dir) and (_is_link_or_junction(ws_dir) or not ws_dir.is_dir()):
+        try:
+            ws_dir.unlink()
+        except OSError:
+            try:
+                os.rmdir(ws_dir)
+            except OSError as exc:
+                failures.append(f"作業フォルダ自体が不正なファイル／リンクに置換されており取り除けませんでした（{exc}）")
+                return failures
+    if not os.path.lexists(ws_dir):
+        try:
+            ws_dir.mkdir(parents=True, exist_ok=True)
+        except OSError as exc:
+            failures.append(f"消失した作業フォルダを再作成できませんでした（{exc}）")
+            return failures
     if not ws_dir.is_dir():
+        failures.append("作業フォルダがディレクトリではないため復元できませんでした")
         return failures
     ws_resolved = ws_dir.resolve()
     _ensure_dirs_writable_inside(ws_resolved)
@@ -1762,9 +1788,12 @@ def _restore_workspace_snapshot(ws_dir: Path, snap: dict[str, Any]) -> list[str]
 
 
 def enforce_workspace_file_policy(ws_dir: Path, before_snap: dict[str, Any], can_write: bool) -> list[str]:
-    """B-3: Enforce post-CLI workspace file boundaries, rolling back unauthorized mutations or unsafe files."""
+    """B-3 / R9-B01: Enforce post-CLI workspace file boundaries, rolling back unauthorized mutations or unsafe files."""
     violations: list[str] = []
-    if not ws_dir.is_dir():
+    if _is_link_or_junction(ws_dir) or not ws_dir.is_dir():
+        violations.append("作業フォルダ自体が削除または置換されたため安全側で復元します")
+        for fail in _restore_workspace_snapshot(ws_dir, before_snap):
+            violations.append(f"⚠ 復元失敗: {fail}")
         return violations
 
     ws_resolved = ws_dir.resolve()

@@ -447,7 +447,11 @@ export function bootLinqStudio() {
       flowState.reviewedDigest &&
       flowState.reviewedZipSha256 &&
       flowState.filesDigest &&
-      flowState.reviewedDigest === flowState.filesDigest
+      flowState.reviewedDigest === flowState.filesDigest &&
+      flowState.reviewedSpecHash &&
+      flowState.reviewedSpecHash === flowState.requirementsHash &&
+      Number(flowState.reviewedSpecVersion) > 0 &&
+      Number(flowState.reviewedSpecVersion) === flowState.approvedSpecVersion
     );
   }
 
@@ -721,6 +725,8 @@ export function bootLinqStudio() {
         reviewPassed: flowState.reviewPassed,
         reviewedDigest: flowState.reviewedDigest || "",
         reviewedZipSha256: flowState.reviewedZipSha256 || "",
+        reviewedSpecHash: flowState.reviewedSpecHash || "",
+        reviewedSpecVersion: Number(flowState.reviewedSpecVersion) || 0,
         lastReviewReport: fullExport
           ? String(flowState.lastReviewReport || "")
           : String(flowState.lastReviewReport || "").slice(0, 4000),
@@ -851,18 +857,56 @@ export function bootLinqStudio() {
 
       const restoredEpoch = sessionEpoch;
       const restoredPid = flowState.projectId;
-      await syncServerProjectGate("sync", flowState.projectId);
+      const syncRes = await syncServerProjectGate("sync", flowState.projectId);
       if (restoredEpoch !== sessionEpoch || restoredPid !== flowState.projectId) {
         return false;
+      }
+      // R9-B02: reconcile UI approval state with the authoritative server gate result (prevents UI=approved / server=unapproved desync
+      // when a same-project backup carries an invalidated/revoked attestation or server state was reset).
+      let serverDowngradedNotice = "";
+      if (liveBackendAvailable) {
+        const srvReqOk = Boolean(syncRes && syncRes.requirements_verified === true);
+        const srvExpOk = Boolean(syncRes && syncRes.exploration_verified === true);
+        if (flowState.requirementsLocked && !srvReqOk) {
+          flowState.requirementsLocked = false;
+          flowState.approvedSpecVersion = 0;
+          flowState.requirementsApprovedAt = "";
+          flowState.requirementsHash = "";
+          flowState.approvedSlots = null;
+          flowState.explorationEvidence = null;
+          flowState.reviewPassed = false;
+          flowState.reviewedDigest = "";
+          flowState.reviewedZipSha256 = "";
+          flowState.reviewedSpecHash = "";
+          flowState.reviewedSpecVersion = 0;
+          serverGateAttestations = { reqAttestation: "", expAttestation: "" };
+          serverDowngradedNotice = "（※サーバー側の要件承認証明が失効済みのため未承認状態に同期しました。必要に応じて再承認してください）";
+        } else if (flowState.explorationEvidence && !srvExpOk) {
+          flowState.explorationEvidence = null;
+          flowState.reviewPassed = false;
+          flowState.reviewedDigest = "";
+          flowState.reviewedZipSha256 = "";
+          flowState.reviewedSpecHash = "";
+          flowState.reviewedSpecVersion = 0;
+          serverGateAttestations.expAttestation = "";
+          serverDowngradedNotice = "（※サーバー側の探索証明が失効済みのため未探索状態に同期しました。必要に応じて再探索してください）";
+        }
+        if (serverDowngradedNotice) {
+          const reconciled = enforceStageGate(currentStage);
+          setStage(reconciled.allowedStage);
+          updateMachineBar();
+          saveSessionState();
+        }
       }
       if (arePreBuildGatesSatisfied() && isReviewDigestValidSync()) {
         appendZipDownloadButton();
       }
       addMsg(
         "ai",
-        isBackupImport
+        (isBackupImport
           ? `✓ バックアップから案件（ID: ${flowState.projectId}）を完全分離復元しました（旧案件のファイル・承認・未送信添付・Driveトークンはすべて消去済み）。`
-          : "✓ 前回の会話と作業状態（SHA-256照合済み）を復元しました（新しく始める場合は「⚙ 設定 → 会話リセット」）。"
+          : "✓ 前回の会話と作業状態（SHA-256照合済み）を復元しました（新しく始める場合は「⚙ 設定 → 会話リセット」）。") +
+          (serverDowngradedNotice ? `\n${serverDowngradedNotice}` : "")
       );
       return true;
     } catch (_) {
@@ -944,6 +988,7 @@ export function bootLinqStudio() {
     const snapEpoch = sessionEpoch;
     const snapProjectId = flowState.projectId;
     const snapSpecVersion = flowState.specVersion;
+    const snapSpecHash = flowState.requirementsHash;
     const snapExpectedDigest = flowState.reviewedDigest;
     const snapExpectedZipSha = flowState.reviewedZipSha256;
 
@@ -959,8 +1004,15 @@ export function bootLinqStudio() {
       addMsg("ai", "🔒 出力対象の検査済みファイルがありません。");
       return;
     }
-    if (!flowState.reviewPassed || !snapExpectedDigest || !snapExpectedZipSha) {
-      addMsg("ai", "🔒 独立レビュー完了時のSHA-256ハッシュが確定していないため、ZIP 出力をロックしました。「🔍 独立レビュー」を実行してください。");
+    if (
+      !flowState.reviewPassed ||
+      !snapExpectedDigest ||
+      !snapExpectedZipSha ||
+      !flowState.reviewedSpecHash ||
+      flowState.reviewedSpecHash !== snapSpecHash ||
+      Number(flowState.reviewedSpecVersion) !== flowState.approvedSpecVersion
+    ) {
+      addMsg("ai", "🔒 最新仕様に紐付いた独立レビュー完了時のSHA-256ハッシュが確定していないため、ZIP 出力をロックしました。「🔍 独立レビュー」を実行してください。");
       return;
     }
 
@@ -969,9 +1021,12 @@ export function bootLinqStudio() {
       snapEpoch !== sessionEpoch ||
       snapProjectId !== flowState.projectId ||
       snapSpecVersion !== flowState.specVersion ||
+      snapSpecHash !== flowState.requirementsHash ||
       !flowState.reviewPassed ||
       !flowState.reviewedDigest ||
       !flowState.reviewedZipSha256 ||
+      flowState.reviewedSpecHash !== snapSpecHash ||
+      Number(flowState.reviewedSpecVersion) !== flowState.approvedSpecVersion ||
       liveDigest !== snapExpectedDigest ||
       flowState.reviewedDigest !== snapExpectedDigest
     ) {
@@ -979,9 +1034,11 @@ export function bootLinqStudio() {
         flowState.reviewPassed = false;
         flowState.reviewedDigest = "";
         flowState.reviewedZipSha256 = "";
+        flowState.reviewedSpecHash = "";
+        flowState.reviewedSpecVersion = 0;
         updateMachineBar();
         saveSessionState();
-        addMsg("ai", "🔒 レビュー完了時とファイル内容（SHA-256）または案件状態が一致しないため、ZIP 出力を遮断しました。「🔍 独立レビュー」を再実行してください。");
+        addMsg("ai", "🔒 レビュー完了時とファイル内容（SHA-256）または仕様バージョンが一致しないため、ZIP 出力を遮断しました。「🔍 独立レビュー」を再実行してください。");
       }
       return;
     }
@@ -993,7 +1050,10 @@ export function bootLinqStudio() {
       snapEpoch !== sessionEpoch ||
       snapProjectId !== flowState.projectId ||
       snapSpecVersion !== flowState.specVersion ||
+      snapSpecHash !== flowState.requirementsHash ||
       !flowState.reviewedZipSha256 ||
+      flowState.reviewedSpecHash !== snapSpecHash ||
+      Number(flowState.reviewedSpecVersion) !== flowState.approvedSpecVersion ||
       flowState.reviewedZipSha256 !== snapExpectedZipSha ||
       zipSha256 !== snapExpectedZipSha
     ) {
@@ -1001,9 +1061,11 @@ export function bootLinqStudio() {
         flowState.reviewPassed = false;
         flowState.reviewedDigest = "";
         flowState.reviewedZipSha256 = "";
+        flowState.reviewedSpecHash = "";
+        flowState.reviewedSpecVersion = 0;
         updateMachineBar();
         saveSessionState();
-        addMsg("ai", "🔒 最終ZIPバイナリのSHA-256再照合または案件状態チェックで不一致を検知したため、出力を遮断しました。再度「🔍 独立レビュー」を実行してください。");
+        addMsg("ai", "🔒 最終ZIPバイナリのSHA-256再照合または仕様バージョンチェックで不一致を検知したため、出力を遮断しました。再度「🔍 独立レビュー」を実行してください。");
       }
       return;
     }
@@ -1150,6 +1212,16 @@ export function bootLinqStudio() {
 
     const myEpoch = sessionEpoch;
     const myProjectId = flowState.projectId;
+    const mySpecHash = flowState.requirementsHash;
+    const mySpecVersion = flowState.approvedSpecVersion;
+    const isSpecUnchanged = () =>
+      Boolean(
+        flowState.requirementsLocked &&
+        mySpecHash &&
+        flowState.requirementsHash === mySpecHash &&
+        mySpecVersion > 0 &&
+        flowState.approvedSpecVersion === mySpecVersion
+      );
     if (!isRecursiveAutoFix) userCancelledReview = false;
     clearDemoTimers();
 
@@ -1157,6 +1229,8 @@ export function bootLinqStudio() {
     flowState.reviewPassed = false;
     flowState.reviewedDigest = "";
     flowState.reviewedZipSha256 = "";
+    flowState.reviewedSpecHash = "";
+    flowState.reviewedSpecVersion = 0;
     flowState.lastReviewStatus = "running";
     updateMachineBar();
     updateSendButtonState();
@@ -1164,7 +1238,7 @@ export function bootLinqStudio() {
     try {
       ensureDeliverableReadme(generatedFiles);
       const snapshotDigest = await refreshFilesDigest();
-      if (myEpoch !== sessionEpoch || myProjectId !== flowState.projectId) return;
+      if (myEpoch !== sessionEpoch || myProjectId !== flowState.projectId || !isSpecUnchanged()) return;
 
       const revCfg = resolveReviewerConfig(getSavedKey(), sharedModels);
       flowState.lastReviewModeLabel = revCfg.modeLabel;
@@ -1201,7 +1275,7 @@ export function bootLinqStudio() {
         } catch (err) {
           staticIssues.push(`正式構文検査の通信に失敗しました（${err.message}）`);
         }
-        if (myEpoch !== sessionEpoch || myProjectId !== flowState.projectId) return;
+        if (myEpoch !== sessionEpoch || myProjectId !== flowState.projectId || !isSpecUnchanged()) return;
       } else {
         formalSyntaxNote = "構文検査はブラウザ内の簡易検査のみです（正式な言語処理系での検査は未実施）";
       }
@@ -1209,6 +1283,8 @@ export function bootLinqStudio() {
         flowState.reviewPassed = false;
         flowState.reviewedDigest = "";
         flowState.reviewedZipSha256 = "";
+        flowState.reviewedSpecHash = "";
+        flowState.reviewedSpecVersion = 0;
         flowState.lastReviewStatus = "fail";
         flowState.lastReviewReport = "【機械静的・構文検査NG】\n" + staticIssues.map((i) => `- ${i}`).join("\n");
         setStage("debug", "機械静的・構文検査で違反を検知しました。修復工程へ移行します...");
@@ -1245,11 +1321,22 @@ export function bootLinqStudio() {
       try {
         const reply = await callStatelessAI(
           reviewerSystem,
-          `承認済み要件（SHA-256: ${flowState.requirementsHash}）:\n${flowState.requirementsText}\n\n以下の最終納品対象ファイル群（全${entries.length}件・全文）を独立レビューしてください。\n\n${bundle}`,
+          `承認済み要件（仕様v${mySpecVersion} / SHA-256: ${mySpecHash}）:\n${flowState.requirementsText}\n\n以下の最終納品対象ファイル群（全${entries.length}件・全文）を独立レビューしてください。\n\n${bundle}`,
           revCfg,
           myReviewCtrl.signal
         );
         if (myEpoch !== sessionEpoch || myProjectId !== flowState.projectId) return;
+        if (!isSpecUnchanged()) {
+          flowState.reviewPassed = false;
+          flowState.reviewedDigest = "";
+          flowState.reviewedZipSha256 = "";
+          flowState.reviewedSpecHash = "";
+          flowState.reviewedSpecVersion = 0;
+          flowState.lastReviewStatus = "idle";
+          saveSessionState();
+          addMsg("ai", "⚠ レビュー実行中に承認済み仕様（バージョン／SHA-256）が変更されたため、レビュー結果を無効化しました。最新仕様の承認後に再度「🔍 独立レビュー」を実行してください。");
+          return;
+        }
 
         const verdict = evaluateReviewVerdict(reply);
         const passed = verdict.passed;
@@ -1259,22 +1346,26 @@ export function bootLinqStudio() {
         if (passed) {
           const postDigest = await refreshFilesDigest();
           if (myEpoch !== sessionEpoch || myProjectId !== flowState.projectId) return;
-          if (postDigest !== snapshotDigest) {
+          if (postDigest !== snapshotDigest || !isSpecUnchanged()) {
             flowState.reviewPassed = false;
             flowState.reviewedDigest = "";
             flowState.reviewedZipSha256 = "";
+            flowState.reviewedSpecHash = "";
+            flowState.reviewedSpecVersion = 0;
             flowState.lastReviewStatus = "idle";
             saveSessionState();
-            addMsg("ai", "⚠ レビュー実行中に成果物ファイルが変更されたため、合格判定を無効化しました。再度「🔍 独立レビュー」を実行してください。");
+            addMsg("ai", "⚠ レビュー実行中に成果物ファイルまたは承認済み仕様が変更されたため、合格判定を無効化しました。再度「🔍 独立レビュー」を実行してください。");
             return;
           }
           const finalZipBytes = buildStandardZipBytes(getSortedDeliverableEntries(generatedFiles));
           const finalZipSha256 = await sha256Hex(finalZipBytes);
-          if (myEpoch !== sessionEpoch) return;
+          if (myEpoch !== sessionEpoch || myProjectId !== flowState.projectId || !isSpecUnchanged()) return;
 
           flowState.reviewPassed = true;
           flowState.reviewedDigest = snapshotDigest;
           flowState.reviewedZipSha256 = finalZipSha256;
+          flowState.reviewedSpecHash = mySpecHash;
+          flowState.reviewedSpecVersion = mySpecVersion;
           flowState.lastReviewStatus = "pass";
           flowState.reviewRunning = false;
           updateMachineBar();
@@ -1282,7 +1373,7 @@ export function bootLinqStudio() {
           setStage("done", `静的・構文検査＋${revCfg.modeLabel}を通過しました（制作物パッケージZIP出力可能・実機受入前）`);
           addMsg(
             "ai",
-            `✅ 静的・構文検査（全${entries.length}件全文）＋${revCfg.modeLabel} 通過\n・ファイル群ダイジェスト: ${snapshotDigest}\n・最終ZIP SHA-256: ${finalZipSha256}\n・${formalSyntaxNote || "構文検査: 対象コードファイルなし"}\n\n${cleanReport}\n\n※ ブラウザ上での静的・AI検査のため、最終的な実行動作確認・受入確認は導入先環境で行ってください。`
+            `✅ 静的・構文検査（全${entries.length}件全文）＋${revCfg.modeLabel} 通過\n・対象仕様: v${mySpecVersion}（SHA-256: ${mySpecHash}）\n・ファイル群ダイジェスト: ${snapshotDigest}\n・最終ZIP SHA-256: ${finalZipSha256}\n・${formalSyntaxNote || "構文検査: 対象コードファイルなし"}\n\n${cleanReport}\n\n※ ブラウザ上での静的・AI検査のため、最終的な実行動作確認・受入確認は導入先環境で行ってください。`
           );
           appendZipDownloadButton();
           return;
@@ -1291,6 +1382,8 @@ export function bootLinqStudio() {
         flowState.reviewPassed = false;
         flowState.reviewedDigest = "";
         flowState.reviewedZipSha256 = "";
+        flowState.reviewedSpecHash = "";
+        flowState.reviewedSpecVersion = 0;
         flowState.lastReviewStatus = "fail";
         setStage("debug", "独立レビュー指摘を検知しました。修復工程へ移行します...");
         addMsg("ai", `⚠ ${revCfg.modeLabel} 指摘あり（自動修復 ${autoFixDepth + 1}/2）\n${cleanReport}`);
@@ -1303,7 +1396,7 @@ export function bootLinqStudio() {
               `独立レビュアーから以下の指摘が出ました。現在の全ファイル内容を確認し、指摘箇所をすべて修正した完全なファイルを [FILE:相対パス]...[/FILE] で出力してください（1行目は [STAGE:debug]）。\n\n` +
               `=== 指摘内容 ===\n${cleanReport}\n\n=== 現在のファイル群 ===\n${bundle}`;
             const fixReply = await callDirectBrowserAI(fixPrompt, provider, model, key, baseUrl, []);
-            if (myEpoch !== sessionEpoch || myProjectId !== flowState.projectId || userCancelledReview) {
+            if (myEpoch !== sessionEpoch || myProjectId !== flowState.projectId || !isSpecUnchanged() || userCancelledReview) {
               if (myEpoch === sessionEpoch && myProjectId === flowState.projectId) {
                 flowState.lastReviewStatus = "idle";
               }
@@ -1313,10 +1406,12 @@ export function bootLinqStudio() {
             if (parsed.files.length > 0) {
               parsed.files.forEach((f) => { if (f.path) generatedFiles.set(f.path, f.content); });
               await refreshFilesDigest();
-              if (myEpoch !== sessionEpoch || myProjectId !== flowState.projectId || userCancelledReview) return;
+              if (myEpoch !== sessionEpoch || myProjectId !== flowState.projectId || !isSpecUnchanged() || userCancelledReview) return;
               flowState.reviewPassed = false;
               flowState.reviewedDigest = "";
               flowState.reviewedZipSha256 = "";
+              flowState.reviewedSpecHash = "";
+              flowState.reviewedSpecVersion = 0;
               updateMachineBar();
               addMsg("ai", `🔧 自動修復を適用しました（${parsed.files.map((f) => f.path).join(", ")}）。再レビューを実行します...`);
               await runIndependentReview(autoFixDepth + 1, true);
@@ -1330,6 +1425,8 @@ export function bootLinqStudio() {
         flowState.reviewPassed = false;
         flowState.reviewedDigest = "";
         flowState.reviewedZipSha256 = "";
+        flowState.reviewedSpecHash = "";
+        flowState.reviewedSpecVersion = 0;
         flowState.lastReviewStatus = userCancelledReview ? "idle" : "fail";
         saveSessionState();
         addMsg("ai", userCancelledReview ? "⏹ 独立レビューを停止しました（合格状態は未確定です）。" : `⛔ 独立レビュー実行エラー（合格無効）: ${err.message}`);
@@ -1574,6 +1671,8 @@ export function bootLinqStudio() {
     flowState.reviewPassed = false;
     flowState.reviewedDigest = "";
     flowState.reviewedZipSha256 = "";
+    flowState.reviewedSpecHash = "";
+    flowState.reviewedSpecVersion = 0;
     serverGateAttestations = { reqAttestation: "", expAttestation: "" };
     disableStaleApproveButtons();
     updateMachineBar();
@@ -1819,6 +1918,8 @@ export function bootLinqStudio() {
         flowState.reviewPassed = false;
         flowState.reviewedDigest = "";
         flowState.reviewedZipSha256 = "";
+        flowState.reviewedSpecHash = "";
+        flowState.reviewedSpecVersion = 0;
         flowState.lastReviewStatus = "idle";
       }
     }
