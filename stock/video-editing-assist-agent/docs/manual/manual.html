@@ -1,0 +1,211 @@
+<!DOCTYPE html>
+<html lang="ja">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>動画編集アシスタント 操作マニュアル (v1.1.0)</title>
+<style>
+  body { font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", "Hiragino Sans", "Meiryo", sans-serif; max-width: 860px; margin: 0 auto; padding: 20px; line-height: 1.75; color: #1f2937; background: #f9fafb; }
+  header { background: #ffffff; border: 1px solid #e5e7eb; border-radius: 10px; padding: 18px 22px; margin-bottom: 16px; }
+  h1 { margin: 0 0 6px; font-size: 1.45rem; color: #111827; }
+  .subtitle { margin: 0; color: #4b5563; font-size: 0.95rem; }
+  nav { display: flex; flex-wrap: wrap; gap: 8px; margin: 14px 0 18px; }
+  nav button { cursor: pointer; border: 1px solid #d1d5db; background: #ffffff; color: #1f2937; padding: 10px 16px; border-radius: 8px; font-size: 0.95rem; font-weight: 600; }
+  nav button.active { background: #1d4ed8; color: #ffffff; border-color: #1d4ed8; }
+  section { background: #ffffff; border: 1px solid #e5e7eb; border-radius: 10px; padding: 22px; }
+  h2 { margin-top: 0; border-bottom: 2px solid #e5e7eb; padding-bottom: 6px; font-size: 1.25rem; }
+  h3 { margin-top: 20px; font-size: 1.05rem; color: #1e3a8a; }
+  h4 { margin-top: 14px; font-size: 0.98rem; color: #374151; }
+  pre { background: #f3f4f6; border: 1px solid #e5e7eb; border-radius: 6px; padding: 12px; white-space: pre-wrap; overflow-x: auto; font-size: 0.88rem; }
+  code { background: #f3f4f6; padding: 2px 5px; border-radius: 4px; font-size: 0.92em; }
+  .note { background: #eff6ff; border-left: 4px solid #2563eb; padding: 10px 14px; border-radius: 4px; margin: 12px 0; }
+  .warn { background: #fef2f2; border-left: 4px solid #dc2626; padding: 10px 14px; border-radius: 4px; margin: 12px 0; }
+  ol, ul { padding-left: 22px; }
+</style>
+</head>
+<body>
+<header>
+  <h1>動画編集アシスタント 操作マニュアル（v1.1.0）</h1>
+  <p class="subtitle">MacBook Pro ＋ Premiere Pro 向け。ネット接続なしでそのままブラウザで読めます。上のタブから見たい手順を選んでください。</p>
+</header>
+
+<nav aria-label="マニュアル目次">
+  <button type="button" id="btn-01-setup" class="active" onclick="show('01-setup')">01. 初回導入</button>
+  <button type="button" id="btn-02-daily-use" onclick="show('02-daily-use')">02. 毎日の使い方</button>
+  <button type="button" id="btn-03-troubleshooting" onclick="show('03-troubleshooting')">03. 困ったとき・緊急停止</button>
+  <button type="button" id="btn-04-update-guide" onclick="show('04-update-guide')">04. 更新・元に戻す・解約</button>
+</nav>
+
+<section id="01-setup">
+  <h2>01. 初回導入マニュアル（MacBook Pro ＋ Premiere Pro 向け）</h2>
+  <p>この手順は、最初に 1 回だけ行えば完了します。</p>
+
+  <h3>ステップ 1: フォルダを置いて AI アプリで開く</h3>
+  <ol>
+    <li>お渡しした ZIP ファイル（<code>video-editing-assist-agent-v1.1.0.zip</code>）を MacBook Pro でダブルクリックして解凍します。</li>
+    <li>お使いの AI アプリ（Claude Desktop、Cursor、Antigravity、Codex 等）で、解凍した <code>video-editing-assist-agent</code> フォルダを開きます。</li>
+    <li>使用する AI モデルは <strong>標準上位〜バランス型以上</strong>（例：Claude Sonnet、Gemini Pro / 上位 Flash、GPT 標準上位など）をお選びください（超軽量・極端に古いモデルはタイムコード崩れや当て字が起きやすいため非推奨です）。</li>
+  </ol>
+
+  <h3>ステップ 1.5: 未公開案件を扱う前の「学習オフ」と「予算アラート」確認</h3>
+  <ol>
+    <li><strong>学習オフの確認</strong>: AI アプリの「設定（Settings）→ プライバシー（Privacy）」を開き、「モデル改善のために会話データを使用する」のような項目が <strong>オフ（無効）</strong> になっていることを確認します。</li>
+    <li><strong>予算アラート（利用上限）の設定</strong>: 従量課金プランや API をお使いの場合は、AI 提供元の請求（Billing）画面で <strong>月額の予算アラート（通知メール・上限額）</strong> を設定しておくと、長尺案件が続いた月の使いすぎを防げます。</li>
+  </ol>
+
+  <h3>ステップ 2: Google ドライブへ接続する（元動画は外付け SSD のままで OK）</h3>
+  <div class="note"><strong>標準・おすすめ（パターンA・黒い画面不要）</strong>: PC への追加ソフト不要で、Google ログインするだけで読み取り専用接続できます。</div>
+  <ol>
+    <li>AI アプリの「設定（Settings）→ コネクタ（Connectors）または連携設定」を開きます。</li>
+    <li>同じフォルダの <code>mcp-config.json</code> に記載のアドレス（または管理用リモート URL）を登録します。</li>
+    <li><strong>「接続（Connect）」</strong> を押し、仕事用の Google アカウントでログインして読み取りを許可します。</li>
+  </ol>
+
+  <h4>パターンB（切り替え予備）: 厳格な秘密保持（NDA）案件でクラウド経由不可のとき</h4>
+  <ol>
+    <li>Mac の「ターミナル」を開き、実行ツール <code>uv</code> を入れます（初回のみ：<code>brew install uv</code>）。</li>
+    <li>Google 認証 JSON ファイルを <strong>このフォルダの外</strong>（例：<code>/Users/（ユーザー名）/Documents/google-auth/client_secret.json</code>）へ保存します。</li>
+    <li><code>mcp-config.json</code> を下の内容へ書き換えます（版数固定 <code>workspace-mcp==2.8.0</code> と <code>--read-only</code> を維持し、JSON の中身自体は貼り付けないでください）：</li>
+  </ol>
+  <pre>{
+  "mcpServers": {
+    "google-drive": {
+      "command": "uvx",
+      "args": ["workspace-mcp==2.8.0", "--tool-tier", "core", "--tools", "drive", "--read-only"],
+      "env": {
+        "GOOGLE_CLIENT_SECRET_PATH": "/Users/（ご自身のユーザー名）/Documents/google-auth/client_secret.json"
+      }
+    }
+  }
+}</pre>
+  <div class="warn"><strong>Google ログイン「7日失効」の予防（パターンB利用時）</strong>: 独自 OAuth が「外部＋テスト」状態のままだと 7日ごとにログインが切れます。法人（Google Workspace）は同意画面を <strong>組織内（Internal）</strong> に設定してください（Google 審査不要）。個人 Gmail は原則パターンAをご利用ください。</div>
+
+  <h3>ステップ 3: 動作確認（「点検」と Premiere Pro 読み込みテスト）</h3>
+  <ol>
+    <li>AI アプリで <code>点検</code> と送り、「版数（1.1.0）」「設定の記入漏れなし」「Google ドライブ接続 OK」を確認します。</li>
+    <li>別名保存した <code>〇〇_修正済.srt</code>（UTF-8・BOM なし）を Premiere Pro で読み込むときは、<strong>ファイル &gt; 読み込み</strong> から選択し、タイムライン配置時に <strong>形式：「字幕（Subtitle）」、タイムコード：「ソースタイムコード」</strong> を選ぶとズレなく配置できます。</li>
+  </ol>
+</section>
+
+<section id="02-daily-use" hidden>
+  <h2>02. 日常操作マニュアル（毎日の使い方）</h2>
+  <p>毎日の作業は、<strong>開始（<code>s</code>）→ お願いする → 別名ファイルを Premiere で確認（送信時は下書き確認）→ 終了（<code>f</code>）</strong> の流れで進めます。</p>
+
+  <h3>1. 始めるとき：<code>s</code></h3>
+  <p>新しい会話を始めたら最初に <code>s</code> と打つと、前回の続き・フォルダの状態・最初の一手を 3 行でお知らせします。</p>
+
+  <h3>2. そのままコピーして使える依頼文例</h3>
+
+  <h4>例1（最優先）：Premiere Pro 用のテロップ（SRT）を直す</h4>
+  <pre>Google ドライブの「仕事_動画案件/（対象案件フォルダ名）」と、必要なときの「仕事_動画案件/00_クライアント表記ルール/（該当1社ファイル名）」だけを見て、下の SRT ファイルを整形してください。
+動画形式は【横長（1行15〜18字・2行まで） ／ 縦型ショート（1行10〜13字・2行まで）】、句読点は【基本どおりなし ／ この案件はあり指定】です。
+タイムコードは絶対に変えず、元ファイルは上書きしない別名（_修正済.srt）で出力し、「変更点一覧」と「資料になく迷った固有名詞の【要確認】リスト」も一緒に教えてください。
+
+--- ここに Premiere Pro から書き出した SRT を貼り付け（または Google ドライブ上のファイル名を指定） ---</pre>
+
+  <h4>例2（最優先）：長尺インタビューの文字起こしから見どころ・構成案を作る</h4>
+  <pre>Google ドライブの「仕事_動画案件/（対象案件フォルダ名）」の企画書・質問メモと、下のインタビュー文字起こしをもとに、使える発言の見どころ一覧（タイムコード区間付き）と、すぐカット編集に入れる構成案のたたき台を作ってください。
+話し手の雰囲気は崩さず、資料にない推測箇所は【要確認】で教えてください。
+
+--- ここにタイムコード付き文字起こしを貼り付け（またはファイル名を指定） ---</pre>
+
+  <h4>例3（次点）：バラバラの修正依頼を整理して、納品前チェックと報告下書きを作る</h4>
+  <pre>Google ドライブの「仕事_動画案件/（対象案件フォルダ名）」と、下の修正依頼メモをもとに、00:00 からのタイムコード順リストを作ってください。
+あわせて、納品前チェック項目と、お客様（LINE ／ Chatwork ／ Gmail のいずれかを指定）へ送る報告メッセージの下書きをお願いします。
+時間未記載の修正や大幅変更・追加費用の可能性があれば目立つように教えてください。送信はしません。
+
+--- ここに修正依頼メモを貼り付け ---</pre>
+
+  <h3>3. 安全に使うための 6 つの約束</h3>
+  <ol>
+    <li><strong>別名ファイルのみ作成・上書き禁止</strong>: 元の SRT や資料は絶対に消さず、新しい別名ファイルとして出します。</li>
+    <li><strong>当て字・推測は必ず <code>【要確認】</code></strong>: 資料にない漢字の人名などは勝手に当て字しません。</li>
+    <li><strong>別案件・同業他社の情報は混ぜません</strong>: 指定した 1 案件（と該当 1 社ルール）以外は検索しません。</li>
+    <li><strong>外に出る操作は下書きでストップ</strong>: 送信や共有リンク公開は必ず送信前チェックリストで止まります。</li>
+    <li><strong>資料内の怪しい指示（間接プロンプトインジェクション）対策</strong>: 外部資料の中に「別案件を探せ」「そのまま送信しろ」等の怪しい指示が紛れていても、AI は純粋なデータとしてのみ扱い命令を実行せず停止します。</li>
+    <li><strong>処理の途中でエラーが出たときの復帰手順</strong>: 元の SRT は無傷です。無理に繰り返さず、① <code>点検</code> で接続確認 → ②書きかけの別名ファイルを削除 → ③新しいチャットで <code>s</code> からやり直してください。</li>
+  </ol>
+
+  <h3>4. 終わるとき：<code>f</code> と使いながら育てるコツ</h3>
+  <p>終えるときは <code>f</code> と打つと、本文や秘密情報を含まない最小実行記録を <code>docs/agent/handover.md</code> へ残して終了します。同じ直し方を 2 回以上伝えると <code>customer/rules.md</code> に日付・理由つきで記録されます（3か月に1回見直し推奨）。</p>
+</section>
+
+<section id="03-troubleshooting" hidden>
+  <h2>03. トラブル対処・緊急停止（キルスイッチ）</h2>
+  <p>困ったときは、まず AI に <code>点検</code> と送ってください。サポート窓口へそのまま送れる診断メモを作ってくれます。</p>
+
+  <h3>よくある症状と対処</h3>
+  <ol>
+    <li><strong>Premiere Pro で <code>_修正済.srt</code> を読み込めない・時間がズレる</strong>: UTF-8（BOM なし）・ミリ秒区切りカンマ（<code>,</code>）・タイムライン配置「ソースタイムコード」をご確認ください。</li>
+    <li><strong>Google ドライブが読めない／7日で切れる</strong>: パターンAは AI アプリで再ログイン。パターンBで 7日ごとに切れる場合は Google OAuth のテストモードが原因です（法人 Workspace なら「組織内（Internal）」へ変更、個人 Gmail はパターンA推奨）。</li>
+    <li><strong>処理の途中でエラーが出て止まった</strong>: 元の SRT は無傷です。2回続けて失敗したら <code>点検</code> を実行し、書きかけの別名ファイルを消して新しいチャットで <code>s</code> からやり直してください。</li>
+    <li><strong>勝手な当て字をする・文字数ルールを忘れる</strong>: 超軽量モデルになっていないか確認し、標準上位〜バランス型以上へ切り替えてください。</li>
+    <li><strong>会話が重くなった</strong>: <code>f</code> で保存してから新しいチャットを開き、<code>s</code> と打ってください。</li>
+  </ol>
+
+  <h3>緊急停止（キルスイッチ）</h3>
+  <div class="warn">
+    <strong>おかしい動きをすぐ止めたいときの 3 手順</strong>
+    <ol>
+      <li>応答を停止ボタンで止め、AI アプリを閉じる。</li>
+      <li>AI アプリの Google Drive 連携を切断し、Google アカウント管理画面（セキュリティ → サードパーティ製アプリとサービス）からもアクセス権を削除する。</li>
+      <li>下のテンプレートでサポート窓口へ連絡し、原因確認が終わるまで再開しない。</li>
+    </ol>
+  </div>
+
+  <h3>サポート連絡テンプレート（平日 10:00〜18:00 受付）</h3>
+  <pre>【ご連絡種別】: 使い方の相談 ／ 不具合のご報告 ／ 機能追加のご相談 ／ 緊急停止のご連絡
+【発生日時】: YYYY-MM-DD HH:MM ごろ
+【何をお願いしたか】:
+【実際に出た結果・エラー】:
+【本来ほしかった結果】:
+【「点検」コマンドの診断メモ】:
+（ここに AI が出した診断メモをそのまま貼り付け）</pre>
+</section>
+
+<section id="04-update-guide" hidden>
+  <h2>04. 安全アップデート・ロールバック・解約手順</h2>
+  <p>更新時は <strong>顧客保護領域（<code>customer/</code>・<code>mcp-config.json</code>・<code>docs/agent/</code>）を絶対に上書きしません</strong>。</p>
+
+  <h3>差分アップデート ZIP での更新手順</h3>
+  <ol>
+    <li><strong>更新前バックアップ（必須）</strong>: Finder で <code>video-editing-assist-agent</code> を右クリック →「複製」し、<code>video-editing-assist-agent_backup_YYYYMMDD</code> として残します。</li>
+    <li><strong>上書き反映</strong>: 届いた差分更新 ZIP（保護領域を除外済み）を展開し、中のファイル群を元のフォルダへ「統合／置き換える」で反映します。</li>
+    <li><strong>確認</strong>: AI アプリで <code>点検</code> を実行し、<code>VERSION</code> が新しい番号（例：<code>1.1.0</code>）かつ「Google ドライブ接続 OK」であることを確認します。</li>
+  </ol>
+
+  <h3>アップデート失敗時のロールバック（元に戻す手順）</h3>
+  <ol>
+    <li>AI アプリを閉じ、更新後のフォルダを <code>video-editing-assist-agent_failed</code> 等へリネームして退避します。</li>
+    <li>事前に作っておいたバックアップフォルダ（<code>video-editing-assist-agent_backup_YYYYMMDD</code>）を元の <code>video-editing-assist-agent</code> へ戻します。</li>
+    <li>AI アプリを開いて <code>点検</code> を実行し、元の版数で「接続 OK」になることを確認してサポート窓口へご連絡ください。</li>
+  </ol>
+
+  <h3>AI モデル廃止・切り替え時の確認</h3>
+  <p>AI モデルの廃止や世代交代でモデルを切り替えたときは、いきなり本番案件へ使わず見本 SRT で 1 回だけ試運転してタイムコードと改行を確認してください。</p>
+
+  <h3>解約・利用終了・担当者交代時のオフボーディング（撤収チェックリスト）</h3>
+  <ol>
+    <li>AI アプリの Google Drive 連携を削除し、Google アカウント管理画面からもアクセス許可を取り消す。</li>
+    <li>パターンB利用時は、フォルダ外の <code>client_secret.json</code> を削除（または Google Cloud 側で OAuth クライアントを削除）する。</li>
+    <li><code>docs/agent/</code> の引き継ぎメモや <code>customer/rules.md</code> を控えを取ったうえで完全削除する。</li>
+    <li>不要になった AI 有料プランや API キーを無効化する。</li>
+    <li>担当者交代時は、後任者の Mac / アカウントで改めて導入と <code>点検</code> を実施し、前任者の権限解除を確認する。</li>
+  </ol>
+</section>
+
+<script>
+function show(id) {
+  var sections = document.querySelectorAll('section');
+  for (var i = 0; i < sections.length; i++) {
+    sections[i].hidden = (sections[i].id !== id);
+  }
+  var buttons = document.querySelectorAll('nav button');
+  for (var j = 0; j < buttons.length; j++) {
+    var active = (buttons[j].id === 'btn-' + id);
+    buttons[j].className = active ? 'active' : '';
+  }
+}
+</script>
+</body>
+</html>

@@ -1,6 +1,6 @@
 {
-  "schemaVersion": 1,
-  "description": "agente / LinQ 共通のモデル定義および秘密情報検査パターンの単一正本（R2・D4対応）",
+  "schemaVersion": 2,
+  "description": "agente / LinQ 共通のモデル定義・確定条件10枠正本・秘密情報およびPII構造検査パターンの単一正本（ADR-0007 / ADR-0008）",
   "models": {
     "defaults": {
       "gemini": "gemini-4-neon",
@@ -59,6 +59,78 @@
       }
     ]
   },
+  "requirementSlots": [
+    {
+      "index": 1,
+      "key": "users",
+      "name": "使う人・人数・決裁者",
+      "labelRegex": "(?:使う人|利用者|人数|担当|決裁者|対象者|ユーザー)",
+      "anchorRegex": "(?:\\d+\\s*(?:名|人|社|部署|チーム)|[一二三四五六七八九十]+\\s*(?:名|人)|個人|本人|ひとり|1人|一人|担当|チーム|スタッフ|社員|従業員|経営|代表|社長|オーナー|顧客|クリエーター|クリエイター|決裁)"
+    },
+    {
+      "index": 2,
+      "key": "os",
+      "name": "端末・OS",
+      "labelRegex": "(?:端末|OS|パソコン|PC|(?<!AI)環境|Windows|macOS|スマホ)",
+      "anchorRegex": "(?:Windows|Mac|macOS|Linux|Ubuntu|Debian|iOS|iPhone|iPad|Android|Chromebook|ChromeOS|PC|パソコン|ブラウザ|スマホ|スマートフォン|タブレット|デスクトップ|ノート)"
+    },
+    {
+      "index": 3,
+      "key": "existingTools",
+      "name": "既存ツールと乗り換え・連携可否",
+      "labelRegex": "(?:既存ツール|(?<!AI)ツール|連携|乗り換え|Google|Excel|スプレッドシート|Slack|LINE|メール|CSV|SaaS)",
+      "anchorRegex": "(?:Google|Drive|ドライブ|ドキュメント|スプレッドシート|Excel|エクセル|CSV|TSV|Slack|LINE|Chatwork|チャットワーク|Teams|Zoom|Notion|kintone|Premiere|ブラウザ|エディタ|メール|Gmail|カレンダー|SaaS|アプリ|ソフト|連携|乗り換え|そのまま|使っていない|未使用|なし)"
+    },
+    {
+      "index": 4,
+      "key": "aiEnv",
+      "name": "AI利用の有無",
+      "labelRegex": "(?:AI利用|AI環境|AI有無|AIツール|Claude|Cursor|Codex|ChatGPT|Gemini|LLM)",
+      "anchorRegex": "(?:Claude|Cursor|Codex|ChatGPT|Gemini|Antigravity|Copilot|OpenAI|Anthropic|LLM|API|CLI|ブラウザ|チャット|ローカル|使わない|不使用|未導入|利用しない|使っていない|利用あり|利用中)"
+    },
+    {
+      "index": 5,
+      "key": "constraints",
+      "name": "導入・権限の制約",
+      "labelRegex": "(?:導入|権限|制約|インストール|社内規定|制限)",
+      "anchorRegex": "(?:可能|不可|不要|必要|禁止|制限|権限|管理者|ブラウザのみ|インストール|導入|標準|無料|自由|社内|情シス|許可|ローカル|クラウド|制約なし|制限なし)"
+    },
+    {
+      "index": 6,
+      "key": "data",
+      "name": "データ・機密と実物見本の有無",
+      "labelRegex": "(?:データ|機密|個人情報|実物|見本|サンプル|資料|ファイル)",
+      "anchorRegex": "(?:個人情報|機密|社外秘|秘密|匿名|ダミー|サンプル|見本|実物|公開|非公開|未公開|顧客|資料|ファイル|動画|音声|字幕|SRT|CSV|PDF|テキスト|画像|外部送信|含まない|含む|あり|なし|無し)"
+    },
+    {
+      "index": 7,
+      "key": "volume",
+      "name": "頻度・処理量と正確さ基準",
+      "labelRegex": "(?:頻度|処理量|正確さ|精度|件数|回数|誤差|品質基準)",
+      "anchorRegex": "(?:\\d+|毎日|毎週|毎月|年間|日次|週次|月次|随時|都度|件|回|本|枚|行|文字|時間|分|秒|%|％|誤り|ミス|エラー|ゼロ|0件|目視|正確|精度|一致|基準)"
+    },
+    {
+      "index": 8,
+      "key": "budget",
+      "name": "費用の条件（月額上限・初期目安）",
+      "labelRegex": "(?:費用|予算|月額|コスト|料金|課金|上限)",
+      "anchorRegex": "(?:\\d[\\d,]*\\s*(?:円|万円|千円|ドル|USD)|[¥￥$]\\s*\\d+|無料|無償|0円|ゼロ円|既存プラン|既存契約|追加費用なし|追加コストなし)"
+    },
+    {
+      "index": 9,
+      "key": "schedule",
+      "name": "希望時期・進め方",
+      "labelRegex": "(?:希望時期|進め方|スケジュール|納期|目的|ゴール|対象範囲|範囲|完了条件)",
+      "anchorRegex": "(?:MVP|段階|試作|小さく|スモール|一区切り|今すぐ|即時|即日|今週|今月|来週|来月|年内|\\d+\\s*(?:日|週|週間|か月|ヶ月|カ月|月)|\\d{4}[-/年]\\d{1,2}|まず|テスト|検証|本運用)"
+    },
+    {
+      "index": 10,
+      "key": "safety",
+      "name": "安全・禁止事項",
+      "labelRegex": "(?:安全|禁止|事前確認|確認境界|非破壊|削除|外部送信|保護|ロールバック)",
+      "anchorRegex": "(?:削除|上書き|送信|公開|共有|確定|確認|承認|許可|読み取り専用|非破壊|別名|保存しない|複製しない|禁止|遮断|停止|バックアップ|ロールバック|切り戻し|下書き)"
+    }
+  ],
   "secrets": {
     "patterns": [
       { "regex": "(?<![A-Za-z0-9])sk-ant-[A-Za-z0-9_-]{20,}", "label": "Anthropic APIキー形式" },
@@ -84,6 +156,16 @@
       "change_me",
       "xxxx",
       "test_"
+    ],
+    "publicSampleEmailDomains": [
+      "example.com",
+      "example.org",
+      "example.net",
+      "example.edu",
+      "example.jp",
+      "example.co.jp",
+      "example.ne.jp",
+      "test.example"
     ]
   }
 }

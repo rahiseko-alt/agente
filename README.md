@@ -23,25 +23,32 @@
 ├── CONTEXT.md                # 前提条件・対象顧客・禁止語句（_Avoid_）
 ├── GLOSSARY.md               # プロジェクト共通の用語定義
 ├── README.md                 # この説明書
-├── wrangler.jsonc            # Cloudflare Workers Static Assets 配信設定（LinQ）
-├── .github/workflows/
-│   └── guardrails.yml        # push / PR 時に自動で走る機械的検査（全15項目）
+├── wrangler.jsonc            # Cloudflare Workers Static Assets 配信設定（https://linq.rahiseko.workers.dev/）
+├── .github/
+│   ├── dependabot.yml        # GitHub Actions 週次脆弱性・更新監視
+│   └── workflows/
+│       └── guardrails.yml    # push / PR 時に自動で走る機械的検査（全16項目）
 ├── docs/
-│   ├── adr/                  # 設計上の重要な決定記録（ADR-0001〜0007）
+│   ├── adr/                  # 設計上の重要な決定記録（ADR-0001〜0008）
 │   ├── agents/handover.md    # 引き継ぎメモ（最新3件を維持）
 │   ├── lessons/              # 匿名化済みの3層教訓テキスト正本（L-001〜）
 │   ├── plans/                # 制作フロー記録置き場
 │   └── security/
-│       └── shared-config.json # モデル定義・秘密情報パターンの単一正本
+│       └── shared-config.json # 確定条件10枠・モデル定義・秘密情報パターンの単一正本
 ├── stock/                    # 既存ストック製品の持ち込み先
-│   └── README.md             # 持ち込み基準と品質ルール
+│   ├── README.md             # 持ち込み基準と品質ルール
+│   └── video-editing-assist-agent/ # 動画編集サポート専用エージェント（顧客納品基準検証済み参照製品）
 ├── tools/live-monitor/       # 8工程WebGL制作スタジオ「LinQ」＆ローカルモニター
-│   ├── index.html            # 3D制作スタジオUI（CSP / SRI / 機械ゲート連動）
-│   ├── linq-core.js          # 工程ゲート・Web Crypto SHA-256・静的検査・ZIP生成モジュール
+│   ├── index.html            # 3D制作スタジオUI（CSP / SRI / ガイド付き8工程デモ / 視点固定）
+│   ├── linq-core.js          # 構造契約ゲート・原子的案件分離・SHA-256・PII/PDF検査・ZIP生成
+│   ├── linq-syntax.js        # JS / Python 字句・構文・インデント機械検査モジュール
+│   ├── linq-scene3d.js       # 3D WebGL 自動画角フィット・ユーザー視点保持エンジン
+│   ├── linq-app.js           # 非同期競合排他・2段階本人承認・ガイド付きデモ制御モジュール
 │   ├── about.html            # LinQ 内部仕組みの解説スライド
-│   ├── build_brain.py        # 本体ルール・スキル・共通設定を agente-brain.json へコンパイル
-│   ├── monitor_server.py     # ローカルSSEモニター＆CLI連動サーバー（127.0.0.1限定）
-│   └── chat_backend.py       # ローカルCLI / API 呼び出し・プロセス停止制御
+│   ├── build_brain.py        # 本体ルール・10枠定義・教訓DB・共通設定を agente-brain.json へコンパイル
+│   ├── monitor_server.py     # ローカルSSEモニター＆2段階承認・OSS検証サーバー（127.0.0.1限定）
+│   ├── chat_backend.py       # Fail-Closed脳検証・隔離CLIワークスペース・自動ロールバック制御
+│   └── tests/                # 構造契約異常系・バックエンド権限制御・実ブラウザPlaywright E2Eテスト群
 └── skills/                   # 再利用できる標準スキル集
     ├── s/                    # セッション開始の儀式（自動は高速／明示は完全確認）
     ├── pause/                # 作業途中の会話リセット（一時停止）
@@ -59,7 +66,10 @@
 
 1. **作業を始めるとき**: 会話の1ターン目は外部通信を行わない高速モードで `s` スキルが動き、手元の変更有無と前回の続きを報告します（省略した未送信・PR確認は「未確認」と明示）。未送信の記録やPRまでまとめて確認したいときは「`s`」または「開始」と送ってください。
 2. **新規案件や機能を仕立てるとき**: 「仕組みを作る」「顧客向けエージェントを作る」と依頼すると、`skills/dev-flow/SKILL.md` に沿って **ステップ1（確定条件10枠グリリング）→ ステップ2（実物1件スパイク＆Go/No-Go・MVP要件定義）→ ステップ3（外部装備・OSS探索と最小設計）→ ステップ4（MVP実装）→ ステップ5（独立レビュー＆コード/ブラウザ二面ブラインドテスト）→ ステップ6（MVP一区切り）** を各出口ゲート（`flow_gate.py`）で強制検証しながら進めます。継続利用が決まった顧客案件は **ステップ7（本運用・本納品昇格）** と `skills/make-sellable-agent/SKILL.md`（実例3件の独立採点・`verify_agent_repo.py`・`gate.py`・実機受入確認）まで完了させます。
-3. **ブラウザ制作スタジオ（LinQ）を使うとき**: ローカルでは `python3 tools/live-monitor/monitor_server.py`（Windows では `python tools/live-monitor/monitor_server.py`）、クラウドでは Cloudflare Access 保護下の配信 URL から利用します。なお、ルール切り詰めによる事故を防ぐため本体ルール＋現在工程のスキル全文（約1.5万〜2.1万文字／約6,000〜8,500トークン）を送信します。費用目安は標準上位モデルで1回約3〜4円（Anthropic プロンプトキャッシュ等の適用時は2回目以降 約0.3〜1円／回）です（詳細は `docs/adr/0007-linq-link-philosophy-and-gate-integrity.md`）。
+3. **ブラウザ制作スタジオ（LinQ）を使うとき**:
+   - **本番配信URL（Cloudflare Workers ＋ Cloudflare Access 認証保護）**: **`https://linq.rahiseko.workers.dev/`**（※旧 GitHub Pages `rahiseko-alt.github.io/agente` は未認証公開防止のため廃止済み）
+   - **ローカル起動**: `python3 tools/live-monitor/monitor_server.py`（Windows では `python tools/live-monitor/monitor_server.py`）
+   - なお、ルール切り詰めによる事故を防ぐため本体ルール＋現在工程のスキル全文＋承認済み要件＋関連教訓DBを送信します。費用目安は標準上位モデルで1回約3〜4円（Anthropic プロンプトキャッシュ等の適用時は2回目以降 約0.3〜1円／回）です（詳細は `docs/adr/0007-linq-link-philosophy-and-gate-integrity.md` および `docs/adr/0008-structural-validation-and-atomic-isolation.md`）。
 4. **作業途中の会話リセットと終了**: 会話が重くなったときは「`pause`」（10行以内で `handover.md` に整理）、作業を終えるときは「`f`」（未保存・未送信・引き継ぎメモ最新3件整理・教訓DB確認・本番反映）と送ってください。
 
 ## 既存 `stock/` アプリの持ち込み手順
@@ -71,9 +81,9 @@
 
 ## GitHub Actions による自動強制チェック（`.github/workflows/guardrails.yml`）
 
-push および PR 時に以下 **全15項目** を自動検査し、違反があればマージを強制ブロックします。
+push および PR 時に以下 **全16項目** を自動検査し、違反があればマージを強制ブロックします。
 
-1. **必須ファイル存在・件数整合チェック**: `AGENTS.md`、`CLAUDE.md`、`CONTEXT.md`、`GLOSSARY.md`、`docs/adr/`、`docs/security/shared-config.json`、`tools/live-monitor/`、顧客テンプレート一式など必須ファイル（58件）の存在と README 記載件数の一致を確認
+1. **必須ファイル存在・件数整合チェック**: `AGENTS.md`、`CLAUDE.md`、`CONTEXT.md`、`GLOSSARY.md`、`docs/adr/`、`docs/security/shared-config.json`、`tools/live-monitor/`、顧客テンプレート一式など必須ファイル（70件）の存在と README 記載件数の一致を確認
 2. **秘密情報混入チェック**: `docs/security/shared-config.json` の共通パターン（`sk-proj-`・`sk-ant-`・Google APIキー・GitHub PAT・秘密鍵・生値代入・`.env` 等）に基づき全ファイルをスキャン
 3. **ツール固有禁止記述チェック**: 特定AIツール専用のフォルダ・コマンド・参照記法や禁止補助スクリプトが混入していないか（`stock/` は除外）
 4. **`CONTEXT.md` の `_Avoid_` チェック**: 登録された禁止呼び名・廃止済み旧部品名が他のファイルに使われていないか
@@ -84,7 +94,8 @@ push および PR 時に以下 **全15項目** を自動検査し、違反があ
 9. **`skill-validator` 標準仕様・リンク・トークン検査（MIT・SHA256固定）**: Agent Skills 標準仕様、閉じ忘れコードブロック、内部リンク切れ、孤立ファイルを検査
 10. **Cisco `skill-scanner` 静的セキュリティ検査（Apache-2.0・版数固定）**: スキル内の情報抜き取りや危険な指示パターンを検査し、HIGH 以上をブロック
 11. **手順書からの必須ルール欠落チェック**: 調査手順・使用スキル記録・10枠確定条件などの必須ルールが手順書から消えていないか
-12. **顧客テンプレート機械検証（`verify_agent_repo.py`）**: テンプレートの保護領域・`mcp-config.json` 版数固定・`manual.html` オフライン完結性を検査
-13. **`flow_gate.py` 機械制御セルフテスト**: 確定条件10枠・`[本人確認]`・括弧書き打ち消し拒否（`R1`）を含む正常系・異常系回帰テスト
-14. **教訓DB（`lessons_db.py`）形式・排他ロック・秘密情報セルフテスト**: `docs/lessons/` 正本検証と3層検索・`sk-proj-` 遮断・更新ロールバックの隔離テスト
-15. **LinQ 脳同期（`build_brain.py --check`）・`gate.py`・ブラウザコアゲート回帰テスト**: `agente-brain.json` の正本一致、モデルID直書き分散ゼロ、`gate.py` の未実施すり抜け拒否、および `linq-core.js` / `monitor_server.py` のセキュリティ・SHA-256ゲート自動検証
+12. **顧客テンプレート＆`stock/`製品機械検証（`verify_agent_repo.py`）**: テンプレートおよび `stock/` 製品の保護領域・`mcp-config.json` 版数固定・`manual.html` オフライン完結性を検査
+13. **`flow_gate.py` 構造契約セルフテスト**: 確定条件10枠のドメインアンカー検証・`[本人確認]`・括弧書き打ち消し拒否を含む正常系・異常系回帰テスト
+14. **教訓DB（`lessons_db.py`）形式・排他ロック・秘密情報セルフテスト**: `docs/lessons/` 正本検証と3層検索・`sk-proj-` 遮断・並列排他ロックの隔離テスト
+15. **LinQ 脳同期（`build_brain.py --check`）・`gate.py`・構造契約＆バックエンド権限制御テスト**: `agente-brain.json` 本文SHA-256一致、`gate.py` の実出力ハッシュ紐付け、および `structural_audit_suite.mjs` / `backend_security_suite.py` の全異常系自動検証
+16. **実ブラウザ Playwright E2E ＆ OSV 依存パッケージ継続脆弱性検査**: Headless Chromium 実機での 3D 画角・視点固定・ガイド付きデモ・原子的案件分離（バックアップ復元混入ゼロ）・2段階本人承認の統合試験と、OSV.dev API による依存パッケージ脆弱性検査

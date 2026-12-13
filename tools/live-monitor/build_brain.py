@@ -1,23 +1,26 @@
 #!/usr/bin/env python3
-"""Compile the real agente repository rules, skills, lessons, and shared config into agente-brain.json
-so the browser studio runs the exact same agente brain without leaking forbidden _Avoid_ terms
-or drifting from source rules.
+"""Compile the real agente repository rules, skills, active lessons, studio directives,
+and shared config into agente-brain.json so BOTH the browser studio and local backend
+run the exact same Fail-Closed agente brain without drifting from source rules.
 
 Usage:
     python3 tools/live-monitor/build_brain.py          # rebuild agente-brain.json
-    python3 tools/live-monitor/build_brain.py --check  # exit 1 if agente-brain.json is out of sync
+    python3 tools/live-monitor/build_brain.py --check  # exit 1 if agente-brain.json or slot definitions are out of sync
 """
+from __future__ import annotations
+
 import argparse
+from datetime import datetime, timezone
 import hashlib
 import json
+from pathlib import Path
 import re
 import sys
-from datetime import datetime, timezone
-from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[2]
 OUT = Path(__file__).resolve().parent / "agente-brain.json"
 SHARED_CONFIG_PATH = ROOT / "docs" / "security" / "shared-config.json"
+LESSONS_DIR = ROOT / "docs" / "lessons"
 
 CORE_FILES = [
     ("AGENTS.md", "運用ルール（AGENTS.md）"),
@@ -30,18 +33,68 @@ SKILL_FILES = {
     "orchestrate": ("skills/orchestrate/SKILL.md", "オーケストレーション・体制設計（orchestrate）"),
     "code-review": ("skills/code-review/SKILL.md", "独立レビュー基準（code-review）"),
     "make-sellable-agent": ("skills/make-sellable-agent/SKILL.md", "顧客向け専用エージェント納品基準（make-sellable-agent）"),
+    "lessons-db": ("skills/lessons-db/SKILL.md", "3層教訓データベース運用基準（lessons-db）"),
 }
 
 STAGE_SKILL_MAP = {
     "hearing": ["grill-with-docs", "dev-flow"],
     "requirements": ["grill-with-docs", "dev-flow"],
-    "explore": ["dev-flow"],
-    "plan": ["dev-flow", "orchestrate"],
-    "build": ["dev-flow", "orchestrate"],
-    "review": ["code-review"],
-    "debug": ["code-review", "dev-flow"],
+    "explore": ["dev-flow", "lessons-db"],
+    "plan": ["dev-flow", "orchestrate", "lessons-db"],
+    "build": ["dev-flow", "orchestrate", "lessons-db"],
+    "review": ["code-review", "lessons-db"],
+    "debug": ["code-review", "dev-flow", "lessons-db"],
     "done": ["make-sellable-agent"],
 }
+
+
+def build_studio_directives(slot_names: list[str]) -> str:
+    numbered_slots = "\n".join(f"    - {name}: <本人確認済みの具体的な確定値>" for name in slot_names)
+    return (
+        "\n\n=== LinQ 自動制作マシン連動タグ＆構造契約（ブラウザ・ローカル共通 / 必ず厳守） ===\n"
+        "- 必ず上記の agente 本体ルール（呼び名「恒平さん」・迎合禁止・平易な日本語・1回2問まで・1問2行以内・希望時期を恒平さんに聞き直さない・白紙ヒアリング→確定条件10枠→実物スパイク→Go/No-Go→既存部品調査→ライセンス基準→独立レビュー→ブラインド検証）をそのまま実行してください。\n"
+        "- 【最重要：LinQ（Link）原則 — 自作せず外部装備をリンクする】自分でゼロから巨大な製品コードを自作してはなりません。まず既存のSaaS・商用アプリを2〜4件比較提案し、構築が必要な場合も公式MCP・公式API・実績ある安全なOSS（MIT / Apache-2.0 / BSD・厳密バージョン固定）を主役としてリンクし、生成するコードは最小の「ツナギ・クッション材・安全ガード（設定と薄いアダプタ）」だけに限定すること。\n"
+        "- 【最重要：相手のAI環境確認と導入手順の透明化】ヒアリング初期に必ず「相手が Claude Code / Cursor / Codex 等のローカル実行AIを持っているか、ブラウザチャットのみか、AI未導入か」を確認し、相手の環境で無理なく動かせる形式と「導入・日常の使い方（ステップ1〜3）」を具体的に明示すること。\n"
+        "- 【最重要：読みやすい文章設計・改行徹底】1段落は2〜3行以内、話題ごとに必ず空行を入れ、「結論1行 → 空行 → 箇条書き（3〜5点） → 空行 → 次の質問・一手」の順で簡潔に出すこと。\n"
+        "- 実行環境側には**機械的出口ゲート**が組み込まれています。確定条件10枠すべての具体的確定値に対する本人承認と、実在OSS探索（または標準機能のみ対象外の本人の明示確認）が完了するまで [FILE:...] および書き込みは機械的に遮断されます。\n"
+        "- すべての返答の1行目に、現在の工程タグを必ず1つだけ付けてください（画面側で自動非表示になります）：\n"
+        "  [STAGE:hearing]      = 1. ヒアリング（白紙要望ヒアリング・AI要否判定・相手のAIツール/実行環境確認）\n"
+        "  [STAGE:requirements] = 2. 要件定義（以下の正本10枠すべてを1項目1行の『項目名: 具体的な確定値』形式で出力し、未確定事項が0件になったら [GATE:requirements_ok] を付ける。「決まり次第」「後日決定」「確認済み」単独などの先送り・状態語は機械ゲートで拒否されます）：\n"
+        f"{numbered_slots}\n"
+        "  [STAGE:explore]      = 3. 探索（既存SaaS比較＋必ず [SEARCH:英語のGitHub検索キーワード] を付けて実在OSSを調査する）\n"
+        "  [STAGE:plan]         = 4. 計画（「■ リンクする外部装備・OSS（理由・版数・費用）」「■ 不採用（理由）」「■ 相手の環境での導入手順（ステップ1〜3）」「■ 最小ツナギ構成」を提示）\n"
+        "  [STAGE:build]        = 5. 構築（「■ 今回リンクした構成」「■ ファイル一覧と役割」「■ 導入と使い方（ステップ1〜3）」を示し、納品する全ファイルを [FILE:相対パス]内容[/FILE] で出力）\n"
+        "  [STAGE:review]       = 6. レビュー（独立レビュアーAIと静的・構文検査で全ファイルを検査）\n"
+        "  [STAGE:debug]        = 7. デバッグ（指摘箇所を修正した全ファイルを [FILE:相対パス]内容[/FILE] で出力）\n"
+        "  [STAGE:done]         = 8. 完成（独立レビュー合格かつ最終ZIPのSHA-256一致後にのみ解放）\n"
+        "- 探索（[STAGE:explore]）のときは、必ず [SEARCH:英語のGitHub検索キーワード]（例: [SEARCH:mcp google drive python]）を付けてください（[PARTS:] の自己申告だけでは探索ゲートは通過しません）。\n"
+        "- 探索・計画・構築では、検討した実名パーツを [PARTS:{\"oss\":[{\"name\":\"名称\",\"keep\":true}],\"skill\":[...],\"lib\":[...],\"mcp\":[...]}]（各最大4件）で3D空間へ表示できます。\n"
+        "- 構築（[STAGE:build]）と修正（[STAGE:debug]）では、必ず README.md を含む納品ファイルを次の形式で出力してください：\n"
+        "  [FILE:README.md]\n  ...\n  [/FILE]"
+    )
+
+
+def extract_avoid_terms(context_raw: str) -> list[str]:
+    m = re.search(r"(?im)^##\s+_Avoid_\b.*$", context_raw)
+    if not m:
+        return []
+    after = context_raw[m.end():]
+    next_h2 = re.search(r"(?m)^##\s+", after)
+    sec = after[:next_h2.start()] if next_h2 else after
+    sec = re.sub(r"<!--[\s\S]*?-->", "", sec)
+    sec = re.sub(r"```[\s\S]*?```", "", sec)
+    terms: list[str] = []
+    for ln in sec.splitlines():
+        st = ln.strip()
+        if not (st.startswith("- ") or st.startswith("* ")):
+            continue
+        item = st[2:].strip()
+        if not item:
+            continue
+        term = re.split(r"[：:(（—]", item, maxsplit=1)[0].strip().strip("`\"'「」『』 ")
+        if term:
+            terms.append(term)
+    return terms
 
 
 def sanitize_context_avoid(text: str) -> str:
@@ -57,7 +110,7 @@ def sanitize_context_avoid(text: str) -> str:
     safe_block = (
         "\n\n## _Avoid_（安全サマリー）\n"
         "- 非推奨・アーカイブ済みの旧Google Drive MCPパッケージや禁止語句は一切使用せず、"
-        "標準の公式推奨 workspace-mcp を採用すること。\n\n"
+        "標準の公式推奨 workspace-mcp または Google 公式リモート Drive MCP を採用すること。\n\n"
     )
     return text[:m.start()].rstrip() + safe_block + tail.lstrip()
 
@@ -72,7 +125,94 @@ def read_if_exists(rel: str) -> str:
     return text
 
 
+def load_active_lessons_verbatim(avoid_terms: list[str]) -> tuple[list[dict], list[str]]:
+    """A-04 (ADR-0006): Compile active lessons (Layer 1 metadata + Layer 2 verbatim summary, excluding Layer 3 detail
+    and deprecated entries) so both browser and local runtime paths can perform on-demand lessons injection.
+    """
+    lessons: list[dict] = []
+    loaded_rels: list[str] = []
+    if not LESSONS_DIR.is_dir():
+        return lessons, loaded_rels
+
+    for fp in sorted(LESSONS_DIR.glob("L-*.md")):
+        raw = fp.read_text(encoding="utf-8-sig")
+        for term in avoid_terms:
+            if term.lower() in raw.lower():
+                raise ValueError(f"{fp.relative_to(ROOT)} に _Avoid_ 禁止語句 '{term}' が含まれています")
+        if not raw.startswith("---"):
+            continue
+        parts = raw.split("---", 2)
+        if len(parts) < 3:
+            continue
+        fm_text, body = parts[1], parts[2]
+        meta: dict[str, object] = {}
+        for ln in fm_text.splitlines():
+            if ":" not in ln:
+                continue
+            k, v = ln.split(":", 1)
+            k = k.strip()
+            v = v.strip()
+            if k == "tags" and v.startswith("[") and v.endswith("]"):
+                meta[k] = [t.strip().strip("\"'") for t in v[1:-1].split(",") if t.strip().strip("\"'")]
+            elif k == "count":
+                try:
+                    meta[k] = int(v)
+                except ValueError:
+                    meta[k] = 1
+            else:
+                cleaned = v.strip("\"'")
+                meta[k] = None if cleaned in ("null", "None", "") else cleaned
+
+        if meta.get("status") != "active":
+            continue
+
+        m_l2 = re.search(r"(?m)^#\s*第2層（要約）\s*$\n(.*?)(?=^#\s*第3層（詳細）\s*$|\Z)", body, re.S)
+        layer2_verbatim = m_l2.group(1).strip() if m_l2 else ""
+        cnt = int(meta.get("count") or 1)
+        lessons.append({
+            "id": str(meta.get("id") or fp.stem.split("-")[0]),
+            "count": cnt,
+            "status": "active",
+            "updated": meta.get("updated"),
+            "last_occurred": meta.get("last_occurred"),
+            "title": str(meta.get("title") or ""),
+            "conclusion": str(meta.get("conclusion") or ""),
+            "tags": list(meta.get("tags") or []),  # type: ignore[arg-type]
+            "promote_candidate": cnt >= 2,
+            "layer2_summary": layer2_verbatim,
+        })
+        loaded_rels.append(fp.relative_to(ROOT).as_posix())
+
+    return lessons, loaded_rels
+
+
+def compute_canonical_brain_hash(obj: dict) -> str:
+    canonical = json.dumps(
+        {
+            "loadedFiles": obj.get("loadedFiles"),
+            "skills": obj.get("skills"),
+            "corePrompt": obj.get("corePrompt"),
+            "stageSkills": obj.get("stageSkills"),
+            "studioDirectives": obj.get("studioDirectives"),
+            "activeLessons": obj.get("activeLessons"),
+            "brainPrompt": obj.get("brainPrompt"),
+            "sharedConfig": obj.get("sharedConfig"),
+        },
+        ensure_ascii=False,
+        sort_keys=True,
+    )
+    return hashlib.sha256(canonical.encode("utf-8")).hexdigest()
+
+
+def _compute_canonical_hash(obj: dict) -> str:
+    """Backward-compatible alias used by verification callers."""
+    return compute_canonical_brain_hash(obj)
+
+
 def build_payload() -> dict:
+    context_raw_path = ROOT / "CONTEXT.md"
+    avoid_terms = extract_avoid_terms(context_raw_path.read_text(encoding="utf-8")) if context_raw_path.is_file() else []
+
     core_sections = []
     all_sections = []
     loaded_files = []
@@ -99,6 +239,9 @@ def build_payload() -> dict:
         all_sections.append(f"=== 教訓DB運用ルール (docs/lessons/README.md) ===\n{lessons_doc}")
         loaded_files.append("docs/lessons/README.md")
 
+    active_lessons, lesson_files = load_active_lessons_verbatim(avoid_terms)
+    loaded_files.extend(lesson_files)
+
     stage_skills: dict[str, str] = {}
     for stage, keys in STAGE_SKILL_MAP.items():
         stage_skills[stage] = "\n\n".join(skill_bodies[k] for k in keys if k in skill_bodies)
@@ -112,75 +255,92 @@ def build_payload() -> dict:
     shared_cfg = json.loads(SHARED_CONFIG_PATH.read_text(encoding="utf-8"))
     loaded_files.append("docs/security/shared-config.json")
 
+    slot_specs = shared_cfg.get("requirementSlots") or []
+    if len(slot_specs) != 10:
+        raise RuntimeError(f"shared-config.json の requirementSlots が10枠ではありません（現在: {len(slot_specs)}）")
+    slot_names = [str(s["name"]) for s in slot_specs]
+    studio_directives = build_studio_directives(slot_names)
+
     core_prompt = "\n\n".join(core_sections)
     brain_prompt = "\n\n".join(all_sections)
-    canonical = json.dumps(
-        {
-            "loadedFiles": loaded_files,
-            "skills": skill_names,
-            "corePrompt": core_prompt,
-            "stageSkills": stage_skills,
-            "brainPrompt": brain_prompt,
-            "sharedConfig": shared_cfg,
-        },
-        ensure_ascii=False,
-        sort_keys=True,
-    )
-    source_hash = hashlib.sha256(canonical.encode("utf-8")).hexdigest()
 
-    return {
-        "builtAt": datetime.now(timezone.utc).isoformat(),
-        "sourceHash": source_hash,
+    draft = {
         "loadedFiles": loaded_files,
         "skills": skill_names,
         "corePrompt": core_prompt,
         "stageSkills": stage_skills,
+        "studioDirectives": studio_directives,
+        "activeLessons": active_lessons,
         "brainPrompt": brain_prompt,
         "sharedConfig": shared_cfg,
     }
+    source_hash = compute_canonical_brain_hash(draft)
+
+    return {
+        "builtAt": datetime.now(timezone.utc).isoformat(),
+        "sourceHash": source_hash,
+        **draft,
+    }
 
 
-def _compute_canonical_hash(obj: dict) -> str:
-    canonical = json.dumps(
-        {
-            "loadedFiles": obj.get("loadedFiles"),
-            "skills": obj.get("skills"),
-            "corePrompt": obj.get("corePrompt"),
-            "stageSkills": obj.get("stageSkills"),
-            "brainPrompt": obj.get("brainPrompt"),
-            "sharedConfig": obj.get("sharedConfig"),
-        },
-        ensure_ascii=False,
-        sort_keys=True,
-    )
-    return hashlib.sha256(canonical.encode("utf-8")).hexdigest()
+def verify_slot_definitions_across_repo(shared_cfg: dict) -> list[str]:
+    """A-03: Ensure canonical 10 requirement slot names match across shared-config.json, linq-core.js, and flow_gate.py."""
+    errs: list[str] = []
+    expected_names = [str(s["name"]) for s in (shared_cfg.get("requirementSlots") or [])]
+    if len(expected_names) != 10:
+        return [f"shared-config.json requirementSlots count != 10 ({len(expected_names)})"]
+
+    linq_core_path = ROOT / "tools" / "live-monitor" / "linq-core.js"
+    if linq_core_path.is_file():
+        js_text = linq_core_path.read_text(encoding="utf-8")
+        js_names = re.findall(r'name:\s*"([^"]+)"', js_text.split("CANONICAL_SLOT_SPECS", 1)[-1].split("];", 1)[0])
+        if js_names != expected_names:
+            errs.append(f"linq-core.js CANONICAL_SLOT_SPECS の10枠名称が shared-config.json と不一致です: {js_names} != {expected_names}")
+
+    flow_gate_path = ROOT / "skills" / "dev-flow" / "scripts" / "flow_gate.py"
+    if flow_gate_path.is_file():
+        fg_text = flow_gate_path.read_text(encoding="utf-8")
+        for nm in expected_names:
+            if nm not in fg_text and "shared-config.json" not in fg_text:
+                errs.append(f"flow_gate.py に確定条件10枠の正本名称『{nm}』が見つかりません。")
+
+    return errs
 
 
 def main() -> None:
     parser = argparse.ArgumentParser(description="Build or verify agente-brain.json")
-    parser.add_argument("--check", action="store_true", help="Verify agente-brain.json is up to date")
+    parser.add_argument("--check", action="store_true", help="Verify agente-brain.json and canonical 10-slot sync")
     args = parser.parse_args()
 
     payload = build_payload()
+    slot_errs = verify_slot_definitions_across_repo(payload["sharedConfig"])
+    if slot_errs:
+        for e in slot_errs:
+            print(f"ERROR: {e}")
+        sys.exit(1)
+
     if args.check:
         if not OUT.is_file():
             print(f"ERROR: {OUT} が存在しません。build_brain.py を実行してください。")
             sys.exit(1)
         current = json.loads(OUT.read_text(encoding="utf-8"))
-        actual_body_hash = _compute_canonical_hash(current)
+        actual_body_hash = compute_canonical_brain_hash(current)
         if current.get("sourceHash") != payload["sourceHash"] or actual_body_hash != payload["sourceHash"]:
             print(
-                "ERROR: tools/live-monitor/agente-brain.json の本文またはハッシュが最新の正本ルール・設定と一致していません。"
+                "ERROR: tools/live-monitor/agente-brain.json の本文またはハッシュが最新の正本ルール・教訓・設定と一致していません。"
                 "`python3 tools/live-monitor/build_brain.py` を再実行してください。"
             )
             sys.exit(1)
-        print(f"OK: agente-brain.json は正本ルール・共通設定と本文含め完全一致しています (sha256={payload['sourceHash'][:16]}...)")
+        print(
+            f"OK: agente-brain.json は正本ルール・10枠定義・教訓DB（active {len(payload['activeLessons'])}件）・共通設定と完全一致しています "
+            f"(sha256={payload['sourceHash'][:16]}...)"
+        )
         return
 
     OUT.write_text(json.dumps(payload, ensure_ascii=False, indent=2), encoding="utf-8")
     print(
         f"Built {OUT} ({len(payload['loadedFiles'])} files, core={len(payload['corePrompt'])} chars, "
-        f"{len(payload['skills'])} skills, sha256={payload['sourceHash'][:16]}...)"
+        f"{len(payload['skills'])} skills, activeLessons={len(payload['activeLessons'])}, sha256={payload['sourceHash'][:16]}...)"
     )
 
 

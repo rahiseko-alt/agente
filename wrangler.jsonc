@@ -3,6 +3,7 @@
   "name": "linq",
   "compatibility_date": "2026-12-01",
   "assets": {
-    "directory": "./tools/live-monitor"
+    "directory": "./tools/live-monitor",
+    "not_found_handling": "single-page-application"
   }
 }

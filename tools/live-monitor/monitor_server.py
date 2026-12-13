@@ -1,12 +1,20 @@
 #!/usr/bin/env python3
-"""Live Production Monitor HTTP/SSE server for agente.
+"""Live Production Monitor & Local Studio HTTP/SSE server for agente / LinQ.
 
 Python 3 standard library only. Binds strictly to 127.0.0.1.
 Endpoints:
-  GET  /                  -> serves index.html
-  GET  /api/agent-stream  -> Server-Sent Events (text/event-stream)
-  GET  /api/state         -> current JSON state
-  POST /api/event         -> updates state and broadcasts to all SSE clients
+  GET  /                     -> serves index.html (with X-LinQ-Token meta tag)
+  GET  /about.html           -> serves about.html
+  GET  /linq-*.js            -> serves allowlisted ES Modules (linq-core.js, linq-syntax.js, linq-scene3d.js, linq-app.js)
+  GET  /agente-brain.json    -> serves compiled agente brain JSON
+  GET  /api/agent-stream     -> Server-Sent Events (text/event-stream)
+  GET  /api/state            -> current JSON state
+  GET  /api/backend          -> detected local AI CLI / API backend
+  POST /api/event            -> updates 3D monitor state
+  POST /api/gate-state       -> 2-phase one-time challenge & HMAC-verified gate state endpoint (auth required)
+  POST /api/explore-oss      -> server-side direct GitHub OSS verification endpoint (auth required)
+  POST /api/chat             -> local AI chat / sandboxed CLI turn (auth required)
+  POST /api/cancel           -> terminates active CLI process trees (auth required)
 """
 
 from __future__ import annotations
@@ -30,7 +38,7 @@ import webbrowser
 HOST = "127.0.0.1"
 DEFAULT_PORT = 8787
 KEEPALIVE_SECONDS = 15.0
-MAX_BODY_BYTES = 64 * 1024
+MAX_BODY_BYTES = 128 * 1024
 
 STATE_DEFAULTS: dict[str, dict[str, Any]] = {
     "idle": {"tag": "IDLE", "title": "待機中", "agents": 1},
@@ -42,6 +50,13 @@ STATE_DEFAULTS: dict[str, dict[str, Any]] = {
 
 BASE_DIR = Path(__file__).resolve().parent
 INDEX_FILE = BASE_DIR / "index.html"
+
+ALLOWLISTED_STATIC_JS = {
+    "/linq-core.js": "linq-core.js",
+    "/linq-syntax.js": "linq-syntax.js",
+    "/linq-scene3d.js": "linq-scene3d.js",
+    "/linq-app.js": "linq-app.js",
+}
 
 
 def _utc_now_iso() -> str:
@@ -200,6 +215,7 @@ class MonitorHandler(BaseHTTPRequestHandler):
         self.send_header("X-Frame-Options", "DENY")
         self.send_header("X-Content-Type-Options", "nosniff")
         self.send_header("Referrer-Policy", "no-referrer")
+        self.send_header("Permissions-Policy", "camera=(), microphone=(), geolocation=()")
         if extra_headers:
             for k, v in extra_headers.items():
                 self.send_header(k, v)
@@ -224,6 +240,9 @@ class MonitorHandler(BaseHTTPRequestHandler):
         return host in allowed
 
     def _is_allowed_origin(self) -> bool:
+        sec_fetch_site = (self.headers.get("Sec-Fetch-Site") or "").strip().lower()
+        if sec_fetch_site and sec_fetch_site not in ("same-origin", "none"):
+            return False
         origin = self.headers.get("Origin")
         if not origin:
             return True
@@ -248,6 +267,12 @@ class MonitorHandler(BaseHTTPRequestHandler):
 
         path = self.path.split("?", 1)[0]
 
+        if path == "/favicon.ico":
+            self.send_response(HTTPStatus.NO_CONTENT)
+            self.send_header("Content-Length", "0")
+            self.end_headers()
+            return
+
         if path in ("/", "/index.html"):
             if not INDEX_FILE.is_file():
                 self._send_json(HTTPStatus.NOT_FOUND, {"error": "index.html not found"})
@@ -268,12 +293,12 @@ class MonitorHandler(BaseHTTPRequestHandler):
             self._send_bytes(HTTPStatus.OK, "text/html; charset=utf-8", about_file.read_bytes())
             return
 
-        if path == "/linq-core.js":
-            core_file = BASE_DIR / "linq-core.js"
-            if not core_file.is_file():
-                self._send_json(HTTPStatus.NOT_FOUND, {"error": "linq-core.js not found"})
+        if path in ALLOWLISTED_STATIC_JS:
+            js_file = BASE_DIR / ALLOWLISTED_STATIC_JS[path]
+            if not js_file.is_file():
+                self._send_json(HTTPStatus.NOT_FOUND, {"error": f"{ALLOWLISTED_STATIC_JS[path]} not found"})
                 return
-            self._send_bytes(HTTPStatus.OK, "application/javascript; charset=utf-8", core_file.read_bytes())
+            self._send_bytes(HTTPStatus.OK, "application/javascript; charset=utf-8", js_file.read_bytes())
             return
 
         if path == "/agente-brain.json":
@@ -305,7 +330,8 @@ class MonitorHandler(BaseHTTPRequestHandler):
             return
 
         path = self.path.split("?", 1)[0]
-        if path not in ("/api/event", "/api/chat", "/api/cancel", "/api/gate-state"):
+        protected_paths = ("/api/chat", "/api/cancel", "/api/gate-state", "/api/explore-oss")
+        if path not in ("/api/event", *protected_paths):
             self._send_json(HTTPStatus.NOT_FOUND, {"error": "Not found"})
             return
 
@@ -313,7 +339,7 @@ class MonitorHandler(BaseHTTPRequestHandler):
             self._send_json(HTTPStatus.FORBIDDEN, {"error": "Forbidden origin"})
             return
 
-        if path in ("/api/chat", "/api/cancel", "/api/gate-state"):
+        if path in protected_paths:
             if not self._is_authenticated():
                 self._send_json(HTTPStatus.UNAUTHORIZED, {"error": "Unauthorized: missing or invalid X-LinQ-Token"})
                 return
@@ -352,20 +378,89 @@ class MonitorHandler(BaseHTTPRequestHandler):
             self._send_json(HTTPStatus.BAD_REQUEST, {"error": "JSON body must be an object"})
             return
 
+        if path == "/api/explore-oss":
+            from chat_backend import explore_and_verify_github_oss
+            pid = str(payload.get("project_id") or "").strip()
+            query = str(payload.get("query") or "").strip()
+            spec_hash = str(payload.get("spec_hash") or "").strip()
+            try:
+                spec_ver = int(payload.get("spec_version") or 1)
+            except (TypeError, ValueError, OverflowError):
+                self._send_json(HTTPStatus.BAD_REQUEST, {"error": "spec_version must be an integer"})
+                return
+            res = explore_and_verify_github_oss(pid, query, spec_hash=spec_hash, spec_version=spec_ver)
+            status = HTTPStatus.OK if res.get("ok") else HTTPStatus.BAD_REQUEST
+            self._send_json(status, res)
+            return
+
         if path == "/api/gate-state":
-            from chat_backend import clear_server_project_gate, verify_and_register_project_gate
+            from chat_backend import (
+                clear_server_project_gate,
+                confirm_requirements_approval,
+                confirm_standard_only_exploration,
+                prepare_requirements_approval_challenge,
+                prepare_standard_only_challenge,
+                verify_and_register_project_gate,
+            )
             pid = str(payload.get("project_id") or "").strip()
             if not pid:
                 self._send_json(HTTPStatus.BAD_REQUEST, {"error": "project_id is required"})
                 return
-            if payload.get("action") == "reset":
+            action = str(payload.get("action") or "sync").strip()
+            try:
+                spec_ver = int(payload.get("spec_version") or 1)
+            except (TypeError, ValueError, OverflowError):
+                self._send_json(HTTPStatus.BAD_REQUEST, {"error": "spec_version must be an integer"})
+                return
+
+            if action == "reset":
                 clear_server_project_gate(pid)
                 self._send_json(HTTPStatus.OK, {"ok": True, "project_id": pid, "reset": True})
                 return
+            if action == "prepare_approval":
+                res = prepare_requirements_approval_challenge(
+                    project_id=pid,
+                    requirements_text=str(payload.get("requirements_text") or ""),
+                    spec_version=spec_ver,
+                )
+                self._send_json(HTTPStatus.OK if res.get("ok") else HTTPStatus.BAD_REQUEST, res)
+                return
+            if action == "confirm_approval":
+                res = confirm_requirements_approval(
+                    project_id=pid,
+                    requirements_text=str(payload.get("requirements_text") or ""),
+                    approval_token=str(payload.get("approval_token") or ""),
+                    spec_version=spec_ver,
+                )
+                self._send_json(HTTPStatus.OK if res.get("ok") else HTTPStatus.FORBIDDEN, res)
+                return
+            if action == "prepare_standard_only":
+                res = prepare_standard_only_challenge(
+                    project_id=pid,
+                    spec_hash=str(payload.get("spec_hash") or ""),
+                    spec_version=spec_ver,
+                    reason=str(payload.get("reason") or ""),
+                )
+                self._send_json(HTTPStatus.OK if res.get("ok") else HTTPStatus.BAD_REQUEST, res)
+                return
+            if action == "confirm_standard_only":
+                res = confirm_standard_only_exploration(
+                    project_id=pid,
+                    spec_hash=str(payload.get("spec_hash") or ""),
+                    exploration_token=str(payload.get("exploration_token") or ""),
+                    spec_version=spec_ver,
+                    reason=str(payload.get("reason") or ""),
+                )
+                self._send_json(HTTPStatus.OK if res.get("ok") else HTTPStatus.FORBIDDEN, res)
+                return
+
             res = verify_and_register_project_gate(
                 project_id=pid,
                 requirements_text=str(payload.get("requirements_text") or ""),
                 exploration_evidence=payload.get("exploration_evidence"),
+                spec_version=spec_ver,
+                req_attestation=str(payload.get("req_attestation") or ""),
+                exp_attestation=str(payload.get("exp_attestation") or ""),
             )
             status = HTTPStatus.OK if res.get("ok") else HTTPStatus.BAD_REQUEST
             self._send_json(status, res)

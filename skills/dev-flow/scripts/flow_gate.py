@@ -1,15 +1,51 @@
 """dev-flow ステップ別ゲート検査（ステップ1〜7）。
 
 使い方:
-    python3 skills/dev-flow/scripts/flow_gate.py <記録ファイル> <ステップ番号1-7>
+    python3 skills/dev-flow/scripts/flow_gate.py <記録ファイル> <ステップ番号1-7> [--workspace <実装フォルダ>]
 
-ステップNが完了条件を満たしているかを機械的に検査し、
-1つでも不足があれば終了コード1で止める（読み取り専用）。
+ステップNが完了条件を構造的に満たしているかを機械的に検査し、
+1つでも不足・未確定・意味不整合があれば終了コード1で止める（読み取り専用）。
 """
 
+from __future__ import annotations
+
+import argparse
+import json
+from pathlib import Path
 import re
 import sys
-from pathlib import Path
+
+DEFERRED_OR_UNCERTAIN_RE = re.compile(
+    r"(?:決ま|確定|分か|わか|判明|揃|そろ|固ま|まとま)[りる]次第|次第(?:決定|連絡|共有|確定|相談)?|"
+    r"(?:確認|検討|調整|相談|調査|稟議|見積(?:もり)?|承認|選定|協議|ヒアリング)(?:中|待ち|予定|の上|のうえ|次第|後)|"
+    r"<未記入>|\[未確定\]|(?<!解消・)未確定|\bTODO\b|\bTBD\b|\bN/?A\b|[（(]?未実施[）)]?|実施予定|"
+    r"未定|未聴取|未確認|未設定|保留|後日|のちほど|後ほど|別途|要相談|後で相談|あとで相談|後で決め|あとで決め|追って|これから決め|"
+    r"AI推測|AI推定|一般論で代用|聞き取り省略|分からない|わからない|不明|おまかせ|お任せ|一任(?:します)?|適当(?:に|で)?|"
+    r"何でも(?:よい|いい|可)|どちらでも(?:よい|いい|可)|不問|同上|上記(?:参照|と同じ|の通り)|(?<![ァ-ヶー])仮(?![定名])",
+    re.IGNORECASE,
+)
+
+BARE_META_STATUS_RE = re.compile(
+    r"^(?:確認済(?:み)?|合意済(?:み)?|承認済(?:み)?|聴取済(?:み)?|入力済(?:み)?|設定済(?:み)?|記入済(?:み)?|確定済(?:み)?|"
+    r"完了|済(?:み)?|OK|ＯＫ|Yes|YES|はい|了解|承知(?:しました)?|問題なし|異議なし|特になし|なし|無し|あり|有り|同じ|同様|"
+    r"[-ー―‐_./／\\?？!！*＊・\s]+)$",
+    re.IGNORECASE,
+)
+
+
+def _load_canonical_slots() -> list[tuple[str, re.Pattern[str]]]:
+    cur = Path(__file__).resolve().parent
+    for parent in (cur, *cur.parents):
+        cfg_path = parent / "docs" / "security" / "shared-config.json"
+        if cfg_path.is_file():
+            data = json.loads(cfg_path.read_text(encoding="utf-8"))
+            slots = data.get("requirementSlots") or []
+            if len(slots) == 10:
+                return [(str(s["name"]), re.compile(str(s["anchorRegex"]), re.IGNORECASE)) for s in slots]
+    raise RuntimeError("共通定義（docs/security/shared-config.json の requirementSlots）が見つかりません。")
+
+
+CANONICAL_SLOTS = _load_canonical_slots()
 
 
 def extract_section(text: str, heading_prefix: str) -> str:
@@ -49,17 +85,23 @@ def extract_section(text: str, heading_prefix: str) -> str:
 
 
 def has_unfilled_placeholder(section: str) -> bool:
-    return bool(re.search(r"<未記入>|\bTODO\b|\bTBD\b|[（(]?未実施[）)]?|実施予定|\[未確定\]", section))
+    return bool(re.search(r"<未記入>|\bTODO\b|\bTBD\b|[（(]?未実施[）)]?|実施予定|\[未確定\]|(?:決ま|確定)[りる]次第|後日決定", section))
 
 
 def main() -> None:
-    if len(sys.argv) != 3:
-        print("NG: 使い方: python3 skills/dev-flow/scripts/flow_gate.py <記録ファイル> <ステップ番号1-7>")
+    ap = argparse.ArgumentParser(add_help=False)
+    ap.add_argument("record_file", nargs="?")
+    ap.add_argument("step_num", nargs="?")
+    ap.add_argument("--workspace", dest="workspace_dir", default=None)
+    args, unknown = ap.parse_known_args()
+
+    if unknown or not args.record_file or not args.step_num:
+        print("NG: 使い方: python3 skills/dev-flow/scripts/flow_gate.py <記録ファイル> <ステップ番号1-7> [--workspace <実装フォルダ>]")
         sys.exit(1)
 
-    record_path = Path(sys.argv[1])
+    record_path = Path(args.record_file)
     try:
-        step = int(sys.argv[2])
+        step = int(args.step_num)
     except ValueError:
         print("NG: ステップ番号は 1〜7 の整数で指定してください。")
         sys.exit(1)
@@ -103,7 +145,7 @@ def main() -> None:
             errors.append(f"『## {shown}』セクションがありません。")
             return ""
         if has_unfilled_placeholder(sec):
-            errors.append(f"{label}: 未記入プレースホルダー（<未記入>/TODO/TBD/未実施/実施予定/[未確定]）が残っています。")
+            errors.append(f"{label}: 未記入・先送りプレースホルダー（<未記入>/TODO/TBD/未実施/実施予定/[未確定]/決まり次第/後日決定）が残っています。")
         for term in terms:
             if term not in sec:
                 errors.append(f"{label}: 必須項目『{term}』の記載がありません。")
@@ -114,7 +156,7 @@ def main() -> None:
         vals = [m.group(1).strip() for m in re.finditer(field_pat, sec)]
         return len(vals) == 1 and vals[0] == value
 
-    # ステップ1: グリリング（自律要否＋決定木＋確定条件10枠＋用語定義＋最終合意）
+    # ステップ1: グリリング（自律要否＋決定木＋確定条件10枠構造契約＋用語定義＋最終合意）
     if step >= 1:
         need_skill(1, "grill-with-docs")
         s1 = need_section_terms(
@@ -123,41 +165,47 @@ def main() -> None:
             "ステップ1（グリリング）",
         )
         if s1:
-            required_slots = (
-                "使う人・人数・決裁者",
-                "端末・OS",
-                "既存ツールと乗り換え・連携可否",
-                "AI利用の有無",
-                "導入・権限の制約",
-                "データ・機密と実物見本の有無",
-                "頻度・処理量と正確さ基準",
-                "費用の条件（月額上限・初期目安）",
-                "希望時期・進め方",
-                "安全・禁止事項",
-            )
-            for slot in required_slots:
+            slot_bodies: list[str] = []
+            for slot_name, anchor_re in CANONICAL_SLOTS:
                 m_slot = re.search(
-                    rf"(?m)^\s*-\s*`?{re.escape(slot)}`?\s*[:：]\s*\[([^\]]+)\]\s*(.*)$",
+                    rf"(?m)^\s*-\s*`?{re.escape(slot_name)}`?\s*[:：]\s*\[([^\]]+)\]\s*(.*)$",
                     s1,
                 )
                 if not m_slot:
-                    errors.append(f"ステップ1（グリリング）: 確定条件の枠『{slot}』が記載されていません。")
+                    errors.append(f"ステップ1（グリリング）: 確定条件の枠『{slot_name}』が記載されていません。")
                     continue
                 tag, body = m_slot.group(1).strip(), m_slot.group(2).strip()
                 if tag != "本人確認":
                     errors.append(
-                        f"ステップ1（グリリング）: 確定条件『{slot}』が `[本人確認]` になっていません（全枠が埋まるまで平易な言葉で質問を続けてください。AI推測による穴埋めは禁止）。"
+                        f"ステップ1（グリリング）: 確定条件『{slot_name}』が `[本人確認]` になっていません（AI推測による穴埋めは禁止）。"
                     )
                     continue
-                if len(body) < 3:
-                    errors.append(f"ステップ1（グリリング）: 確定条件『{slot}』の内容が空または短すぎます。")
-                elif re.search(
-                    r"<未記入>|\bTODO\b|\bTBD\b|未確認|未確定|未実施|実施予定|未聴取|確認待ち|AI推測|AI推定|一般論で代用|聞き取り省略|分からない|不明",
-                    body,
-                ):
+                if len(body) < 3 or BARE_META_STATUS_RE.match(body):
                     errors.append(
-                        f"ステップ1（グリリング）: 確定条件『{slot}』の内容に未確定・推測表現が含まれています。"
+                        f"ステップ1（グリリング）: 確定条件『{slot_name}』が空または状態語のみ（確認済み / OK 等）で具体的な確定値になっていません。"
                     )
+                    continue
+                if DEFERRED_OR_UNCERTAIN_RE.search(body):
+                    errors.append(
+                        f"ステップ1（グリリング）: 確定条件『{slot_name}』の内容に未確定・先送り・委任表現が含まれています。"
+                    )
+                    continue
+                if not anchor_re.search(body):
+                    errors.append(
+                        f"ステップ1（グリリング）: 確定条件『{slot_name}』に該当分野の具体的な確定事実（人数/OS/ツール/金額/安全条件等）が含まれていません。"
+                    )
+                    continue
+                slot_bodies.append(body.lower())
+
+            if len(slot_bodies) == 10:
+                counts: dict[str, int] = {}
+                for b in slot_bodies:
+                    counts[b] = counts.get(b, 0) + 1
+                if len(counts) < 7 or max(counts.values()) >= 3:
+                    errors.append(
+                        "ステップ1（グリリング）: 複数の確定条件枠に同一文言が使い回されており、各枠固有の確定条件になっていません。"
+                    )
+
             if not has_field_value(s1, "共通認識の最終合意", "合意済み"):
                 errors.append("ステップ1（グリリング）: 『共通認識の最終合意: 合意済み』の記録がありません。")
 
@@ -219,7 +267,7 @@ def main() -> None:
                         "ステップ2（スパイク・Go/No-Go・MVP要件定義）: 利用環境と導入可否にステップ1の確定条件の本人確認根拠が紐付けられていません。"
                     )
 
-    # ステップ3: 最小設計と採用部品・体制
+    # ステップ3: 最小設計と採用部品・体制（A-04: 教訓DB先行検索必須）
     if step >= 3:
         need_skill(3, "orchestrate")
         s3 = need_section_terms(
@@ -231,6 +279,7 @@ def main() -> None:
                 "採用バージョン",
                 "中間報告と追加確認",
                 "実行時安全設計",
+                "教訓DB先行検索",
                 "実装体制（展開要否・編集境界）",
             ],
             "ステップ3（最小設計と採用部品・体制）",
@@ -241,16 +290,43 @@ def main() -> None:
                 "ステップ3（最小設計と採用部品・体制）: 『中間報告と追加確認: 確認済み』の記録がありません。"
             )
 
-    # ステップ4: MVP実装記録
+    # ステップ4: MVP実装記録（--workspace 指定時は記載ファイルの実在・非空も検証）
     if step >= 4:
-        need_section_terms(
+        s4 = need_section_terms(
             "4.",
             ["変更・作成ファイル一覧", "実物データ動作確認"],
             "ステップ4（MVP実装）",
             display_heading="4. MVP実装記録",
         )
+        if s4 and args.workspace_dir:
+            ws = Path(args.workspace_dir)
+            listed_files = re.findall(r"^\s*[-*]\s*`([^`\n]+)`\s*[:：]", s4, flags=re.M)
+            if not listed_files:
+                errors.append("ステップ4（MVP実装）: 『変更・作成ファイル一覧』に `- `パス`: 説明` 形式の記載がありません。")
+            ws_resolved = ws.resolve()
+            for rel_f in listed_files:
+                rel_s = rel_f.strip()
+                if (
+                    not rel_s
+                    or "\\" in rel_s
+                    or rel_s.startswith("/")
+                    or re.match(r"^[A-Za-z]:", rel_s)
+                    or ".." in Path(rel_s).parts
+                ):
+                    errors.append(f"ステップ4（MVP実装）: 成果物パス『{rel_f}』は不正です（絶対パス・..・バックスラッシュは禁止）。")
+                    continue
+                fp = ws / rel_s
+                try:
+                    inside = fp.resolve().is_relative_to(ws_resolved)
+                except OSError:
+                    inside = False
+                if fp.is_symlink() or not inside:
+                    errors.append(f"ステップ4（MVP実装）: 成果物『{rel_f}』がシンボリックリンクまたは作業フォルダ外を指しています。")
+                    continue
+                if not fp.is_file() or fp.stat().st_size == 0:
+                    errors.append(f"ステップ4（MVP実装）: 記録された成果物ファイル『{rel_f}』が実在しないか空です。")
 
-    # ステップ5: 安全検証・レビュー記録
+    # ステップ5: 安全検証・レビュー記録（A-04: 教訓DB照合・更新確認必須）
     if step >= 5:
         need_skill(5, "code-review")
         s5 = need_section_terms(
@@ -262,6 +338,7 @@ def main() -> None:
                 "コードのみブラインドテスト",
                 "ブラウザのみブラインドテスト",
                 "デバッグ・検証結果",
+                "教訓DB照合・更新確認",
             ],
             "ステップ5（安全検証・レビュー）",
             display_heading="5. 安全検証・レビュー記録",
