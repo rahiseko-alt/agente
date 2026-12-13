@@ -902,6 +902,24 @@ export function checkPythonSyntax(src) {
         return `L${b.line}: 値や名前が演算子なしで並んでいます ('${a.value} ${b.value}')`;
       }
 
+      // 第9回監査 R9-C03: invalid adjacent binary operators (e.g. `return 1 + * 2`, `x = a / / b`)
+      // Allows unary `+`, `-`, `~` after a binary operator (`1 + -2`) and unpacking `*`/`**` after punct/keywords (`f(*a, **k)`).
+      const PY_BIN_PREV_OPS = new Set([
+        "+", "-", "~", "*", "/", "//", "%", "**", "@", "<<", ">>", "&", "|", "^",
+        "==", "!=", "<", ">", "<=", ">=", "=", "+=", "-=", "*=", "/=", "//=", "%=", "**=", "&=", "|=", "^=", ">>=", "<<=", ":=",
+      ]);
+      const PY_NON_UNARY_NEXT_OPS = new Set([
+        "*", "/", "//", "%", "**", "@", "<<", ">>", "&", "|", "^",
+        "==", "!=", "<", ">", "<=", ">=", "=", "+=", "-=", "*=", "/=", "//=", "%=", "**=", "&=", "|=", "^=", ">>=", "<<=", ":=",
+      ]);
+      for (let k = 1; k < st.length; k++) {
+        const a = st[k - 1];
+        const b = st[k];
+        if (a.type === "op" && b.type === "op" && PY_BIN_PREV_OPS.has(a.value) && PY_NON_UNARY_NEXT_OPS.has(b.value)) {
+          return `L${b.line}: 演算子 '${a.value}' の直後に無効な演算子 '${b.value}' が続いています`;
+        }
+      }
+
       // Decorator line `@decorator`
       if (first.depth === 0 && first.type === "op" && first.value === "@") {
         if (st.length < 2) return `L${line}: デコレータ '@' の後に対象がありません`;

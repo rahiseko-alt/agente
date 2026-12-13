@@ -440,7 +440,7 @@ def test_c04_flow_gate_and_delivery_gate() -> None:
 - **共通認識の最終合意**: 合意済み
 """
 
-        for bad_val in ("確認済み", "決まり次第共有します"):
+        for bad_val in ("確認済み", "決まり次第共有します", "無料0円ならよい"):
             bad_slots_md = "\n".join(
                 f"  - `{s['name']}`: [本人確認] {bad_val}" for s in shared["requirementSlots"]
             )
@@ -449,6 +449,12 @@ def test_c04_flow_gate_and_delivery_gate() -> None:
             res = subprocess.run([sys.executable, str(flow_gate), str(bad_flow), "1"], capture_output=True, text=True)
             assert res.returncode != 0, f"flow_gate.py must reject '{bad_val}'"
             assert "確定条件" in (res.stdout + res.stderr)
+        assert cb.is_server_requirement_change_message(
+            "完成品をメールで届ける。",
+            current_stage="build",
+            requirements_locked=True,
+            approved_slots={"deliverable": "ZIPパッケージでローカル保存"},
+        ) is True, "delivery channel change must be detected on server"
 
         # Valid Step 1 record passes flow_gate.py
         valid_lines = VALID_REQ_TEXT.splitlines()

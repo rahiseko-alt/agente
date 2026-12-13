@@ -19,6 +19,9 @@ import {
   validateAndBuildRestoredSession,
   selectRelevantLessons,
   doesApiKeyMatchProvider,
+  sha256Hex,
+  computeFilesDigestSha256,
+  buildStandardZipBytes,
 } from "../linq-core.js";
 import {
   checkJavaScriptSyntax,
@@ -514,6 +517,110 @@ const VALID_10_SLOTS_TEXT = [
   assert.equal(doesApiKeyMatchProvider("custom", dummyAntKey), false);
   assert.equal(doesApiKeyMatchProvider("openai", dummyGglKey), false);
   assert.equal(doesApiKeyMatchProvider("claude", dummyAntKey), true);
+}
+
+// 9. 第9回監査 R9-C01 & R9-C03: conditional slots, delivery channel change, review failure phrases, Python operator adjacency, review-spec binding
+{
+  // R9-C03 (1): conditional slot expressions ("〜ならよい") must be rejected
+  const condSlots = {
+    users: "営業担当3名ならよい",
+    os: "Windows PCならよい",
+    existingTools: "Excel CSVならよい",
+    aiEnv: "ブラウザ版ChatGPTならよい",
+    constraints: "インストール不可ならよい",
+    data: "個人情報なしならよい",
+    volume: "週10件ならよい",
+    budget: "無料0円ならよい",
+    deliverable: "ZIP配布ならよい",
+    safety: "削除は事前確認ならよい",
+  };
+  const condCheck = validateRequirementsCandidate(condSlots, SHARED_CFG.requirementSlots);
+  assert.equal(condCheck.ok, false, "Conditional '〜ならよい' slots must be rejected");
+
+  // R9-C03 (2): delivery channel change ("完成品をメールで届ける") must be detected
+  const baseSlots = {
+    users: "社内担当2名（決裁は本人）",
+    os: "macOS（MacBook Pro）",
+    existingTools: "Googleドライブ",
+    aiEnv: "Claude Code利用中",
+    constraints: "追加インストールなし",
+    data: "個人情報なし・公開資料のみ",
+    volume: "週3本",
+    budget: "月額0円（無料枠のみ）",
+    deliverable: "ZIPパッケージでローカル保存",
+    safety: "元資料には書き込まない・外部送信前に確認",
+  };
+  assert.equal(isRequirementChangeMessage("完成品をメールで届ける。", "build", true, baseSlots), true);
+  assert.equal(isRequirementChangeMessage("成果物をZIPでローカル保存します。", "build", true, baseSlots), false);
+
+  // R9-C03 (3): review verdict must reject "この製品は動きません" and "The application is unusable."
+  const passPillars =
+    "[REVIEW:PASS]\n" +
+    "- 機密・個人情報保護: 違反0件（全ファイルに秘密情報・個人情報の直書きなし）\n" +
+    "- 非破壊・権限安全: 違反0件（元ファイルの変更・勝手な送信なし）\n" +
+    "- ライセンス・版数固定: 違反0件（標準ライブラリのみ使用）\n" +
+    "- 構文・実行整合性: 違反0件（構文エラーなし）\n";
+  assert.equal(evaluateReviewVerdict(passPillars + "補足: この製品は動きません。").passed, false);
+  assert.equal(evaluateReviewVerdict(passPillars + "Note: The application is unusable.").passed, false);
+
+  // R9-C03 (4): Python adjacent binary operators (`return 1 + * 2`) caught while unary/unpacking pass
+  const pyBadOp = runMechanicalStaticChecks(new Map([["bad_op.py", "def f():\n    return 1 + * 2\n"]]), SHARED_CFG.secrets);
+  assert.ok(pyBadOp.length > 0, "return 1 + * 2 must be flagged");
+  const pyGoodOp = runMechanicalStaticChecks(
+    new Map([["good_op.py", "def f(*args, **kwargs):\n    return 1 + -2\n"]]),
+    SHARED_CFG.secrets,
+  );
+  assert.equal(pyGoodOp.length, 0, `valid unary/unpacking Python must pass, got: ${pyGoodOp.join("; ")}`);
+
+  // R9-C01: restored session with mismatched reviewedSpecHash or reviewedSpecVersion must invalidate reviewPassed
+  const r9ReqHash = await sha256Hex(VALID_10_SLOTS_TEXT);
+  const r9Files = [["README.md", "# Test\n"], ["app.py", "x = 1\n"]];
+  const r9Map = new Map(r9Files);
+  const r9Digest = await computeFilesDigestSha256(r9Map);
+  const r9ZipSha = await sha256Hex(
+    buildStandardZipBytes([...r9Map.entries()].sort(([a], [b]) => (a < b ? -1 : 1)).map(([path, content]) => ({ path, content }))),
+  );
+  const makeBackup = (revSpecHash, revSpecVer) => ({
+    v: 4,
+    stage: "done",
+    parts: { oss: [], skill: [], lib: [], mcp: [] },
+    flowState: {
+      projectId: "proj-r9-spec-bind",
+      specVersion: 2,
+      approvedSpecVersion: 2,
+      requirementsLocked: true,
+      requirementsApprovedAt: new Date().toISOString(),
+      requirementsText: VALID_10_SLOTS_TEXT,
+      requirementsHash: r9ReqHash,
+      explorationEvidence: {
+        verified: true,
+        mode: "standard_only_confirmed",
+        reason: "既存標準機能のみ採用（外部OSS追加なし）",
+        specHash: r9ReqHash,
+        specVersion: 2,
+        verifiedAt: new Date().toISOString(),
+      },
+      reviewPassed: true,
+      reviewedDigest: r9Digest,
+      reviewedZipSha256: r9ZipSha,
+      reviewedSpecHash: revSpecHash,
+      reviewedSpecVersion: revSpecVer,
+      lastReviewStatus: "pass",
+    },
+    filesCount: 2,
+    files: r9Files,
+    chatHistory: [{ role: "user", text: "test" }],
+  });
+  const staleSpecRev = await validateAndBuildRestoredSession(makeBackup("0".repeat(64), 1), {
+    customSlotSpecs: SHARED_CFG.requirementSlots,
+  });
+  assert.equal(staleSpecRev.ok, true);
+  assert.equal(staleSpecRev.state.flowState.reviewPassed, false, "Stale reviewedSpecHash/Version must invalidate reviewPassed");
+  const matchedSpecRev = await validateAndBuildRestoredSession(makeBackup(r9ReqHash, 2), {
+    customSlotSpecs: SHARED_CFG.requirementSlots,
+  });
+  assert.equal(matchedSpecRev.ok, true);
+  assert.equal(matchedSpecRev.state.flowState.reviewPassed, true, "Matching reviewedSpecHash/Version must preserve reviewPassed");
 }
 
 console.log("OK: structural_audit_suite.mjs 全構造検証・異常系テスト合格");

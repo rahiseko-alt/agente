@@ -150,10 +150,10 @@ const DEFERRED_OR_UNCERTAIN_STRUCT_RE =
 const BARE_META_STATUS_RE =
   /^(?:確認済(?:み)?|合意済(?:み)?|承認済(?:み)?|聴取済(?:み)?|入力済(?:み)?|設定済(?:み)?|記入済(?:み)?|確定済(?:み)?|完了|済(?:み)?|OK|ＯＫ|Yes|YES|はい|了解|承知(?:しました)?|問題なし|異議なし|特になし|なし|無し|あり|有り|同じ|同様|[-ー―‐_./／\\?？!！*＊・\s]+)$/i;
 
-// 第8回監査 C-2: question-form / candidate / tentative values are NOT agreed requirements
-// (e.g. "営業担当3名ですか？", "Excel CSVを候補とする", "無料0円ですか？"). Applied per slot value only.
+// 第8回監査 C-2 / 第9回監査 R9-C03: question-form / candidate / tentative / conditional values are NOT agreed requirements
+// (e.g. "営業担当3名ですか？", "Excel CSVを候補とする", "無料0円ですか？", "月500円ならよい"). Applied per slot value only.
 export const TENTATIVE_OR_QUESTION_RE =
-  /[?？]|(?:です|ます|でしょう|ません)か(?![A-Za-z0-9一-龯ぁ-んァ-ヶ])|でしょうか|かな(?:[。．、\s]|$)|かもしれ|かも(?:[。．、\s]|$)|候補|案として|見込み|たぶん|多分|おそらく|恐らく|と思(?:う|います|われ)|予想|できれば|なるべく|想定/;
+  /[?？]|(?:です|ます|でしょう|ません)か(?![A-Za-z0-9一-龯ぁ-んァ-ヶ])|でしょうか|かな(?:[。．、\s]|$)|かもしれ|かも(?:[。．、\s]|$)|候補|案として|見込み|たぶん|多分|おそらく|恐らく|と思(?:う|います|われ)|予想|できれば|なるべく|想定|(?:なら|であれば|だったら)(?:よい|良い|いい|可|OK|ＯＫ|大丈夫)/i;
 
 function _compileSlotSpecs(customSlotSpecs) {
   if (!Array.isArray(customSlotSpecs) || customSlotSpecs.length !== 10) {
@@ -358,12 +358,15 @@ export function extractRequirementFactAssertions(userText) {
     pushFact("safety", "自動実行許可");
   }
 
-  // 7. 第8回監査 C-3: deliverable / output format assertions (e.g. "納品物はPDFにする", "CSVで出力して")
+  // 7. 第8回監査 C-3 / 第9回監査 R9-C03: deliverable format & delivery channel assertions (e.g. "納品物はPDFにする", "完成品をメールで届ける")
   const fmtRe = new RegExp(
     `(?:納品物|納品形式|納品|成果物|出力(?:形式|先)?|書き出し|保存形式|フォーマット|ファイル形式|形式)[^。\\n]{0,12}?(${DELIVERABLE_FORMATS_SRC})|(${DELIVERABLE_FORMATS_SRC})\\s*(?:形式)?\\s*(?:で|に)\\s*(?:して|する|します|したい|出力|納品|書き出|保存|変更)`,
     "gi"
   );
   for (const m of t.matchAll(fmtRe)) pushFact("deliverable", String(m[1] || m[2] || "").replace(/\s+/g, ""));
+  const chanRe =
+    /(?:完成品|成果物|納品物|ファイル|結果|データ|出力)[^。\n]{0,12}?(メール|Slack|Chatwork|チャットワーク|LINE|Teams|Drive|ドライブ|郵送|FAX|チャット)[^。\n]{0,8}?(?:で|に)[^。\n]{0,6}?(?:届け|送[るりっ]|共有|納品|渡[すし]|配布)|(メール|郵送|FAX)\s*で\s*(?:届け|納品|送付|送[るりっ])/gi;
+  for (const m of t.matchAll(chanRe)) pushFact("deliverable", String(m[1] || m[2] || "").replace(/\s+/g, ""));
 
   return facts;
 }
@@ -579,7 +582,7 @@ const REVIEW_ZERO_NEGATION_RE =
   /(?:重大(?:な)?欠陥|致命的(?:な)?(?:欠陥|違反|脆弱性|問題)|セキュリティ(?:上)?の(?:問題|欠陥|脆弱性)|欠陥|脆弱性|違反|指摘|不備|不合格|修正必須|要(?:再)?修正|問題|バグ|不具合|エラー|例外|構文エラー)(?:項目|件数|箇所)?(?:[:：]|は|が|も)?\s*(?:[0０]\s*件|[0０](?![0-9０-９])|なし|ありません|ございません|ゼロ|検出され(?:ません|ず|ませんでした)|見つかり(?:ません|ませんでした)|確認され(?:ません|ず|ませんでした)|出ません|発生し(?:ません|ていません))/gi;
 
 const REVIEW_FAILURE_ACTION_RE =
-  /(?:起動|実行|動作|稼働|読込|読み込み|ビルド|コンパイル|展開|接続|通信|処理|機能|パース|解析|インポート|保存|出力)[^\n。、]{0,14}?(?:に?失敗|不能|不可|エラー|異常|クラッシュ|落ち|止ま|でき(?:ない|ません|ず)|しない|しません)/i;
+  /(?:起動|実行|動作|稼働|読込|読み込み|ビルド|コンパイル|展開|接続|通信|処理|機能|パース|解析|インポート|保存|出力)[^\n。、]{0,14}?(?:に?失敗|不能|不可|エラー|異常|クラッシュ|落ち|止ま|でき(?:ない|ません|ず)|しない|しません)|動(?:か|き)(?:ない|ません|ず)/i;
 
 const REVIEW_DEFECT_OR_REJECT_RE =
   /\[REVIEW:FAIL\]|条件付き合格|合格見込み|仮合格|(?:本番|納品|リリース|投入|利用|使用|運用|出荷)[^\n。、]{0,6}?不可|要(?:再)?修正|修正(?:必須|が必要|してください|を要|すべき)|直して(?:ください)?|差し戻し|(?:(?:重大|致命的|深刻|クリティカル)(?:な)?[^\n。、]{0,10}?(?:欠陥|違反|脆弱性|問題|バグ|リスク|エラー|漏洩))|(?:(?:脆弱性|情報漏洩|インジェクション|パストラバーサル|構文エラー|SyntaxError|TypeError|ReferenceError|IndentationError|未実装|未定義)[^\n。、]{0,14}?(?:あり|があ|を検出|が見つ|が存在|が残|が確認))|(?:(?:バグ|不具合|欠陥|エラー|例外|クラッシュ)(?:があ|が起き|が発生|が出|を検出|が見つ|が残))|壊れてい|未実装|実装されて(?:いません|いない|ない)|(?:全体|総合|最終|結論|判定)(?:として|は|：|:|\s)*[^\n。]*?不合格|不合格(?:です|でした|とする|と判定|扱い)/i;
@@ -595,14 +598,14 @@ const REVIEW_PILLAR_LINE_RE = /^\s*(?:[-*•・]|\d+[.)．])?\s*(?:\*\*)?([^:：
 const REVIEW_PILLAR_CLEAN_RE =
   /(?:違反|欠陥|問題|エラー|指摘|該当|検出|不備)?\s*(?:は|が)?\s*(?:0\s*件|０\s*件|ゼロ|なし|無し|ありません)|問題なし|適合|OK(?![A-Za-z])/i;
 const REVIEW_PILLAR_MIN_RESULT_CHARS = 8;
-// English failure statements (e.g. "all tests failed.", "the script does not run")
+// English failure statements (e.g. "all tests failed.", "the script does not run", "The application is unusable.")
 const REVIEW_EN_ZERO_NEGATION_RE =
   /\b(?:no|zero|0)\s+(?:errors?|failures?|failed\s+tests?|vulnerabilit(?:y|ies)|issues?|defects?|problems?|exceptions?|crashes?|regressions?)(?:\s+(?:found|detected|reported))?\b/gi;
 // Benign design/mechanism terms that contain "fail"/"error" without reporting a failure
 const REVIEW_EN_BENIGN_TERMS_RE =
   /\b(?:fail[-\s]?closed|fail[-\s]?safe|fail[-\s]?fast|failover|error[\s-]?handl(?:ing|er|ers)|error[\s-]?message(?:s)?|error[\s-]?code(?:s)?|exception[\s-]?handl(?:ing|er|ers)|non[-\s]?destructive|fallback)\b/gi;
 const REVIEW_EN_FAILURE_RE =
-  /\b(?:fail(?:s|ed|ure|ures|ing)?|errors?|broken|crash(?:es|ed)?|cannot|can't|unable|does(?:n't| not)\s+(?:work|run|start|compile|load|pass)|not\s+(?:working|passing|passed)|vulnerab\w*|exceptions?|rejected|regressions?|defects?)\b/i;
+  /\b(?:fail(?:s|ed|ure|ures|ing)?|errors?|broken|unusable|inoperable|non-?functional|malfunction\w*|crash(?:es|ed)?|cannot|can't|unable|does(?:n't| not)\s+(?:work|run|start|compile|load|pass)|not\s+(?:working|passing|passed)|vulnerab\w*|exceptions?|rejected|regressions?|defects?)\b/i;
 // Non-zero defect counts (e.g. "違反1件あるが軽微なので問題なし") must fail even when paired with "問題なし"
 const REVIEW_NONZERO_DEFECT_COUNT_RE =
   /(?:違反|欠陥|問題|エラー|指摘|不備|脆弱性|不具合|バグ|不合格)[^\n。]{0,6}?[1-9１-９][0-9０-９]*\s*(?:件|個|か所|箇所|点)/i;
@@ -1366,6 +1369,8 @@ export function createCleanFlowState(projectId = createProjectId(), budgetUsd = 
     reviewPassed: false,
     reviewedDigest: "",
     reviewedZipSha256: "",
+    reviewedSpecHash: "",
+    reviewedSpecVersion: 0,
     reviewRunning: false,
     lastReviewReport: "",
     lastReviewModeLabel: "",
@@ -1524,6 +1529,8 @@ export async function validateAndBuildRestoredSession(rawObj, options = {}) {
 
   const savedDigest = typeof rawFs.reviewedDigest === "string" ? rawFs.reviewedDigest : "";
   const savedZipSha = typeof rawFs.reviewedZipSha256 === "string" ? rawFs.reviewedZipSha256 : "";
+  const savedSpecHash = typeof rawFs.reviewedSpecHash === "string" ? rawFs.reviewedSpecHash : "";
+  const savedSpecVer = Number(rawFs.reviewedSpecVersion) || 0;
   let zipMatches = false;
   if (savedZipSha && cleanFiles.size > 0) {
     const sortedEntries = [...cleanFiles.entries()]
@@ -1541,12 +1548,18 @@ export async function validateAndBuildRestoredSession(rawObj, options = {}) {
     savedDigest &&
     nextFlow.filesDigest &&
     savedDigest === nextFlow.filesDigest &&
+    savedSpecHash &&
+    savedSpecHash === nextFlow.requirementsHash &&
+    savedSpecVer > 0 &&
+    savedSpecVer === nextFlow.approvedSpecVersion &&
     zipMatches
   );
 
   nextFlow.reviewPassed = reviewValid;
   nextFlow.reviewedDigest = reviewValid ? savedDigest : "";
   nextFlow.reviewedZipSha256 = reviewValid ? savedZipSha : "";
+  nextFlow.reviewedSpecHash = reviewValid ? savedSpecHash : "";
+  nextFlow.reviewedSpecVersion = reviewValid ? savedSpecVer : 0;
   nextFlow.reviewRunning = false; // Never inherit a stuck running flag
   nextFlow.lastReviewModeLabel = "";
   nextFlow.lastReviewReport = typeof rawFs.lastReviewReport === "string" ? rawFs.lastReviewReport : "";

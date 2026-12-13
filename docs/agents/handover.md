@@ -8,6 +8,24 @@
 
 ---
 
+## 2026-12-13 第9回・改修確認監査の残存指摘6件（R9-B01〜D01）全改修・v1.2.0独立採点とgate.py段階1〜4合格
+
+- **決めたこと**:
+  - 第9回・改修確認監査（対象コミット `e3ab3c2` / `86b076c` / `fd26c0b`）の残存指摘6件（High 3件・Medium 3件）をすべて改修し、独立コードレビュー **判定：合格（違反0件）** を取得した。
+    - **R9-B01（`chat_backend.py`）**: 作業フォルダ自体が削除・ファイル/リンク置換された場合に `enforce_workspace_file_policy` / `_restore_workspace_snapshot` が見落とさず違反検知→再作成→5MB超退避データ含む全ファイル復元を行うよう修正し、`workspace_rollback_suite.py` へ回帰テストを追加。
+    - **R9-B02（`linq-app.js`）**: バックアップ・セッション復元時に `syncServerProjectGate("sync", ...)` の戻り値（`requirements_verified` / `exploration_verified`）を UI 側 `flowState` へ反映し、失効済み承認証明で画面とサーバーが不整合にならないよう Fail-Closed 同期を実装。
+    - **R9-C01（`linq-core.js` / `linq-app.js`）**: `reviewedSpecHash`・`reviewedSpecVersion` を追加し、レビュー開始・終了・保存・復元・ZIP出力のすべての経路で承認済み仕様との一致を強制。
+    - **R9-C03（`linq-core.js` / `chat_backend.py` / `flow_gate.py` / `linq-syntax.js`）**: 3ファイルの `TENTATIVE_OR_QUESTION_RE` に条件付き表現（`〜ならよい` 等）拒否を同期、配送手段変更（`完成品をメールで届ける` 等）検出、レビュー不合格文言（`動きません` / `unusable` 等）拒否、Python 演算子隣接（`return 1 + * 2` 等）検出を追加。
+    - **R9-D01（`stock/video-editing-assist-agent/tools/srt_tool.py`・`srt_tool_selftest.py`）**: 連番順入れ替わりおよび文字バイグラム類似度による字幕本文入れ替わり検知（`restore` は作成前中止、`check` は不合格）を追加し、自己テストを 12→14 項目へ拡充。`video-editing-assist-agent` へ同期し、`v1.2.0` フル ZIP / 差分 ZIP を再生成・機械検証。
+    - **R9-C02（`video-editing-assist-build-records`）**: 独立審査サブエージェントによるブラインド A/B 採点（3/3 合格・各 6/6・即不合格 0 件）と `v1.2.0` `srt_tool.py check` によるケース1・2の機械照合を実施し、`evals/results.json`（製品ダイジェスト・各ファイル SHA-256 紐付け済み）・`evals/summary.md`・`progress.md`・`spec.md` を `v1.2.0` へ更新、`gate.py` 段階 1〜4 すべて合格を確認（未実施の段階5 `acceptance.md` は改ざんせずそのまま保持）。
+- **次にやること**（次回最初に開くスキル：案件進行時は `dev-flow`、教訓整理時は `lessons-db`）:
+  1. Cloudflare Workers 本番環境（`https://linq.rahiseko.workers.dev/`）での実 API キー・実 Google Drive 許可フォルダ・未認証遮断（`E-06`）の疎通確認。
+  2. 外部監査向けの公開要否を踏まえ、リポジトリ本体への `LICENSE` 追加要否を恒平さんが判断する。
+- **未解決の問題**（※2026-12-13 時点の記録。次回はブランチ・PR・状態を必ず再確認すること）:
+  - 実 LLM による複数モデル比較評価、本番サーバーに対する侵入試験、Cloudflare Workers 本番認証環境の実疎通は未確認。
+  - `video-editing-assist-agent` v1.2.0 の Premiere Pro 実読み込み・Google ドライブ実機接続（段階5 `acceptance.md`）はこの環境に実機がないため未確認。
+  - リポジトリ本体の `LICENSE` ファイルは未設定（所有者判断待ち）。
+
 ## 2026-12-13 第8回・対象別総合監査の残存欠陥10件全改修・独立レビュー合格とenforce_admins有効化
 
 - **決めたこと**:
@@ -43,17 +61,3 @@
   - `enforce_admins` は `false` のままで、今回のプッシュも必須チェックを管理者権限で迂回した（その後 CI は成功）。
   - 動画編集案件の Google 公式リモート Drive MCP 個人アカウント動作は引き続き未確認。
   - プレビュー用スクリーンショットは最後のロジックのみの修正より前に撮影したもの。
-
-## 2026-12-08 第3回再レビュー・第4回＆第6回総合監査全件改修と追加バッドシナリオ30本（BS-11〜BS-40）全合格
-
-- **決めたこと**:
-  - 3回の監査サイクル（第3回再レビュー `N1〜N6`/`M6`、第4回総合監査 `R4-01〜R4-10`/`R4-A01〜R4-A08`、第6回対象別監査 `B-01/B-02/B-05`/`C-01〜C-03`/`E-02`/`A-01/A-04`）の全指摘を3コミット（`a054bb6`・`b3ca212`・`130fd42`）で段階的に改修し、各回で独立サブエージェントによる敵対的ブラインドテスト10本ずつ（計30本 `BS-11〜BS-40` 全合格）・独立コードレビュー（全回 `合格（違反0件）`）・GitHub Actions Guardrails **15 / 15 合格**（最新 Run `48200257887`）を確認した。
-  - 主な改修内容：秘密情報パターンの境界条件化・大容量ZIPテキストのストリーム検査・PII（メール/電話/顧客名・住所）外部送信遮断、工程ゲート終了分岐（`撤退`/`既存ツール採用`/`MVP完了`）の後続遮断、`gate.py` の `results.json`＋OS非依存 `product_digest`（SHA-256）必須化、ローカルCLIのサーバー側ゲート検証（`/api/gate-state`）・案件別ワークスペース隔離・読み取り専用フラグ・プロセスツリー停止、`agente-brain.json` 本体ハッシュ同期検査、LinQ の10枠構造化検証（第9枠統一・`後日決定` 排除）・仕様変更検知・OSS採用審査・承認要件の構築AI常時注入・事前見積もり＆実 `usage` 予算制御・リクエスト単位非同期競合防止・JSONバックアップ保存/復元UI、および教訓DBロックのPID生存確認。
-- **次にやること**（次回最初に開くスキル：案件進行時は `dev-flow`、本番デプロイ確認または教訓整理時は `lessons-db`）:
-  1. Cloudflare Workers 本番環境（`https://linq.rahiseko.workers.dev/`）へ最新コミット（`130fd42`）の静的アセットを再デプロイし、実 API キー・実 Google Drive 許可フォルダ・未認証遮断（`E-06`）の本番疎通を確認する。
-  2. 動画編集案件の制作記録（`video-editing-assist-build-records`）について、独立再調査追記・新 `gate.py`（`results.json`＋`product_digest`）通過・実機 MacBook Pro 受入確認を進める。
-  3. 必要に応じて `docs/lessons/` の棚卸し（`L-003` 卒業等）や、`index.html` のさらなるモジュール分割（`E-03`）を検討する。
-- **未解決の問題**（※2026-12-08 時点の記録。次回はブランチ・PR・状態を必ず再確認すること）:
-  - Cloudflare Workers 本番 URL（`https://linq.rahiseko.workers.dev/`）への最新コミット（`4045775`〜`130fd42`）の再デプロイおよび実 API キー・実 Drive・未認証アクセス拒否（`E-06`）の実環境検証は未実施。
-  - `main` ブランチ保護の `enforce_admins` は単独運用の便宜上 `false` のまま（`E-01`）。また `actions/checkout` の Node 20 廃止予定警告（動作影響なし）が残存。
-  - 動画編集案件の Google 公式リモート Drive MCP 個人アカウント動作および過去コミット機密確認は引き続き未実施。

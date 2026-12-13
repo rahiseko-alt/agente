@@ -138,6 +138,72 @@ def compare(orig: ParsedSrt, new: ParsedSrt, new_label: str = "整形後") -> li
     return problems
 
 
+_NORM_STRIP_RE = re.compile(r"[\s、。,.!?！？「」『』（）()［］\[\]・\-ー~〜]+")
+_SWAP_WINDOW = 20
+
+
+def _norm_cue_text(cue: Cue) -> str:
+    return _NORM_STRIP_RE.sub("", "".join(cue.text)).lower()
+
+
+def _char_bigrams(s: str) -> set[str]:
+    if not s:
+        return set()
+    if len(s) == 1:
+        return {s}
+    return {s[i : i + 2] for i in range(len(s) - 1)}
+
+
+def _text_similarity(a: str, b: str) -> float:
+    if not a or not b:
+        return 0.0
+    ga = _char_bigrams(a)
+    gb = _char_bigrams(b)
+    if not ga or not gb:
+        return 0.0
+    return len(ga & gb) / len(ga | gb)
+
+
+def _detect_order_swaps(orig_cues: list[Cue], new_cues: list[Cue]) -> list[str]:
+    """R9-D01: Detect index permutation or cue-body order swaps between original and AI-edited SRT."""
+    issues: list[str] = []
+    if len(orig_cues) != len(new_cues):
+        return issues
+    orig_indices = [c.index for c in orig_cues]
+    new_indices = [c.index for c in new_cues]
+    if orig_indices != new_indices and sorted(orig_indices) == sorted(new_indices):
+        issues.append(
+            "連番の並び順が元ファイルと入れ替わっています（本文と時間の対応がずれている可能性があります）。【要確認】"
+        )
+        return issues
+
+    n = len(orig_cues)
+    orig_norms = [_norm_cue_text(c) for c in orig_cues]
+    new_norms = [_norm_cue_text(c) for c in new_cues]
+    diag_sims = [_text_similarity(orig_norms[i], new_norms[i]) for i in range(n)]
+
+    reported: set[tuple[int, int]] = set()
+    for i in range(n):
+        if len(orig_norms[i]) < 3 or diag_sims[i] >= 0.15:
+            continue
+        lo = max(0, i - _SWAP_WINDOW)
+        hi = min(n, i + _SWAP_WINDOW + 1)
+        for j in range(lo, hi):
+            if j == i or len(orig_norms[j]) < 3 or diag_sims[j] >= 0.15:
+                continue
+            if _text_similarity(orig_norms[i], new_norms[j]) >= 0.45:
+                pair = (min(i, j), max(i, j))
+                if pair not in reported:
+                    reported.add(pair)
+                    issues.append(
+                        f"{i + 1}件目と{j + 1}件目の字幕本文が入れ替わっている可能性があります（元「{orig_norms[i][:16]}」→ {j + 1}件目に一致）。【要確認】"
+                    )
+                    if len(issues) >= MAX_REPORT:
+                        return issues
+                break
+    return issues
+
+
 def cmd_check(args: argparse.Namespace) -> int:
     if args.max_chars < 0 or args.max_lines < 0:
         print("【エラー】--max-chars と --max-lines は 0 以上の整数で指定してください。")
@@ -147,8 +213,9 @@ def cmd_check(args: argparse.Namespace) -> int:
     if orig is None or new is None:
         return 2
     problems = compare(orig, new)
+    swap_issues = _detect_order_swaps(orig.cues, new.cues) if not problems else []
     notes: list[str] = []
-    if not problems:
+    if not problems and not swap_issues:
         expected = [str(k) for k in range(1, len(orig.cues) + 1)]
         if [c.index for c in orig.cues] != expected:
             notes.append("元ファイルの連番が 1 から順番になっていません（元のまま維持しています）。【要確認】")
@@ -161,13 +228,14 @@ def cmd_check(args: argparse.Namespace) -> int:
                 for t in c.text:
                     if len(t) > args.max_chars:
                         notes.append(f"{k}件目: 「{t[:24]}…」が {len(t)} 文字です（目安 {args.max_chars} 文字以内）。【要確認】")
-    if problems:
-        print("【不合格】連番・タイムコード・形式の照合で違いが見つかりました。整形後のファイルは使わないでください。")
-        for p in problems:
+    if problems or swap_issues:
+        print("【不合格】連番・タイムコード・形式または字幕順の照合で違いが見つかりました。整形後のファイルは使わないでください。")
+        for p in problems + swap_issues:
             print(f"  - {p}")
-        print("  → 次の一手: python3 tools/srt_tool.py restore 元.srt 整形後.srt 新しい出力名.srt で作り直せる場合があります。")
+        if problems and not swap_issues:
+            print("  → 次の一手: python3 tools/srt_tool.py restore 元.srt 整形後.srt 新しい出力名.srt で作り直せる場合があります。")
         return 1
-    print(f"【合格】{len(orig.cues)} 件すべてで、連番とタイムコードが元ファイルと1文字も変わっていません（UTF-8・BOM なし）。")
+    print(f"【合格】{len(orig.cues)} 件すべてで、連番とタイムコードが元ファイルと1文字も変わっていません（UTF-8・BOM なし・本文順の明らかな入れ替わりなし）。")
     for nline in notes[:MAX_REPORT]:
         print(f"  - {nline}")
     if len(notes) > MAX_REPORT:
@@ -206,6 +274,15 @@ def cmd_restore(args: argparse.Namespace) -> int:
             "どの本文がどの時間に当たるか機械では決められません。AI に件数を変えずに作り直してもらってください。【要確認】"
         )
         return 1
+    swap_issues = _detect_order_swaps(orig.cues, new.cues)
+    if swap_issues:
+        for sw in swap_issues:
+            print(f"  - {sw}")
+        print(
+            "【中止】字幕の順番が入れ替わっている可能性があるため、誤った時間に本文を割り当てないよう自動で作り直しません。"
+            "AI に順番を変えずに作り直してもらうか、人の目で確認してください。【要確認】"
+        )
+        return 1
     nl = "\r\n" if orig.crlf else "\n"
     blocks = []
     for a, b in zip(orig.cues, new.cues):
@@ -239,7 +316,7 @@ def cmd_restore(args: argparse.Namespace) -> int:
         for p in rechecked:
             print(f"  - {p}")
         return 1
-    print(f"【合格】作成後の再照合でも {len(orig.cues)} 件すべて一致しました。")
+    print(f"【合格】作成後の再照合でも {len(orig.cues)} 件すべて一致しました（※最終的な字幕本文の意味・対応関係は人の目で確認してください）。")
     return 0
 
 

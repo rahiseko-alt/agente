@@ -110,7 +110,33 @@ def main() -> int:
         code, out = run(["restore", str(orig), str(shifted), str(dangling)])
         assert code == 2 and dangling.is_symlink() and not (d / "missing-target.srt").exists(), out
 
-    print("OK: srt_tool.py 自己テスト合格（12項目）")
+        # 13. R9-D01: AI が連番の順番を入れ替えた（2→1→3）→ restore は中止し、出力ファイルを作らない
+        swapped_idx = d / "swapped_idx.srt"
+        swapped_idx.write_text(
+            "2\n00:00:03,600 --> 00:00:06,000\n株式会社サンプルの山田です\n\n"
+            "1\n00:00:01,000 --> 00:00:03,500\n本日はよろしくお願いします\n\n"
+            "3\n00:00:06,100 --> 00:00:09,999\n新商品についてお話しします\n",
+            encoding="utf-8",
+        )
+        out_sw1 = d / "out_sw1.srt"
+        code, out = run(["restore", str(orig), str(swapped_idx), str(out_sw1)])
+        assert code == 1 and "要確認" in out and not out_sw1.exists(), out
+
+        # 14. R9-D01: 連番・タイムコードは元のまま字幕本文だけ1件目と2件目を入れ替えた → restore も check も不合格
+        swapped_body = d / "swapped_body.srt"
+        swapped_body.write_text(
+            "1\n00:00:01,000 --> 00:00:03,500\n株式会社サンプルの山田です\n\n"
+            "2\n00:00:03,600 --> 00:00:06,000\n本日はよろしくお願いします\n\n"
+            "3\n00:00:06,100 --> 00:00:09,999\n新商品についてお話しします\n",
+            encoding="utf-8",
+        )
+        out_sw2 = d / "out_sw2.srt"
+        code, out = run(["restore", str(orig), str(swapped_body), str(out_sw2)])
+        assert code == 1 and "入れ替わっている可能性" in out and not out_sw2.exists(), out
+        code, out = run(["check", str(orig), str(swapped_body)])
+        assert code == 1 and "入れ替わっている可能性" in out, out
+
+    print("OK: srt_tool.py 自己テスト合格（14項目）")
     return 0
 
 

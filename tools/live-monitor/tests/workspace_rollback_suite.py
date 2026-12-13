@@ -8,6 +8,7 @@
 
 from __future__ import annotations
 
+import shutil
 import sys
 import tempfile
 from pathlib import Path
@@ -159,7 +160,39 @@ def main() -> int:
                 assert not any("復元失敗" in v for v in v_root), v_root
                 assert not (ws_root_test / "evil2.txt").exists(), f"evil2.txt remained after root chmod {root_mode:o}"
 
-    print("OK: workspace_rollback_suite.py ワークスペース巻き戻し安全性（外部実体非削除・大容量既存保持）合格")
+        # 第9回監査 R9-B01: deleting or replacing the workspace root itself must recreate ws_dir and restore ALL files (including >5MB)
+        ws_gone = root / "ws-gone"
+        ws_gone.mkdir()
+        small_gone = ws_gone / "keep.txt"
+        small_gone.write_text("original-keep", encoding="utf-8")
+        big_gone = ws_gone / "big-keep.bin"
+        big_gone_bytes = b"R9B01" * (1100 * 1024)  # >5MB
+        big_gone.write_bytes(big_gone_bytes)
+        before_gone = cb._snapshot_workspace(ws_gone)
+        shutil.rmtree(ws_gone)
+        assert not ws_gone.exists()
+        v_gone = cb.enforce_workspace_file_policy(ws_gone, before_gone, can_write=True)
+        before_gone.discard()
+        assert any("作業フォルダ自体" in v for v in v_gone), v_gone
+        assert not any("復元失敗" in v for v in v_gone), v_gone
+        assert ws_gone.is_dir(), "workspace root must be recreated"
+        assert small_gone.read_text(encoding="utf-8") == "original-keep"
+        assert big_gone.read_bytes() == big_gone_bytes
+
+        # Replacing workspace root with a regular file must also be detected and restored
+        ws_repl = root / "ws-replaced"
+        ws_repl.mkdir()
+        (ws_repl / "doc.txt").write_text("must-survive", encoding="utf-8")
+        before_repl = cb._snapshot_workspace(ws_repl)
+        shutil.rmtree(ws_repl)
+        ws_repl.write_text("not-a-dir", encoding="utf-8")
+        v_repl = cb.enforce_workspace_file_policy(ws_repl, before_repl, can_write=False)
+        before_repl.discard()
+        assert any("作業フォルダ自体" in v for v in v_repl), v_repl
+        assert not any("復元失敗" in v for v in v_repl), v_repl
+        assert ws_repl.is_dir() and (ws_repl / "doc.txt").read_text(encoding="utf-8") == "must-survive"
+
+    print("OK: workspace_rollback_suite.py ワークスペース巻き戻し安全性（外部実体非削除・大容量既存保持・作業フォルダ消失復元）合格")
     return 0
 
 
