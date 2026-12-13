@@ -4,6 +4,22 @@
 
 ---
 
+## 2026-12-08 LinQ 本番公開（Cloudflare Workers＋Access）と第2回総合監査・独立レビュー統合修正パック完了
+
+- **決めたこと**:
+  - `tools/live-monitor/` を **LinQ** として 8 工程 3D スタジオ＋解説スライド（`about.html`）へ仕上げ、未認証 GitHub Pages（`.github/workflows/pages.yml`）を撤去して **Cloudflare Workers Static Assets＋Cloudflare Access（メール許可制・シークレットウィンドウ遮断確認済み）** の `https://linq.rahiseko.workers.dev/` へ本番移行した。
+  - `main` ブランチ保護（`Guardrails` 必須チェック・強制プッシュ/削除禁止、`enforce_admins: false`）を有効化し、Guardrails の `_Avoid_` 自己汚染を解消して 14 / 14 合格を定着させた。
+  - 第2回総合監査および独立レビューの統合修正パック（`H1〜H5`・`N-01〜N-06`・`M1/M4/L1/L2/L5`）をコミット `ce5ee36` で完了し、ローカル 7/7 テストおよび GitHub Actions Guardrails **14 / 14 合格**（Run `48021845766`）を確認した。
+    - 主な修正：Claude 5.5 / GPT-5.6〜6.2 現行モデル化＋3社 API モデル一覧取得、4200字切り落とし廃止と工程別スキル全文連動、未承認 `[FILE:...]` 遮断、要件承認本文スナップショット＆ハッシュ保存・再承認、成果物ダイジェスト検証、Google Drive Fail Closed 化、`flow_gate.py` / `gate.py` / `verify_agent_repo.py` / `chat_backend.py` 厳格化、`.assetsignore` による `.py` 配信除外。
+- **次にやること**（次回最初に開くスキル：案件進行時は `dev-flow`、教訓登録・参照時は `lessons-db`）:
+  1. 必要に応じて第3回総合監査を実行し、Cloudflare Workers 本番環境（`https://linq.rahiseko.workers.dev/`）で Claude / OpenAI / Gemini の実疎通と Google Drive 許可フォルダ動作を確認する。
+  2. 今回の監査で判明した設計教訓（4200字切り落とし・行末一致漏れ・Fail Open 罠）を必要に応じて `docs/lessons/` へ登録する。
+  3. 事前ヒアリング表の9枠→10枠整合および動画編集案件の制作記録仕上げを進める。
+- **未解決の問題**（※2026-12-08 時点の記録。次回はブランチ・PR・状態を必ず再確認すること）:
+  - `main` ブランチ保護の `enforce_admins` は単独運用の便宜上 `false` のまま（必要時に `true` へ切り替え検討）。
+  - Cloudflare Workers 本番 URL 上での実 API キーによる各プロバイダ疎通および Google Drive 許可フォルダ実測は未実施。
+  - 動画編集案件の Google 公式リモート Drive MCP 個人アカウント動作・過去コミット機密確認は引き続き未実施。
+
 ## 2026-12-06 新規案件2件の通し検証・5ステージWebGLライブモニター（実AI接続付き）・固定ルール反映
 
 - **決めたこと**:
