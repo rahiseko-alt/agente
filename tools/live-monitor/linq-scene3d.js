@@ -20,6 +20,7 @@ import { EffectComposer } from "three/addons/postprocessing/EffectComposer.js";
 import { RenderPass } from "three/addons/postprocessing/RenderPass.js";
 import { UnrealBloomPass } from "three/addons/postprocessing/UnrealBloomPass.js";
 import { OutputPass } from "three/addons/postprocessing/OutputPass.js";
+import { createFlowPipeline3D } from "./linq-flow3d.js";
 
 export const STAGE_META = {
   hearing: {
@@ -185,9 +186,12 @@ const STAGE_CAM = [
   { yaw: -0.22, pitch: 0.20, needW: 6.8, needH: 5.6 }, // 8. done: emerald-lit finished 12-cube 3D monolith
 ];
 
+const FLOW_CAM = { yaw: -0.28, pitch: 0.40, needW: 13.4, needH: 6.2 };
+
 export function initLinqScene3D(container, { onCameraStateChange = null, onUserInteract = null } = {}) {
   let currentVisualStage = "hearing";
   let stageEnteredAt = performance.now();
+  let flowMode = false;
 
   // Persistent user camera state (NEVER wiped by setVisualStage!)
   let userCameraModified = false;
@@ -897,7 +901,7 @@ export function initLinqScene3D(container, { onCameraStateChange = null, onUserI
     let openViewport = { fullW: initW, fullH: initH, openW: initW, openH: initH, cx: initW / 2, cy: initH / 2 };
 
     function computeFitDistanceForStage(stageIdx) {
-      const preset = STAGE_CAM[stageIdx] || STAGE_CAM[0];
+      const preset = flowMode ? FLOW_CAM : (STAGE_CAM[stageIdx] || STAGE_CAM[0]);
       const fovRad = THREE.MathUtils.degToRad(camera.fov);
       const tanHalf = Math.tan(fovRad * 0.5);
       const fullH = Math.max(1, openViewport.fullH);
@@ -1118,6 +1122,18 @@ export function initLinqScene3D(container, { onCameraStateChange = null, onUserI
       stageEnteredAt = performance.now();
     }
 
+    const flowPipeline = createFlowPipeline3D(THREE, RoundedBoxGeometry);
+    scene.add(flowPipeline.group);
+
+    function setFlowMode(enabled) {
+      flowMode = Boolean(enabled);
+      flowPipeline.group.visible = flowMode;
+    }
+
+    function setFlowStatus(statusObj) {
+      flowPipeline.setStatus(statusObj);
+    }
+
     const tmpVec = new THREE.Vector3();
     const camRight = new THREE.Vector3();
     const camUp = new THREE.Vector3();
@@ -1147,7 +1163,7 @@ export function initLinqScene3D(container, { onCameraStateChange = null, onUserI
       const isDebug = idx === 6;
       const isDone = idx === 7;
 
-      const preset = STAGE_CAM[idx] || STAGE_CAM[0];
+      const preset = flowMode ? FLOW_CAM : (STAGE_CAM[idx] || STAGE_CAM[0]);
       const baseFitDist = computeFitDistanceForStage(idx);
       const gentleSweep = !userCameraModified && !isGridStage ? Math.sin(t * 0.35) * 0.05 : 0;
 
@@ -1210,9 +1226,13 @@ export function initLinqScene3D(container, { onCameraStateChange = null, onUserI
       // and tucked neatly inside the 3x2x2 monolith in Stages 5-8!
       const hasParts = partModules.length > 0;
       const hideCoreForGrid = isGridStage && hasParts;
-      const coreTargetScale = hideCoreForGrid ? 0.01 : (idx >= 4 && hasParts ? 0.42 : 1.0);
+      const coreTargetScale = (flowMode || hideCoreForGrid) ? 0.01 : (idx >= 4 && hasParts ? 0.42 : 1.0);
       coreGroup.scale.setScalar(damp(coreGroup.scale.x, coreTargetScale, 8.0, dt));
-      coreGroup.visible = !(hideCoreForGrid && coreGroup.scale.x < 0.12);
+      coreGroup.visible = !flowMode && !(hideCoreForGrid && coreGroup.scale.x < 0.12);
+      flowPipeline.group.visible = flowMode;
+      if (flowMode) {
+        flowPipeline.update(dt, t);
+      }
 
       if (idx <= 1 || !hasParts) {
         coreGroup.rotation.y += dt * 0.24;
@@ -1342,7 +1362,7 @@ export function initLinqScene3D(container, { onCameraStateChange = null, onUserI
         m.edgeMat.opacity = damp(m.edgeMat.opacity, targetGlassOp * 0.92, 6.5, dt);
         m.labelMat.opacity = damp(m.labelMat.opacity, targetLabelOp, 6.5, dt);
         m.backLabelMat.opacity = damp(m.backLabelMat.opacity, targetLabelOp, 6.5, dt);
-        m.group.visible = m.glassMat.opacity > 0.015 || targetGlassOp > 0.01;
+        m.group.visible = !flowMode && (m.glassMat.opacity > 0.015 || targetGlassOp > 0.01);
       });
 
       if (composer) {
@@ -1358,6 +1378,9 @@ export function initLinqScene3D(container, { onCameraStateChange = null, onUserI
     return {
       webglActive: true,
       setVisualStage,
+      setFlowMode,
+      setFlowStatus,
+      getFlowMode: () => flowMode,
       markStageEnteredNow,
       rebuildPartModules,
       resetUserCamera,
@@ -1391,6 +1414,9 @@ export function initLinqScene3D(container, { onCameraStateChange = null, onUserI
         if (!STAGE_META[st]) st = "hearing";
         currentVisualStage = st;
       },
+      setFlowMode: (enabled) => { flowMode = Boolean(enabled); },
+      setFlowStatus: () => {},
+      getFlowMode: () => flowMode,
       markStageEnteredNow: () => {},
       rebuildPartModules: () => {},
       resetUserCamera: () => {
