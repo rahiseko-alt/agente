@@ -57,6 +57,7 @@ ALLOWLISTED_STATIC_JS = {
     "/linq-core.js": "linq-core.js",
     "/linq-syntax.js": "linq-syntax.js",
     "/linq-scene3d.js": "linq-scene3d.js",
+    "/linq-flow3d.js": "linq-flow3d.js",
     "/linq-app.js": "linq-app.js",
 }
 
