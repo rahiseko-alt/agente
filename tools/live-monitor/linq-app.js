@@ -750,6 +750,8 @@ export function bootLinqStudio() {
     const zipUnlocked = preBuildOk && reviewValid && !flowState.reviewRunning && !isRestoringSession;
     btnDownloadZip.disabled = !zipUnlocked;
     btnDownloadZip.classList.toggle("ready", zipUnlocked);
+    const machineBarEl = document.getElementById("machineBar");
+    if (machineBarEl) machineBarEl.classList.toggle("has-zip-ready", zipUnlocked);
   }
 
   function enforceStageGate(requestedStage) {
