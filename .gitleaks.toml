@@ -1,0 +1,15 @@
+title = "agente gitleaks config"
+
+[extend]
+useDefault = true
+
+[[allowlists]]
+description = "Cloudflare Access public AUD tag in wrangler.jsonc (publicly exposed in Access login redirect URL)"
+condition = "AND"
+paths = [
+  '''^wrangler\.jsonc$''',
+]
+regexTarget = "line"
+regexes = [
+  '''"CF_ACCESS_AUD":\s*"592a045a250838adaf2b69d483a48805424d6421ba92031effe690e5c91f14ff"''',
+]
