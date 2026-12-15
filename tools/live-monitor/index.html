@@ -199,7 +199,7 @@
       top: 78px;
       left: 18px;
       bottom: 18px;
-      width: min(370px, 32vw);
+      width: min(560px, 46vw);
       min-width: 290px;
       z-index: 6;
       display: flex;
@@ -460,7 +460,7 @@
 
     .stage-hud {
       position: fixed;
-      left: calc(min(370px, 32vw) + 36px);
+      left: calc(min(560px, 46vw) + 36px);
       right: 22px;
       bottom: 20px;
       z-index: 6;
@@ -503,7 +503,7 @@
 
     .demo-guide-panel {
       position: fixed;
-      left: calc(min(370px, 32vw) + 34px);
+      left: calc(min(560px, 46vw) + 34px);
       right: 22px;
       bottom: 18px;
       z-index: 8;
@@ -745,10 +745,10 @@
       .brand-spacer { width: auto; flex-shrink: 0; gap: 6px; }
       .step-btn { min-width: 56px; padding: 5px 8px; }
       .step-conn { width: 8px; }
-      .chat-stage { width: min(340px, 44vw); }
+      .chat-stage { width: min(440px, 50vw); }
       .stage-hud,
       .demo-guide-panel {
-        left: calc(min(340px, 44vw) + 28px);
+        left: calc(min(440px, 50vw) + 28px);
       }
       .cam-hint { display: none; }
     }
@@ -912,8 +912,17 @@
     }
     /* Customer Self-Serve Mode UI (ADR-0010) */
     body.customer-mode #btnKeySettings,
-    body.customer-mode #btnDrive {
+    body.customer-mode #btnDrive,
+    body.customer-mode #machineBar .gate-chips,
+    body.customer-mode #btnRunReview {
       display: none !important;
+    }
+    body.customer-mode #machineBar {
+      display: none !important;
+    }
+    body.customer-mode #machineBar.has-zip-ready {
+      display: flex !important;
+      justify-content: flex-end;
     }
     .customer-bar {
       display: none;
