@@ -435,96 +435,9 @@ export function bootLinqStudio() {
     });
   }
 
-  const FLOW_SCENARIO_PRESETS = {
-    ok: {
-      activeBlock: "E", activeStep: 3, passedBlocks: ["A", "B", "C", "D", "E"], errorBlock: null,
-      title: "3Dフロー: 全5ブロック正常通過（A → B → C → D → E）",
-      sub: "各ガラスブロック内の3ステップを通過し、完成ZIP出力まで到達します（ドラッグで360度回転可能）",
-    },
-    e401: {
-      activeBlock: "A", activeStep: 2, passedBlocks: [], errorBlock: "A", errorStep: 2, errorTitle: "401 未認証遮断", errorSub: "ブロックA 流れ2で停止",
-      title: "3Dフロー: ブロックA（AUTH）の流れ2で停止",
-      sub: "未招待・不正JWTを検知して赤いERRORブロックへ分岐（後続 B〜E は停止・消費0）",
-    },
-    e403: {
-      activeBlock: "B", activeStep: 1, passedBlocks: ["A"], errorBlock: "B", errorStep: 1, errorTitle: "403 規約未同意", errorSub: "ブロックB 流れ1で停止",
-      title: "3Dフロー: ブロックB（CONSENT）の流れ1で停止",
-      sub: "未同意・改定後トークンを検知して同意モーダルを表示します",
-    },
-    oos: {
-      activeBlock: "C", activeStep: 3, passedBlocks: ["A", "B"], errorBlock: "C", errorStep: 3, errorTitle: "対象外ブロック", errorSub: "ブロックC 流れ3で遮断",
-      title: "3Dフロー: ブロックC（POLICY GUARD）の流れ3で停止",
-      sub: "Stripe / OAuth 2.0 / Supabase 等の対象外機能を正式名称でブロック（クレジット消費0）",
-    },
-    e402: {
-      activeBlock: "D", activeStep: 2, passedBlocks: ["A", "B", "C"], errorBlock: "D", errorStep: 2, errorTitle: "402 残高0停止", errorSub: "ブロックD 流れ2で停止",
-      title: "3Dフロー: ブロックD（AI PROXY）の流れ2で停止",
-      sub: "月間クレジット上限到達により原子SQLで確実停止（追加クレジット付与で再開）",
-    },
-    e502: {
-      activeBlock: "D", activeStep: 3, passedBlocks: ["A", "B", "C"], errorBlock: "D", errorStep: 3, errorTitle: "502 自動返金", errorSub: "ブロックD 流れ3→返金",
-      title: "3Dフロー: ブロックD（AI PROXY）の流れ3で通信失敗",
-      sub: "予約していたクレジットを自動全額返金して安全停止します",
-    },
-  };
-
-  const btnToggleFlow3dEl = document.getElementById("btnToggleFlow3d");
-  const flowScenarioStripEl = document.getElementById("flowScenarioStrip");
-
-  function setFlow3dScenario(scKey) {
-    const p = FLOW_SCENARIO_PRESETS[scKey] || FLOW_SCENARIO_PRESETS.ok;
-    scene3d.setFlowStatus(p);
-    const hudTitleEl = document.getElementById("hudTitle");
-    const hudSubEl = document.getElementById("hudSub");
-    if (scene3d.getFlowMode() && hudTitleEl && hudSubEl) {
-      hudTitleEl.textContent = p.title;
-      hudSubEl.textContent = p.sub;
-    }
-    if (flowScenarioStripEl) {
-      flowScenarioStripEl.querySelectorAll(".flow-sc-btn").forEach((b) => {
-        b.style.borderColor = b.dataset.flowSc === scKey ? "#38bdf8" : "";
-        b.style.background = b.dataset.flowSc === scKey ? "rgba(37, 99, 235, 0.45)" : "";
-      });
-    }
-  }
-
-  function setFlow3dEnabled(enabled) {
-    const on = Boolean(enabled);
-    if (on && demoActive) stopGuidedDemo({ restoreStage: false });
-    scene3d.setFlowMode(on);
-    if (btnToggleFlow3dEl) {
-      btnToggleFlow3dEl.style.borderColor = on ? "#38bdf8" : "";
-      btnToggleFlow3dEl.style.background = on ? "rgba(37, 99, 235, 0.4)" : "";
-      btnToggleFlow3dEl.textContent = on ? "🧊 キューブ" : "🔀 3Dフロー";
-    }
-    if (flowScenarioStripEl) {
-      flowScenarioStripEl.style.display = on ? "flex" : "none";
-    }
-    if (on) {
-      setFlow3dScenario("ok");
-    } else {
-      setStage(currentStage);
-    }
-  }
-
-  if (btnToggleFlow3dEl) {
-    btnToggleFlow3dEl.addEventListener("click", () => {
-      setFlow3dEnabled(!scene3d.getFlowMode());
-    });
-  }
-  if (flowScenarioStripEl) {
-    flowScenarioStripEl.querySelectorAll(".flow-sc-btn").forEach((b) => {
-      b.addEventListener("click", () => setFlow3dScenario(b.dataset.flowSc));
-    });
-  }
-
   const isLocalHost =
     window.location.hostname === "127.0.0.1" || window.location.hostname === "localhost";
-  const urlParams = new URLSearchParams(window.location.search);
-  const forceCustomerPreview = urlParams.get("mode") === "customer";
-  if (urlParams.get("flow") === "1") {
-    setFlow3dEnabled(true);
-  }
+  const forceCustomerPreview = new URLSearchParams(window.location.search).get("mode") === "customer";
 
   const customerSessionReady = (async () => {
     if (!window.location.protocol.startsWith("http")) return null;
@@ -543,11 +456,7 @@ export function bootLinqStudio() {
         document.body.classList.add("customer-mode");
         applyCustomerModeButtons();
         if (data.quota) renderCreditMeter(data.quota);
-        setFlow3dEnabled(true);
-        if (customerState.consentRequired) {
-          openConsentModal();
-          setFlow3dScenario("e403");
-        }
+        if (customerState.consentRequired) openConsentModal();
         updateMachineBar();
         return data;
       }
@@ -2777,24 +2686,16 @@ export function bootLinqStudio() {
           if (data.termsVersion) customerState.termsVersion = String(data.termsVersion);
           if (data.termsSha256) customerState.termsSha256 = String(data.termsSha256);
           if (data.termsText) customerState.termsText = String(data.termsText);
-          setFlow3dScenario("e403");
           openConsentModal();
           liveBubble.textContent = "利用規約が更新されました。同意のうえ再度お試しください。";
           return;
         }
         if (res.status === 402 || data.error === "QUOTA_EXHAUSTED") {
-          setFlow3dScenario("e402");
           liveBubble.textContent = data.message || "今月の利用枠に達しました。来月のリセット後、または追加クレジットの付与後に再開できます。";
           return;
         }
         if (!res.ok) {
-          setFlow3dScenario("e502");
           throw new Error(data.message || "一時的な通信エラーが発生しました。少し待ってからもう一度お試しください。");
-        }
-        if (Array.isArray(data.blockedOutOfScope) && data.blockedOutOfScope.length > 0) {
-          setFlow3dScenario("oos");
-        } else {
-          setFlow3dScenario("ok");
         }
         const parsed = parseAiDirectives(data.text || "（応答を取得できませんでした）");
         chatHistory.push({ role: "user", text: historyText });
