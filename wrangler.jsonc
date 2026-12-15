@@ -3,6 +3,11 @@
   "name": "linq",
   "main": "./workers/linq-api.js",
   "compatibility_date": "2026-12-01",
+  "keep_vars": true,
+  "vars": {
+    "CF_ACCESS_TEAM_DOMAIN": "white-term-7f23.cloudflareaccess.com",
+    "CF_ACCESS_AUD": "592a045a250838adaf2b69d483a48805424d6421ba92031effe690e5c91f14ff"
+  },
   "assets": {
     "directory": "./tools/live-monitor",
     "binding": "ASSETS",
