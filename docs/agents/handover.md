@@ -8,6 +8,25 @@
 
 ---
 
+## 2026-12-16 LinQ デプロイ一本化（GitHub Actions）・履歴/個人設定/1問3択実装・重複質問バグ修正PR #15作成
+
+- **決めたこと**:
+  - **PR #11（`8b9a58a` / `main` マージ済み）**: `wrangler.jsonc` の `keep_vars: true` を廃止し、公開環境変数（`CF_ACCESS_TEAM_DOMAIN` / `CF_ACCESS_AUD`）と D1 バインディング（`DB` → `linq-customer-db`）を `wrangler.jsonc` へ正本固定。`.gitleaks.toml` は `condition = "AND"` で該当公開 `CF_ACCESS_AUD` 行のみ厳密許可。
+  - **PR #12（`f8f7b76` / `main` マージ済み）**: LinQ 顧客モードへ ①D1 チャット履歴記録（90日自動削除・添付中身非保存）＋管理者閲覧画面 `/admin.html`、②個人設定6項目の複数端末同期＆AI自動反映（保存前・送信前 PII/秘密検査＋`<user_profile_data>` 注入防御）、③1ラリー1問・選択肢3つ（おすすめ付き）プロンプト＋利用規約 v2（`2026-12-16.v2`）を実装。独立レッドチームレビュー2回を経て合格（違反0件）。
+  - **PR #13（`eb4c498` / `main` マージ済み）**: `wrangler.jsonc` に `secrets.required`（`GEMINI_API_KEY`, `ADMIN_API_TOKEN`）を追加。
+  - **PR #14（`7779eb8` / `main` マージ済み / `ADR-0011`）**: Cloudflare Workers Builds の二重UI・設定消失・ログ不透明問題を根本解決するため、Workers Builds を `Disable builds` 化し、`.github/workflows/deploy-linq.yml`＋GitHub Secrets 4件（`CLOUDFLARE_ACCOUNT_ID`, `CLOUDFLARE_API_TOKEN`, `GEMINI_API_KEY`, `ADMIN_API_TOKEN`）による `wrangler@4.173.1 deploy --secrets-file` 単一デプロイパイプラインへ移行。本番デプロイ（Run `49751902635`・26秒）成功・Access ゲート通過・実機チャット疎通を確認。
+  - **PR #15（`d61461e` / OPEN・独立レビュー合格・未マージ）**: 実機チャットで発生した「7往復目以降に同じ質問を繰り返す」バグの4大根本原因（画面側 `slice(-6)` 3往復打ち切り、Worker 側 `role: "ai"` の `"user"` 誤変換、サーバー/ローカル/自動保存の履歴窓不足、顧客プロンプトの既回答再質問禁止・収束ルール不足）を修正（Worker 14/14・Playwright E2E 9/9・Guardrails CI 全16項目・独立レビュー合格）。
+- **次にやること**（次回最初に開くスキル：案件進行時は `dev-flow`、教訓整理時は `lessons-db`）:
+  1. **PR #15（重複質問バグ根本修正）の `main` マージ判断と本番実機再確認**: マージ後、GitHub Actions（`deploy-linq.yml`）の自動デプロイ完了を確認し、本番 URL（`https://linq.rahiseko.workers.dev/`）で10往復以上の連続チャットと `/admin.html` 履歴閲覧を確認する。
+  2. **リサイクル業向け見積書・請求書スマホツール作成（希望時）**: 恒平さんから「最初からいったん f」との指示で終了したため、次回希望があれば最初から（または確認済み8条件から）進める。
+  3. **教訓DB（`docs/lessons/`）への新規登録確認**: 今回の知見2件（①Cloudflare 二重UI罠と単一デプロイ化、②履歴 `slice(-6)` 切り捨て＋`role: "ai"` 変換漏れ）を登録するか恒平さんへ事前確認する。
+  4. **`video-editing-assist-agent` v1.2.0 の MacBook Pro 実機受入確認**: 引き続き未実施。
+- **未解決の問題**（※2026-12-16 時点の記録。次回はブランチ・PR・状態を必ず再確認すること）:
+  - **PR #15 が未マージのまま OPEN**: マージされるまで本番 LinQ には重複質問バグ修正が未反映。
+  - Cloudflare 側の旧 `Workers Builds: linq` チェックが PR ブランチ上で依然 `FAILURE` 表示を出す（プレビュービルド側の連携解除は未実施）。
+  - `video-editing-assist-agent` v1.2.0 の Premiere Pro 実読み込み・Google ドライブ実機接続（段階5 `acceptance.md`）はこの環境に実機がないため未確認。
+  - リポジトリ本体の `LICENSE` ファイルは未設定（所有者判断待ち）。
+
 ## 2026-12-15 LinQ 3Dフロー撤去・チャット幅拡大・keep_vars適用と本番環境変数反映の残課題
 
 - **決めたこと**:
@@ -36,22 +55,3 @@
   - **恒平さん評価「全然ダメ」が未解消**: 3Dフロー可視化の出来栄え・顧客提供水準の見た目について全面見直しが必要。
   - Cloudflare `Workers Builds: linq` が PR #3・PR #4 ともに失敗しており、本番（`https://linq.rahiseko.workers.dev/`）へ最新 `main` がデプロイされていない（D1 バインディング・シークレット設定・実 API キー疎通も未実施）。
   - `video-editing-assist-agent` v1.2.0 の MacBook Pro 実機受入確認は未実施。
-
-## 2026-12-13 第9回・改修確認監査の残存指摘6件（R9-B01〜D01）全改修・v1.2.0独立採点とgate.py段階1〜4合格
-
-- **決めたこと**:
-  - 第9回・改修確認監査（対象コミット `e3ab3c2` / `86b076c` / `fd26c0b`）の残存指摘6件（High 3件・Medium 3件）をすべて改修し、独立コードレビュー **判定：合格（違反0件）** を取得した。
-    - **R9-B01（`chat_backend.py`）**: 作業フォルダ自体が削除・ファイル/リンク置換された場合に `enforce_workspace_file_policy` / `_restore_workspace_snapshot` が見落とさず違反検知→再作成→5MB超退避データ含む全ファイル復元を行うよう修正し、`workspace_rollback_suite.py` へ回帰テストを追加。
-    - **R9-B02（`linq-app.js`）**: バックアップ・セッション復元時に `syncServerProjectGate("sync", ...)` の戻り値（`requirements_verified` / `exploration_verified`）を UI 側 `flowState` へ反映し、失効済み承認証明で画面とサーバーが不整合にならないよう Fail-Closed 同期を実装。
-    - **R9-C01（`linq-core.js` / `linq-app.js`）**: `reviewedSpecHash`・`reviewedSpecVersion` を追加し、レビュー開始・終了・保存・復元・ZIP出力のすべての経路で承認済み仕様との一致を強制。
-    - **R9-C03（`linq-core.js` / `chat_backend.py` / `flow_gate.py` / `linq-syntax.js`）**: 3ファイルの `TENTATIVE_OR_QUESTION_RE` に条件付き表現（`〜ならよい` 等）拒否を同期、配送手段変更（`完成品をメールで届ける` 等）検出、レビュー不合格文言（`動きません` / `unusable` 等）拒否、Python 演算子隣接（`return 1 + * 2` 等）検出を追加。
-    - **R9-D01（`stock/video-editing-assist-agent/tools/srt_tool.py`・`srt_tool_selftest.py`）**: 連番順入れ替わりおよび文字バイグラム類似度による字幕本文入れ替わり検知（`restore` は作成前中止、`check` は不合格）を追加し、自己テストを 12→14 項目へ拡充。`video-editing-assist-agent` へ同期し、`v1.2.0` フル ZIP / 差分 ZIP を再生成・機械検証。
-    - **R9-C02（`video-editing-assist-build-records`）**: 独立審査サブエージェントによるブラインド A/B 採点（3/3 合格・各 6/6・即不合格 0 件）と `v1.2.0` `srt_tool.py check` によるケース1・2の機械照合を実施し、`evals/results.json`（製品ダイジェスト・各ファイル SHA-256 紐付け済み）・`evals/summary.md`・`progress.md`・`spec.md` を `v1.2.0` へ更新、`gate.py` 段階 1〜4 すべて合格を確認（未実施の段階5 `acceptance.md` は改ざんせずそのまま保持）。
-- **次にやること**（次回最初に開くスキル：案件進行時は `dev-flow`、教訓整理時は `lessons-db`）:
-  1. Cloudflare Workers 本番環境（`https://linq.rahiseko.workers.dev/`）での実 API キー・実 Google Drive 許可フォルダ・未認証遮断（`E-06`）の疎通確認。
-  2. 外部監査向けの公開要否を踏まえ、リポジトリ本体への `LICENSE` 追加要否を恒平さんが判断する。
-- **未解決の問題**（※2026-12-13 時点の記録。次回はブランチ・PR・状態を必ず再確認すること）:
-  - 実 LLM による複数モデル比較評価、本番サーバーに対する侵入試験、Cloudflare Workers 本番認証環境の実疎通は未確認。
-  - `video-editing-assist-agent` v1.2.0 の Premiere Pro 実読み込み・Google ドライブ実機接続（段階5 `acceptance.md`）はこの環境に実機がないため未確認。
-  - リポジトリ本体の `LICENSE` ファイルは未設定（所有者判断待ち）。
-
