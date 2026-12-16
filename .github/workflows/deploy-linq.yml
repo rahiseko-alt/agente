@@ -1,0 +1,92 @@
+name: Deploy LinQ (Cloudflare Workers)
+
+on:
+  push:
+    branches:
+      - main
+    paths:
+      - "workers/**"
+      - "tools/live-monitor/**"
+      - "wrangler.jsonc"
+      - ".github/workflows/deploy-linq.yml"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: deploy-linq-production
+  cancel-in-progress: false
+
+jobs:
+  deploy:
+    name: 本番デプロイ（検証＆シークレット自動同期）
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - name: チェックアウト
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      - name: Node.js 22 セットアップ
+        uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: "22"
+
+      - name: 必須 GitHub Secrets の存在確認
+        env:
+          HAS_CF_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN != '' }}
+          HAS_CF_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID != '' }}
+          HAS_GEMINI_API_KEY: ${{ secrets.GEMINI_API_KEY != '' }}
+          HAS_ADMIN_API_TOKEN: ${{ secrets.ADMIN_API_TOKEN != '' }}
+        run: |
+          set -euo pipefail
+          missing=()
+          [ "${HAS_CF_API_TOKEN}" = "true" ] || missing+=("CLOUDFLARE_API_TOKEN")
+          [ "${HAS_CF_ACCOUNT_ID}" = "true" ] || missing+=("CLOUDFLARE_ACCOUNT_ID")
+          [ "${HAS_GEMINI_API_KEY}" = "true" ] || missing+=("GEMINI_API_KEY")
+          [ "${HAS_ADMIN_API_TOKEN}" = "true" ] || missing+=("ADMIN_API_TOKEN")
+          if [ "${#missing[@]}" -gt 0 ]; then
+            echo "ERROR: GitHub Repository Secrets に次の必須項目が未登録です: ${missing[*]}"
+            echo "Settings > Secrets and variables > Actions から登録してください。"
+            exit 1
+          fi
+          echo "OK: 必須 GitHub Secrets 4件の登録を確認しました。"
+
+      - name: デプロイ前ゲート検証（プロンプト同期＆Worker単体テスト）
+        run: |
+          set -euo pipefail
+          python3 tools/live-monitor/build_brain.py --check
+          node --test workers/tests/worker_customer_suite.mjs
+
+      - name: Cloudflare Workers 本番デプロイ（シークレット原子的注入）
+        env:
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+          GEMINI_API_KEY: ${{ secrets.GEMINI_API_KEY }}
+          ADMIN_API_TOKEN: ${{ secrets.ADMIN_API_TOKEN }}
+        run: |
+          set -euo pipefail
+          TMPDIR="$(mktemp -d)"
+          chmod 700 "$TMPDIR"
+          trap 'rm -rf "$TMPDIR"' EXIT
+          SECRETS_FILE="$TMPDIR/secrets.json"
+          node -e '
+            const fs = require("fs");
+            const payload = Object.fromEntries(
+              ["GEMINI_API_KEY", "ADMIN_API_TOKEN"].map((k) => [k, process.env[k]])
+            );
+            fs.writeFileSync(process.argv[1], JSON.stringify(payload), { mode: 0o600 });
+          ' "$SECRETS_FILE"
+          npx --yes wrangler@4.173.1 deploy --secrets-file "$SECRETS_FILE"
+
+      - name: デプロイ後スモーク検証（Access ゲート応答確認）
+        run: |
+          set -euo pipefail
+          for path in "/api/me" "/admin.html"; do
+            code=$(curl -sS --retry 3 --retry-delay 2 -o /dev/null -w "%{http_code}" "https://linq.rahiseko.workers.dev${path}")
+            echo "GET ${path} -> HTTP ${code}"
+            if [ "$code" != "302" ]; then
+              echo "ERROR: Expected Cloudflare Access 302 redirect on ${path}, got ${code}"
+              exit 1
+            fi
+          done
