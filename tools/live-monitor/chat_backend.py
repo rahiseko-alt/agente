@@ -333,8 +333,46 @@ def detect_backend(preferred: str = "auto") -> dict[str, str]:
     return {"id": "none", "label": "未接続（claude / codex CLI または APIキー未設定）"}
 
 
+def _select_history_window(
+    history: list[dict[str, Any]] | None,
+    max_messages: int = 40,
+    head_preserve: int = 2,
+    max_single_chars: int = 2000,
+    max_total_chars: int = 24000,
+) -> list[dict[str, str]]:
+    if not isinstance(history, list) or max_messages <= 0:
+        return []
+    items: list[dict[str, str]] = []
+    for t in history:
+        if not isinstance(t, dict):
+            continue
+        raw_text = t.get("text")
+        if raw_text is None:
+            raw_text = t.get("content")
+        txt = str(raw_text or "").strip()[:max_single_chars].strip()
+        if not txt:
+            continue
+        raw_role = str(t.get("role") or "").strip().lower()
+        role = "assistant" if raw_role in ("ai", "assistant", "model") else "user"
+        items.append({"role": role, "text": txt})
+
+    head = max(0, min(head_preserve, max_messages))
+    if len(items) > max_messages:
+        tail_count = max_messages - head
+        items = items[:head] + (items[-tail_count:] if tail_count > 0 else [])
+
+    total_chars = sum(len(m["text"]) for m in items)
+    while total_chars > max_total_chars and len(items) > head + 2:
+        removed = items.pop(head)
+        total_chars -= len(removed["text"])
+    while total_chars > max_total_chars and items:
+        removed = items.pop(0)
+        total_chars -= len(removed["text"])
+    return items
+
+
 def _format_prompt_with_history(system_prompt: str, message: str, history: list[dict[str, str]]) -> str:
-    recent = history[-10:]
+    recent = _select_history_window(history)
     lines = [system_prompt, ""]
     for turn in recent:
         role = "利用者" if turn.get("role") == "user" else "AI"
@@ -404,10 +442,19 @@ def _call_gemini(system_prompt: str, message: str, history: list[dict[str, str]]
     api_key = os.environ["GEMINI_API_KEY"]
     model = os.environ.get("GEMINI_MODEL", DEFAULT_MODELS["gemini"])
     url = f"https://generativelanguage.googleapis.com/v1beta/models/{model}:generateContent"
-    contents = []
-    for t in history[-10:]:
-        contents.append({"role": "user" if t.get("role") == "user" else "model", "parts": [{"text": t.get("text", "")}]})
-    contents.append({"role": "user", "parts": [{"text": message}]})
+    contents: list[dict[str, Any]] = []
+    for t in _select_history_window(history):
+        role = "user" if t.get("role") == "user" else "model"
+        if not contents and role != "user":
+            continue
+        if contents and contents[-1]["role"] == role:
+            contents[-1]["parts"].append({"text": t.get("text", "")})
+        else:
+            contents.append({"role": role, "parts": [{"text": t.get("text", "")}]})
+    if contents and contents[-1]["role"] == "user":
+        contents[-1]["parts"].append({"text": message})
+    else:
+        contents.append({"role": "user", "parts": [{"text": message}]})
     data = _http_post_json(
         url,
         {"x-goog-api-key": api_key},
@@ -422,7 +469,7 @@ def _call_openai(system_prompt: str, message: str, history: list[dict[str, str]]
     api_key = os.environ["OPENAI_API_KEY"]
     model = os.environ.get("OPENAI_MODEL", DEFAULT_MODELS["openai"])
     msgs = [{"role": "system", "content": system_prompt}]
-    for t in history[-10:]:
+    for t in _select_history_window(history):
         msgs.append({"role": "user" if t.get("role") == "user" else "assistant", "content": t.get("text", "")})
     msgs.append({"role": "user", "content": message})
     data = _http_post_json(
@@ -437,10 +484,19 @@ def _call_openai(system_prompt: str, message: str, history: list[dict[str, str]]
 def _call_anthropic(system_prompt: str, message: str, history: list[dict[str, str]]) -> str:
     api_key = os.environ["ANTHROPIC_API_KEY"]
     model = os.environ.get("ANTHROPIC_MODEL", DEFAULT_MODELS["claude"])
-    msgs = []
-    for t in history[-10:]:
-        msgs.append({"role": "user" if t.get("role") == "user" else "assistant", "content": t.get("text", "")})
-    msgs.append({"role": "user", "content": message})
+    msgs: list[dict[str, str]] = []
+    for t in _select_history_window(history):
+        role = "user" if t.get("role") == "user" else "assistant"
+        if not msgs and role != "user":
+            continue
+        if msgs and msgs[-1]["role"] == role:
+            msgs[-1]["content"] += "\n" + t.get("text", "")
+        else:
+            msgs.append({"role": role, "content": t.get("text", "")})
+    if msgs and msgs[-1]["role"] == "user":
+        msgs[-1]["content"] += "\n" + message
+    else:
+        msgs.append({"role": "user", "content": message})
     data = _http_post_json(
         "https://api.anthropic.com/v1/messages",
         {"x-api-key": api_key, "anthropic-version": "2023-06-01"},

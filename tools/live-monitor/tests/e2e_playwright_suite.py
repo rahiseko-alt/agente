@@ -348,6 +348,8 @@ def main() -> int:
             m_modal_box = m_page.locator("#profileModal .modal-box").bounding_box()
             assert m_modal_box is not None and m_modal_box["width"] <= 390.5
             m_page.click("#btnCloseProfile")
+            m_ctx.close()
+            ctx.close()
             print("PASS [E2E-6]: Personal profile UI, PII/API-key save block (C-2), injection neutralization (H-1), and 390px mobile fit")
 
             # 7. Customer Mode (/api/me, PUT /api/profile, C-1 attachment separation, C-2 PII guard, H-2 consent modal priority)
@@ -521,6 +523,7 @@ def main() -> int:
                 f"Expected 503 message in chatLog (posts={len(captured_chat_posts)}, texts={[p.get('text') for p in captured_chat_posts]}): {chat_txt!r}"
             )
             assert "GEMINI_API_KEY" not in chat_txt and "gemini-" not in chat_txt.lower()
+            c_ctx.close()
 
             # C-2: Existing legacy profile loaded from /api/me containing PII MUST block POST /api/chat before transmission
             c_pii_ctx = browser.new_context(viewport={"width": 1280, "height": 860})
@@ -587,6 +590,7 @@ def main() -> int:
             assert "⚙ 個人設定" in pii_log_txt and "個人情報・秘密情報" in pii_log_txt, (
                 f"C-2 failure: expected profile PII guidance message, got: {pii_log_txt!r}"
             )
+            c_pii_ctx.close()
 
             # H-2: Unconsented customer MUST NOT be able to cover #consentModal with #profileModal
             c_uncon_ctx = browser.new_context(viewport={"width": 1280, "height": 860})
@@ -645,7 +649,121 @@ def main() -> int:
             c_uncon_page.wait_for_timeout(150)
             assert c_uncon_page.locator("#profileModal.open").count() == 0, "H-2 failure: #profileModal opened while consentRequired=true"
             assert c_uncon_page.locator("#consentModal.open").count() == 1
-            print("PASS [E2E-7]: Customer mode C-1 attachment separation, C-2 profile PII guard, H-2 consent modal priority, sessionId & 503 UX")
+            c_uncon_ctx.close()
+
+            # 8往復以上の連続チャット送信回帰テスト（1往復目保持・全AIロール == "assistant"・リロード復元互換）
+            c_hist_ctx = browser.new_context(viewport={"width": 1280, "height": 860})
+            c_hist_page = c_hist_ctx.new_page()
+            c_hist_page.on(
+                "console",
+                lambda msg: console_errors.append(f"customer-hist {msg.type}: {msg.text}") if msg.type == "error" else None,
+            )
+            c_hist_page.on("pageerror", lambda err: page_errors.append(f"customer-hist: {err}"))
+
+            hist_chat_posts: list[dict] = []
+
+            def handle_customer_hist_api(route):
+                url = route.request.url
+                method = route.request.method
+                if url.endswith("/api/me") and method == "GET":
+                    route.fulfill(
+                        status=200,
+                        content_type="application/json",
+                        body=json.dumps(
+                            {
+                                "authenticated": True,
+                                "email": "hist-client@example.com",
+                                "customerMode": True,
+                                "termsVersion": "2026-12-16.v2",
+                                "termsSha256": "0" * 64,
+                                "termsText": "テスト規約",
+                                "consentRequired": False,
+                                "quota": {
+                                    "month": "2026-12",
+                                    "totalCredits": 5000,
+                                    "usedCredits": 0,
+                                    "remainingCredits": 5000,
+                                    "usedPercent": 0,
+                                    "remainingPercent": 100,
+                                    "exhausted": False,
+                                },
+                                "modes": ["normal", "high", "ultra"],
+                                "profile": {},
+                            }
+                        ),
+                    )
+                    return
+                if url.endswith("/api/chat") and method == "POST":
+                    body = json.loads(route.request.post_data or "{}")
+                    turn_no = len(hist_chat_posts) + 1
+                    hist_chat_posts.append(body)
+                    route.fulfill(
+                        status=200,
+                        content_type="application/json",
+                        body=json.dumps(
+                            {
+                                "text": f"[STAGE:hearing]\nAI応答{turn_no}回目: 次の項目を1点だけ教えてください。\n1. 案A（おすすめ）\n2. 案B\n3. 案C",
+                                "quota": {
+                                    "month": "2026-12",
+                                    "totalCredits": 5000,
+                                    "usedCredits": turn_no * 10,
+                                    "remainingCredits": 5000 - turn_no * 10,
+                                    "usedPercent": 1,
+                                    "remainingPercent": 99,
+                                    "exhausted": False,
+                                },
+                                "blockedOutOfScope": [],
+                            }
+                        ),
+                    )
+                    return
+                route.continue_()
+
+            c_hist_page.route("**/api/*", handle_customer_hist_api)
+            c_hist_page.goto(f"{base_url}?mode=customer", wait_until="load")
+            c_hist_page.evaluate("() => window.__LINQ_STUDIO__.getReadyPromise()")
+            c_hist_page.wait_for_timeout(150)
+
+            for turn_no in range(1, 10):
+                c_hist_page.fill("#chatInput", f"ユーザー発言{turn_no}回目: 請求書ツールの条件{turn_no}")
+                c_hist_page.click("#chatForm .send-btn")
+                c_hist_page.wait_for_function("() => !window.__LINQ_STUDIO__.getDiagnosticState().isSending", timeout=5000)
+
+            assert len(hist_chat_posts) == 9
+            post8_history = hist_chat_posts[7].get("history") or []
+            assert len(post8_history) == 14, f"Expected 14 history items on 8th POST, got {len(post8_history)}: {post8_history}"
+            assert "ユーザー発言1回目" in post8_history[0].get("text", ""), f"Round 1 user lost in 8th turn: {post8_history[0]}"
+            assert post8_history[0].get("role") == "user"
+            assert "AI応答1回目" in post8_history[1].get("text", ""), f"Round 1 AI lost in 8th turn: {post8_history[1]}"
+            assert post8_history[1].get("role") == "assistant"
+            for idx_h, item_h in enumerate(post8_history):
+                expected_role = "user" if idx_h % 2 == 0 else "assistant"
+                assert item_h.get("role") == expected_role, f"Unexpected role at post8[{idx_h}]: {item_h}"
+
+            post9_history = hist_chat_posts[8].get("history") or []
+            assert len(post9_history) == 16, f"Expected 16 history items on 9th POST, got {len(post9_history)}"
+            assert "ユーザー発言1回目" in post9_history[0].get("text", "")
+            assert "AI応答1回目" in post9_history[1].get("text", "")
+            assert all(item_h.get("role") == "assistant" for idx_h, item_h in enumerate(post9_history) if idx_h % 2 == 1)
+
+            # Verify session snapshot reload preserves history across reload and keeps role == "assistant" on turn 10
+            c_hist_page.reload(wait_until="load")
+            c_hist_page.evaluate("() => window.__LINQ_STUDIO__.getReadyPromise()")
+            c_hist_page.wait_for_function(
+                "() => window.__LINQ_STUDIO__.getDiagnosticState().chatTurnsCount >= 18 && !window.__LINQ_STUDIO__.getDiagnosticState().isRestoringSession",
+                timeout=5000,
+            )
+            c_hist_page.fill("#chatInput", "ユーザー発言10回目: リロード後の送信")
+            c_hist_page.click("#chatForm .send-btn")
+            c_hist_page.wait_for_function("() => !window.__LINQ_STUDIO__.getDiagnosticState().isSending", timeout=5000)
+            assert len(hist_chat_posts) == 10
+            post10_history = hist_chat_posts[9].get("history") or []
+            assert len(post10_history) == 18, f"Expected 18 history items after reload, got {len(post10_history)}"
+            assert "ユーザー発言1回目" in post10_history[0].get("text", "")
+            assert "AI応答1回目" in post10_history[1].get("text", "")
+            assert all(item_h.get("role") == "assistant" for idx_h, item_h in enumerate(post10_history) if idx_h % 2 == 1)
+            c_hist_ctx.close()
+            print("PASS [E2E-7]: Customer mode C-1 attachment separation, C-2 profile PII guard, H-2 consent modal priority, 8+ turn history & assistant role, sessionId & 503 UX")
 
             # 8. Admin Chat History Viewer (admin.html) XSS Immunity, Auth Header, L-2 Guards & M-4 390px Non-Overlap
             admin_html_body = (REPO_ROOT / "tools" / "live-monitor" / "admin.html").read_text(encoding="utf-8")

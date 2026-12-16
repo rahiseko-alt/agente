@@ -11,7 +11,7 @@ import fs from "node:fs";
 import path from "node:path";
 import { DatabaseSync } from "node:sqlite";
 import { webcrypto } from "node:crypto";
-import { handleWorkerRequest } from "../linq-api.js";
+import { buildGeminiContents, handleWorkerRequest, normalizeHistoryForGemini } from "../linq-api.js";
 import {
   PROFILE_FIELDS,
   TERMS_TEXT,
@@ -1215,6 +1215,189 @@ await test("13. H-1: 個人設定に対象外機能（Stripe決済等）を記�
     0,
     "同一文内の明示的な否定は引き続き誤検知しないこと"
   );
+});
+
+await test("14. 会話履歴ロール正規化（ai->model）・10往復/25往復保持・交互構造統合・再質問防止プロンプト回帰", async () => {
+  // 1) normalizeHistoryForGemini 単体（空文字除外・2000字制限・40件超過先頭2件保護・24000字予算トリム・冪等性）
+  const emptyFiltered = normalizeHistoryForGemini([
+    null,
+    { role: "user", text: "   " },
+    { role: "ai", text: "有効なAI応答" },
+    { role: "user", content: "contentフィールド入力" },
+  ]);
+  assert.deepEqual(emptyFiltered, [
+    { role: "model", text: "有効なAI応答" },
+    { role: "user", text: "contentフィールド入力" },
+  ]);
+  assert.deepEqual(normalizeHistoryForGemini(emptyFiltered), emptyFiltered, "正規化は冪等であること");
+
+  const longSingle = normalizeHistoryForGemini([{ role: "user", text: "あ".repeat(2500) }]);
+  assert.equal(longSingle[0].text.length, 2000);
+
+  const budgetInput = [];
+  for (let i = 1; i <= 15; i++) {
+    budgetInput.push({ role: "user", text: `U${i}:${"う".repeat(1500)}` });
+    budgetInput.push({ role: "ai", text: `A${i}:${"え".repeat(1500)}` });
+  }
+  const budgetTrimmed = normalizeHistoryForGemini(budgetInput);
+  const budgetTotalChars = budgetTrimmed.reduce((acc, m) => acc + m.text.length, 0);
+  assert.ok(budgetTotalChars <= 24000, `合計文字数が24000以下に収まること: ${budgetTotalChars}`);
+  assert.ok(budgetTrimmed[0].text.startsWith("U1:"), "先頭ユーザー発話が保護されること");
+  assert.ok(budgetTrimmed[1].text.startsWith("A1:"), "先頭AI発話が保護されること");
+  assert.ok(budgetTrimmed[budgetTrimmed.length - 2].text.startsWith("U15:"), "最新ユーザー発話が保護されること");
+  assert.ok(budgetTrimmed[budgetTrimmed.length - 1].text.startsWith("A15:"), "最新AI発話が保護されること");
+  assert.deepEqual(normalizeHistoryForGemini(budgetTrimmed), budgetTrimmed, "予算トリム後も冪等であること");
+
+  // 2) buildGeminiContents の先頭 model スキップ・同一ロール連続統合・末尾 user 結合・添付処理維持
+  const mergedContents = buildGeminiContents(
+    [
+      { role: "ai", text: "先頭AI挨拶（スキップ対象）" },
+      { role: "model", text: "先頭model挨拶（スキップ対象）" },
+      { role: "user", text: "ユーザー発話A" },
+      { role: "user", text: "ユーザー発話B" },
+      { role: "ai", text: "AI応答A" },
+      { role: "assistant", text: "AI応答B" },
+      { role: "user", text: "末尾過去ユーザー" },
+    ],
+    "現在ターン本文",
+    [{ name: "memo.txt", text: "添付テキスト内容" }]
+  );
+  assert.equal(mergedContents.length, 3);
+  assert.equal(mergedContents[0].role, "user");
+  assert.deepEqual(mergedContents[0].parts, [{ text: "ユーザー発話A" }, { text: "ユーザー発話B" }]);
+  assert.equal(mergedContents[1].role, "model");
+  assert.deepEqual(mergedContents[1].parts, [{ text: "AI応答A" }, { text: "AI応答B" }]);
+  assert.equal(mergedContents[2].role, "user");
+  assert.equal(mergedContents[2].parts.length, 3);
+  assert.equal(mergedContents[2].parts[0].text, "末尾過去ユーザー");
+  assert.equal(mergedContents[2].parts[1].text, "現在ターン本文");
+  assert.ok(mergedContents[2].parts[2].text.includes("memo.txt") && mergedContents[2].parts[2].text.includes("添付テキスト内容"));
+
+  const onlyModelHistory = buildGeminiContents([{ role: "ai", text: "初回挨拶のみ" }], "初回質問です", []);
+  assert.equal(onlyModelHistory.length, 1);
+  assert.equal(onlyModelHistory[0].role, "user");
+  assert.equal(onlyModelHistory[0].parts[0].text, "初回質問です");
+
+  // 3) /api/chat 統合テスト：10往復（20メッセージ、ai/assistant混在）と25往復（50メッセージ）
+  const db = createMockD1();
+  const env = makeEnv(db);
+  const jwt = await makeValidJwt("history-test@example.com");
+  const expectedHash = await computeSha256Hex(TERMS_TEXT);
+  await handleWorkerRequest(
+    new Request("https://linq.example/api/consent", {
+      method: "POST",
+      headers: { "Cf-Access-Jwt-Assertion": jwt, "Content-Type": "application/json" },
+      body: JSON.stringify({
+        termsVersion: TERMS_VERSION,
+        termsSha256: expectedHash,
+        scrolledToBottom: true,
+        checkboxChecked: true,
+      }),
+    }),
+    env
+  );
+
+  const capturedPayloads = [];
+  const mockFetch = async (_url, init) => {
+    capturedPayloads.push(JSON.parse(init.body));
+    return new Response(
+      JSON.stringify({
+        candidates: [{ content: { parts: [{ text: "[STAGE:hearing]\n承知しました。次の質問です。" }] } }],
+        usageMetadata: { promptTokenCount: 1500, candidatesTokenCount: 200 },
+      }),
+      { status: 200, headers: { "Content-Type": "application/json" } }
+    );
+  };
+
+  // 10往復（20メッセージ）
+  const history10 = [];
+  for (let i = 1; i <= 10; i++) {
+    history10.push({ role: "user", text: `10往復-ユーザー-${i}: 条件${i}` });
+    history10.push({ role: i % 2 === 1 ? "ai" : "assistant", text: `10往復-AI-${i}: 確認${i}` });
+  }
+  let r = await handleWorkerRequest(
+    new Request("https://linq.example/api/chat", {
+      method: "POST",
+      headers: { "Cf-Access-Jwt-Assertion": jwt, "Content-Type": "application/json" },
+      body: JSON.stringify({
+        sessionId: "sess-10-rounds",
+        text: "11往復目: 現在ターンの入力",
+        history: history10,
+        stage: "hearing",
+        mode: "normal",
+        systemPrompt: "顧客モードテスト用プロンプト",
+      }),
+    }),
+    env,
+    null,
+    mockFetch
+  );
+  assert.equal(r.status, 200);
+  const body10 = capturedPayloads[0];
+  assert.equal(body10.contents.length, 21, "10往復20件＋現在ターン1件が欠落せず渡ること");
+  for (let idx = 0; idx < body10.contents.length; idx++) {
+    const expectedRole = idx % 2 === 0 ? "user" : "model";
+    assert.equal(body10.contents[idx].role, expectedRole, `contents[${idx}] が ${expectedRole} であること`);
+  }
+  const serialized10 = JSON.stringify(body10.contents);
+  for (let i = 1; i <= 10; i++) {
+    assert.ok(serialized10.includes(`10往復-ユーザー-${i}:`), `${i}往復目ユーザー発言が含まれること`);
+    assert.ok(serialized10.includes(`10往復-AI-${i}:`), `${i}往復目AI応答が含まれること`);
+  }
+  assert.equal(body10.contents[20].parts[0].text, "11往復目: 現在ターンの入力");
+
+  // 25往復（50メッセージ・長文混在で生合計60,000字超）でも 413 にならず先頭2件＋最新ターン保持で送信されること
+  const history25 = [];
+  for (let i = 1; i <= 25; i++) {
+    history25.push({ role: "user", text: `25往復-ユーザー-${i}: ${"か".repeat(1300)}` });
+    history25.push({ role: i % 2 === 1 ? "ai" : "assistant", text: `25往復-AI-${i}: ${"き".repeat(1300)}` });
+  }
+  r = await handleWorkerRequest(
+    new Request("https://linq.example/api/chat", {
+      method: "POST",
+      headers: { "Cf-Access-Jwt-Assertion": jwt, "Content-Type": "application/json" },
+      body: JSON.stringify({
+        sessionId: "sess-25-rounds",
+        text: "26往復目: 最終送信",
+        history: history25,
+        stage: "hearing",
+        mode: "normal",
+        systemPrompt: "顧客モードテスト用プロンプト",
+      }),
+    }),
+    env,
+    null,
+    mockFetch
+  );
+  assert.equal(r.status, 200, "25往復50件の長文履歴でも 413 INPUT_TOO_LARGE にならないこと");
+  const body25 = capturedPayloads[1];
+  assert.ok(body25.contents.length >= 5, "先頭2件・最新ターン・現在ターンが保持されること");
+  assert.equal(body25.contents[0].role, "user");
+  assert.equal(body25.contents[body25.contents.length - 1].role, "user");
+  assert.ok(body25.contents[0].parts[0].text.startsWith("25往復-ユーザー-1:"), "1往復目ユーザー発話が先頭に保護されること");
+  assert.ok(body25.contents[1].parts[0].text.startsWith("25往復-AI-1:"), "1往復目AI応答が先頭2件目に保護されること");
+  const serialized25 = JSON.stringify(body25.contents);
+  assert.ok(serialized25.includes("25往復-ユーザー-25:"), "直近25往復目ユーザー発話が保持されること");
+  assert.ok(serialized25.includes("25往復-AI-25:"), "直近25往復目AI応答が保持されること");
+  assert.ok(serialized25.includes("26往復目: 最終送信"), "現在ターンが含まれること");
+  for (let idx = 1; idx < body25.contents.length; idx++) {
+    assert.notEqual(
+      body25.contents[idx].role,
+      body25.contents[idx - 1].role,
+      `contents[${idx}] が直前と異なるロールで厳密交互であること`
+    );
+  }
+
+  // 4) agente-brain.json の顧客向けプロンプト2箇所に再質問防止・ヒアリング収束ルールが含まれ、恒平・モデル名非含有
+  for (const fieldName of ["customerCorePrompt", "customerDirectives"]) {
+    const promptStr = BRAIN_JSON[fieldName];
+    assert.ok(promptStr.includes("二度と聞かない"), `${fieldName} に『二度と聞かない』が含まれること`);
+    assert.ok(promptStr.includes("ヒアリングの収束"), `${fieldName} に『ヒアリングの収束』が含まれること`);
+    assert.ok(!promptStr.includes("恒平"), `${fieldName} に制作者名が含まれないこと`);
+    for (const modelWord of ["Hydrogen", "Neon", "Carbon", "hydrogen", "neon", "carbon"]) {
+      assert.ok(!promptStr.includes(modelWord), `${fieldName} にモデル名 ${modelWord} が含まれないこと`);
+    }
+  }
 });
 
 console.log(`ALL ${passed} CUSTOMER WORKER TESTS PASSED.`);

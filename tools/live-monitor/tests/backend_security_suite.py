@@ -705,6 +705,101 @@ def test_c04_flow_gate_and_delivery_gate() -> None:
         assert r5_ok.returncode == 0, f"Valid Stage 5 should pass: {r5_ok.stdout}"
 
 
+def test_history_window_and_alternation() -> None:
+    # 1. 20 rounds (40 messages) preserved in full, empty filtered, "ai"/"model" -> "assistant"
+    hist_20: list[dict[str, str]] = []
+    for i in range(1, 21):
+        hist_20.append({"role": "user", "text": f"U{i}"})
+        hist_20.append({"role": "ai" if i % 2 == 1 else "model", "text": f"A{i}"})
+    hist_20.append({"role": "user", "text": "   "})
+    win_20 = cb._select_history_window(hist_20)
+    assert len(win_20) == 40
+    assert win_20[0] == {"role": "user", "text": "U1"}
+    assert win_20[1] == {"role": "assistant", "text": "A1"}
+    assert win_20[-1] == {"role": "assistant", "text": "A20"}
+
+    # 2. >40 messages (25 rounds = 50 messages): protects head 2 + latest 38
+    hist_25: list[dict[str, str]] = []
+    for i in range(1, 26):
+        hist_25.append({"role": "user", "text": f"R{i}-U"})
+        hist_25.append({"role": "ai", "text": f"R{i}-A"})
+    win_25 = cb._select_history_window(hist_25)
+    assert len(win_25) == 40
+    assert win_25[:2] == [{"role": "user", "text": "R1-U"}, {"role": "assistant", "text": "R1-A"}]
+    assert win_25[2]["text"] == "R7-U"
+    assert win_25[-2:] == [{"role": "user", "text": "R25-U"}, {"role": "assistant", "text": "R25-A"}]
+
+    # 3. Single-message 2000 char cap & 24000 char budget middle-trim preserving head 2 + latest 2
+    long_msg = cb._select_history_window([{"role": "user", "text": "あ" * 2500}])
+    assert len(long_msg[0]["text"]) == 2000
+
+    hist_long: list[dict[str, str]] = []
+    for i in range(1, 16):
+        hist_long.append({"role": "user", "text": f"LU{i}:" + ("x" * 1500)})
+        hist_long.append({"role": "ai", "text": f"LA{i}:" + ("y" * 1500)})
+    win_long = cb._select_history_window(hist_long)
+    total_chars = sum(len(m["text"]) for m in win_long)
+    assert total_chars <= 24000, f"Exceeded 24000 chars: {total_chars}"
+    assert win_long[0]["text"].startswith("LU1:")
+    assert win_long[1]["text"].startswith("LA1:")
+    assert win_long[-2]["text"].startswith("LU15:")
+    assert win_long[-1]["text"].startswith("LA15:")
+
+    # 4. _format_prompt_with_history, _call_gemini, _call_anthropic preserve round 1 & strict alternation
+    formatted = cb._format_prompt_with_history("SYS", "NOW", hist_25)
+    assert "利用者: R1-U" in formatted and "AI: R1-A" in formatted and "利用者: R25-U" in formatted
+
+    captured_calls: list[tuple[str, dict]] = []
+    orig_post = cb._http_post_json
+    orig_env = dict(cb.os.environ)
+    try:
+        cb.os.environ["GEMINI_API_KEY"] = "dummy-gemini"
+        cb.os.environ["ANTHROPIC_API_KEY"] = "dummy-claude"
+        cb.os.environ["OPENAI_API_KEY"] = "dummy-openai"
+
+        def _fake_post(url: str, headers: dict, payload: dict) -> dict:
+            captured_calls.append((url, payload))
+            if "anthropic" in url:
+                return {"content": [{"type": "text", "text": "ok"}]}
+            if "openai" in url:
+                return {"choices": [{"message": {"content": "ok"}}]}
+            return {"candidates": [{"content": {"parts": [{"text": "ok"}]}}]}
+
+        cb._http_post_json = _fake_post
+        dirty_hist = [
+            {"role": "ai", "text": "skip-leading-ai"},
+            {"role": "user", "text": "U1"},
+            {"role": "user", "text": "U2"},
+            {"role": "ai", "text": "A1"},
+            {"role": "model", "text": "A2"},
+            {"role": "user", "text": "U3"},
+        ]
+        cb._call_gemini("SYS", "NOW", dirty_hist)
+        gem_contents = captured_calls[-1][1]["contents"]
+        assert [c["role"] for c in gem_contents] == ["user", "model", "user"]
+        assert [p["text"] for p in gem_contents[0]["parts"]] == ["U1", "U2"]
+        assert [p["text"] for p in gem_contents[1]["parts"]] == ["A1", "A2"]
+        assert [p["text"] for p in gem_contents[2]["parts"]] == ["U3", "NOW"]
+
+        cb._call_anthropic("SYS", "NOW", dirty_hist)
+        ant_msgs = captured_calls[-1][1]["messages"]
+        assert ant_msgs == [
+            {"role": "user", "content": "U1\nU2"},
+            {"role": "assistant", "content": "A1\nA2"},
+            {"role": "user", "content": "U3\nNOW"},
+        ]
+
+        cb._call_openai("SYS", "NOW", hist_25)
+        oai_msgs = captured_calls[-1][1]["messages"]
+        assert len(oai_msgs) == 42  # system + 40 window + current
+        assert oai_msgs[1]["content"] == "R1-U"
+        assert oai_msgs[-2]["content"] == "R25-A"
+    finally:
+        cb._http_post_json = orig_post
+        cb.os.environ.clear()
+        cb.os.environ.update(orig_env)
+
+
 if __name__ == "__main__":
     test_a02_fail_closed_brain_loading()
     test_a01_a04_local_browser_prompt_parity()
@@ -713,4 +808,5 @@ if __name__ == "__main__":
     test_b05_c05_outbound_scan_and_formal_syntax()
     test_b03_workspace_isolation_and_snapshot_rollback()
     test_c04_flow_gate_and_delivery_gate()
+    test_history_window_and_alternation()
     print("OK: backend_security_suite.py 全バックエンド・権限制御・ゲート検証合格")

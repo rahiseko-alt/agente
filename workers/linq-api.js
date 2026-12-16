@@ -395,13 +395,50 @@ async function callGeminiUpstream(modelId, systemPrompt, contents, apiKey, fetch
   };
 }
 
-function buildGeminiContents(history, userText, attachments) {
+export const MAX_HISTORY_MESSAGES = 40;
+export const HEAD_PRESERVE_MESSAGES = 2;
+export const MAX_SINGLE_HISTORY_CHARS = 2000;
+export const MAX_TOTAL_HISTORY_CHARS = 24000;
+
+export function normalizeHistoryForGemini(rawHistory) {
+  if (!Array.isArray(rawHistory)) return [];
+  let items = [];
+  for (const h of rawHistory) {
+    if (!h || typeof h !== "object") continue;
+    const rawRole = String(h?.role || "").trim().toLowerCase();
+    const role = rawRole === "ai" || rawRole === "assistant" || rawRole === "model" ? "model" : "user";
+    const text = String(h?.text || h?.content || "").trim().slice(0, MAX_SINGLE_HISTORY_CHARS).trim();
+    if (!text) continue;
+    items.push({ role, text });
+  }
+  if (items.length > MAX_HISTORY_MESSAGES) {
+    items = [
+      ...items.slice(0, HEAD_PRESERVE_MESSAGES),
+      ...items.slice(-(MAX_HISTORY_MESSAGES - HEAD_PRESERVE_MESSAGES)),
+    ];
+  }
+  let totalChars = items.reduce((acc, m) => acc + m.text.length, 0);
+  while (totalChars > MAX_TOTAL_HISTORY_CHARS && items.length > HEAD_PRESERVE_MESSAGES + 2) {
+    const [removed] = items.splice(HEAD_PRESERVE_MESSAGES, 1);
+    totalChars -= removed.text.length;
+  }
+  while (totalChars > MAX_TOTAL_HISTORY_CHARS && items.length > 0) {
+    const [removed] = items.splice(0, 1);
+    totalChars -= removed.text.length;
+  }
+  return items;
+}
+
+export function buildGeminiContents(history, userText, attachments) {
+  const normalized = normalizeHistoryForGemini(history);
   const contents = [];
-  if (Array.isArray(history)) {
-    for (const h of history.slice(-16)) {
-      const role = h?.role === "assistant" || h?.role === "model" ? "model" : "user";
-      const txt = String(h?.text || h?.content || "").trim();
-      if (txt) contents.push({ role, parts: [{ text: txt }] });
+  for (const item of normalized) {
+    if (contents.length === 0 && item.role !== "user") continue;
+    const prev = contents[contents.length - 1];
+    if (prev && prev.role === item.role) {
+      prev.parts.push({ text: item.text });
+    } else {
+      contents.push({ role: item.role, parts: [{ text: item.text }] });
     }
   }
   const userParts = [{ text: String(userText || "") }];
@@ -414,7 +451,12 @@ function buildGeminiContents(history, userText, attachments) {
       }
     }
   }
-  contents.push({ role: "user", parts: userParts });
+  const last = contents[contents.length - 1];
+  if (last && last.role === "user") {
+    last.parts.push(...userParts);
+  } else {
+    contents.push({ role: "user", parts: userParts });
+  }
   return contents;
 }
 
@@ -581,11 +623,11 @@ async function handleAiProxy(request, env, endpointName, fetchImpl) {
 
   const systemPrompt = String(body?.systemPrompt || "").slice(0, 20_000);
   const attachments = Array.isArray(body?.attachments) ? body.attachments.slice(0, 6) : [];
-  const history = Array.isArray(body?.history) ? body.history.slice(-16) : [];
+  const normalizedHistory = normalizeHistoryForGemini(body?.history);
   const attTextConcat = attachments
     .map((a) => (a && typeof a.text === "string" ? a.text.slice(0, 15_000) : ""))
     .join("\n");
-  const historyChars = history.reduce((acc, h) => acc + String(h?.text || h?.content || "").length, 0);
+  const historyChars = normalizedHistory.reduce((acc, h) => acc + h.text.length, 0);
   const totalInputChars = systemPrompt.length + userText.length + attTextConcat.length + historyChars;
 
   if (totalInputChars > MAX_INPUT_CHARS) {
@@ -672,7 +714,7 @@ async function handleAiProxy(request, env, endpointName, fetchImpl) {
     const contents =
       endpointName === "review"
         ? [{ role: "user", parts: [{ text: userText }] }]
-        : buildGeminiContents(history, userText, attachments);
+        : buildGeminiContents(normalizedHistory, userText, attachments);
 
     const upstream = await callGeminiUpstream(route.modelId, systemPrompt, contents, env.GEMINI_API_KEY, fetchImpl);
     const actualRawJpy = calculateCostJpy(
