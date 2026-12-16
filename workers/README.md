@@ -4,31 +4,30 @@
 
 ## 1. 初回セットアップ（恒平さん側・1回のみ）
 
-非秘密の構成（D1 バインディング `DB`・`CF_ACCESS_TEAM_DOMAIN`・`CF_ACCESS_AUD`）はリポジトリ直下の `wrangler.jsonc` を正本として固定しています。管理画面から平文変数や D1 を手動追加しても次回デプロイで上書きされるため、構成変更は必ず `wrangler.jsonc` で行います。
+デプロイと秘密情報の管理は **GitHub Actions（`.github/workflows/deploy-linq.yml`）と GitHub Repository Secrets の1か所** に完全統一しています（ADR-0011）。  
+非秘密の構成（D1 バインディング `DB`・`CF_ACCESS_TEAM_DOMAIN`・`CF_ACCESS_AUD`・必須シークレット宣言 `secrets.required`）はリポジトリ直下の `wrangler.jsonc` を正本として固定しているため、**Cloudflare 管理画面の Variables and secrets を手動で触る必要はありません**。
 
-1. **Cloudflare D1 テーブル初期化（初回のみ）**
+1. **Cloudflare D1 テーブル初期化（環境新規作成時のみ）**
    ```sh
    npx wrangler d1 execute linq-customer-db --remote --file=./workers/schema.sql
    ```
    - `linq-customer-db`（`binding: "DB"`）は `wrangler.jsonc` に紐付け済みのため、管理画面でのバインディング追加は不要です。
 
-2. **必須シークレット 2 件の登録（暗号化 Secret・デプロイで消えない）**
-   - **方法A（Cloudflare 管理画面）**: Workers → `linq` → **Settings** → 最上部の **Runtime variables and secrets**（※下部の `Settings > Builds > Variables and secrets` はビルド時専用で実行時に渡らないので注意）で、Type を **Secret** にして以下 2 件を追加して保存します。
-   - **方法B（CLI）**:
-     ```sh
-     npx wrangler secret put GEMINI_API_KEY   # 恒平さんの Google Gemini 有料 API キー（学習オフ契約）
-     npx wrangler secret put ADMIN_API_TOKEN  # 追加クレジット付与用の長いランダム文字列
-     npx wrangler secret list                 # 2 件とも登録済みであることを確認
-     ```
-   - ※`wrangler.jsonc` の `secrets.required` にこの 2 件を宣言しているため、未登録のままデプロイしようとすると `wrangler deploy` がエラーで停止し、設定抜けによるサイレント障害を物理的に防止します。
-   - ※Gemini 公開 API でモデル名が異なる場合は、`wrangler.jsonc` の `vars` に `MODEL_HYDROGEN` / `MODEL_NEON` / `MODEL_CARBON` を追記すればコード修正なしで差し替えられます。
+2. **Cloudflare 側の自動ビルドを停止（1回のみ）**
+   - Cloudflare Workers → `linq` → **Settings** → **Builds** を開き、**`Disable builds`** を押します。
+   - 以降は GitHub Actions だけが本番デプロイを担当するため、管理画面との二重実行や PR 毎の失敗がなくなります。
 
-3. **デプロイと Build watch paths 設定**
-   - `main` ブランチへのマージで Cloudflare Workers Builds が自動デプロイします（手動の場合は `npx wrangler deploy`）。
-   - ドキュメントや引き継ぎメモ更新時の不要な自動デプロイを防ぐため、Workers → `linq` → **Settings** → **Builds** → **Build watch paths** の `Include paths` に以下 3 件を設定しておくことを推奨します（公式仕様の `*` はサブディレクトリ配下にも一致します）：
-     - `workers/*`
-     - `tools/live-monitor/*`
-     - `wrangler.jsonc`
+3. **GitHub Repository Secrets に 4 件を登録（1回のみ）**
+   - リポジトリの **Settings** → **Secrets and variables** → **Actions** → **New repository secret** から以下 4 件を登録します：
+     - `CLOUDFLARE_ACCOUNT_ID`: Cloudflare アカウント ID
+     - `CLOUDFLARE_API_TOKEN`: Cloudflare（My Profile → API Tokens → Create Token → **Edit Cloudflare Workers** テンプレート）で発行したトークン
+     - `GEMINI_API_KEY`: 恒平さんの Google Gemini 有料 API キー（学習オフ契約）
+     - `ADMIN_API_TOKEN`: 追加クレジット付与および `/admin.html` 閲覧用の長いランダム文字列
+
+4. **自動デプロイと手動同期**
+   - `workers/**`、`tools/live-monitor/**`、`wrangler.jsonc`、または `.github/workflows/deploy-linq.yml` を変更して `main` へマージすると、GitHub Actions がテスト検証のうえ `wrangler@4.173.1 deploy --secrets-file` を実行し、コードと暗号化 Secret を同時に本番へ反映します。
+   - シークレットを更新した直後などに再同期したい場合は、GitHub の **Actions** → **Deploy LinQ (Cloudflare Workers)** → **Run workflow** から手動実行できます。
+   - ※Gemini 公開 API でモデル名が異なる場合は、`wrangler.jsonc` の `vars` に `MODEL_HYDROGEN` / `MODEL_NEON` / `MODEL_CARBON` を追記すればコード修正なしで差し替えられます。
 
 ## 2. 顧客の招待と追加クレジット付与（日常運用）
 
