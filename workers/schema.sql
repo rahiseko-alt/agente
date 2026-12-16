@@ -1,5 +1,5 @@
 -- Cloudflare D1 Schema for LinQ Customer Self-Serve Edition (ADR-0010)
--- 顧客の相談本文や個人情報は一切保存せず、同意証跡・月間クレジット残高・最小利用メタデータのみ保持する。
+-- 同意証跡・月間クレジット残高・最小利用メタデータ・個人設定・サポート用チャット履歴（最大90日）を保持する。
 
 CREATE TABLE IF NOT EXISTS user_quotas (
   email TEXT NOT NULL,
@@ -51,3 +51,34 @@ CREATE TABLE IF NOT EXISTS usage_events (
 
 CREATE INDEX IF NOT EXISTS idx_usage_events_email_month
   ON usage_events (email, month, created_at DESC);
+
+CREATE TABLE IF NOT EXISTS user_profiles (
+  email TEXT PRIMARY KEY,
+  industry TEXT NOT NULL DEFAULT '',
+  users_and_approver TEXT NOT NULL DEFAULT '',
+  device_os TEXT NOT NULL DEFAULT '',
+  existing_tools TEXT NOT NULL DEFAULT '',
+  ai_env TEXT NOT NULL DEFAULT '',
+  constraints_memo TEXT NOT NULL DEFAULT '',
+  updated_at TEXT NOT NULL
+);
+
+CREATE TABLE IF NOT EXISTS chat_logs (
+  id INTEGER PRIMARY KEY AUTOINCREMENT,
+  email TEXT NOT NULL,
+  session_id TEXT NOT NULL DEFAULT '',
+  endpoint TEXT NOT NULL DEFAULT 'chat',
+  mode TEXT NOT NULL DEFAULT 'normal',
+  stage TEXT NOT NULL DEFAULT 'hearing',
+  user_text TEXT NOT NULL DEFAULT '',
+  ai_text TEXT NOT NULL DEFAULT '',
+  attachment_names TEXT NOT NULL DEFAULT '',
+  blocked_out_of_scope INTEGER NOT NULL DEFAULT 0,
+  created_at TEXT NOT NULL
+);
+
+CREATE INDEX IF NOT EXISTS idx_chat_logs_email_created
+  ON chat_logs (email, created_at DESC);
+
+CREATE INDEX IF NOT EXISTS idx_chat_logs_created
+  ON chat_logs (created_at DESC);

@@ -36,3 +36,22 @@
     -d '{"email":"customer@example.com","addCredits":1000,"idempotencyKey":"2026-12-13-order-001","note":"銀行振込確認"}'
   ```
   - 同じ `idempotencyKey` を誤って2回送っても二重付与されません。
+
+## 3. 管理者用チャット履歴の確認（サポート・品質確認）
+
+サポート対応・品質確認・不具合調査のため、会話履歴（本文および添付ファイル名のみ。添付ファイルの中身・base64 は非保存）は D1 の `chat_logs` テーブルに最大 90 日間保存され、90 日を超えた古い記録は新規記録時および管理者履歴取得（`GET /api/admin/chats`）時に自動削除されます。
+
+- **ブラウザ管理画面**: `https://linq.rahiseko.workers.dev/admin.html` を開き、`ADMIN_API_TOKEN` を入力して利用者ごとのチャット履歴を閲覧・絞り込み検索できます。
+- **API 直接照会（`GET /api/admin/chats`）**:
+  ```sh
+  # 最新50件を取得
+  curl "https://linq.rahiseko.workers.dev/api/admin/chats?limit=50&offset=0" \
+    -H "Authorization: Bearer <ADMIN_API_TOKEN>"
+
+  # 特定のメールアドレスで部分一致検索
+  curl "https://linq.rahiseko.workers.dev/api/admin/chats?email=customer@example.com&limit=50" \
+    -H "Authorization: Bearer <ADMIN_API_TOKEN>"
+  ```
+  - クエリパラメータ: `email`（任意・小文字部分一致）、`limit`（既定 50、1〜200）、`offset`（既定 0、0〜10000）。
+  - レスポンスには `{ ok: true, total, limit, offset, logs, users }` が返ります。
+

@@ -1,0 +1,1134 @@
+<!DOCTYPE html>
+<html lang="ja">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="referrer" content="no-referrer">
+  <title>LinQ 管理者用チャット履歴ビューアー</title>
+  <meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self' 'unsafe-inline'; style-src 'self' 'unsafe-inline'; connect-src 'self'; img-src 'self' data:; object-src 'none'; base-uri 'self'; form-action 'self';">
+  <style>
+    :root {
+      --bg: #05070c;
+      --surface: #0b1120;
+      --panel: rgba(15, 23, 42, 0.84);
+      --panel-soft: rgba(15, 23, 42, 0.52);
+      --border: rgba(148, 163, 184, 0.18);
+      --border-hi: rgba(56, 189, 248, 0.55);
+      --accent: #38bdf8;
+      --accent-soft: rgba(56, 189, 248, 0.14);
+      --emerald: #34d399;
+      --amber: #fbbf24;
+      --danger: #f87171;
+      --text: #f1f5f9;
+      --muted: #94a3b8;
+    }
+    * { box-sizing: border-box; }
+    html, body {
+      margin: 0;
+      min-height: 100%;
+      background: radial-gradient(circle at 20% 0%, #0d1930 0%, var(--bg) 55%, #030408 100%);
+      color: var(--text);
+      font-family: "Inter", "Yu Gothic UI", "Hiragino Kaku Gothic ProN", "Meiryo UI", system-ui, sans-serif;
+      -webkit-font-smoothing: antialiased;
+    }
+    a { color: #7dd3fc; }
+
+    .header {
+      position: sticky;
+      top: 0;
+      z-index: 20;
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 12px;
+      padding: 14px 20px;
+      background: rgba(5, 7, 12, 0.9);
+      border-bottom: 1px solid var(--border);
+      backdrop-filter: blur(14px);
+    }
+    .brand {
+      display: flex;
+      align-items: center;
+      gap: 10px;
+      flex: 1;
+      min-width: 0;
+    }
+    .brand > div {
+      min-width: 0;
+    }
+    .brand-dot {
+      width: 9px;
+      height: 9px;
+      border-radius: 50%;
+      background: var(--accent);
+      box-shadow: 0 0 12px var(--accent);
+      flex-shrink: 0;
+    }
+    .brand-title {
+      font-size: 15px;
+      font-weight: 800;
+      letter-spacing: 0.03em;
+      color: #f8fafc;
+      white-space: nowrap;
+      overflow: hidden;
+      text-overflow: ellipsis;
+    }
+    .brand-sub {
+      font-size: 11px;
+      color: var(--muted);
+      margin-top: 2px;
+    }
+    .header-link {
+      border: 1px solid rgba(148, 163, 184, 0.28);
+      background: rgba(15, 23, 42, 0.85);
+      color: #e2e8f0;
+      text-decoration: none;
+      padding: 7px 12px;
+      border-radius: 9px;
+      font-size: 12px;
+      font-weight: 700;
+      white-space: nowrap;
+      flex-shrink: 0;
+    }
+    .header-link:hover { border-color: var(--accent); color: #fff; }
+
+    .container {
+      max-width: 1440px;
+      margin: 0 auto;
+      padding: 18px 20px 36px;
+      display: flex;
+      flex-direction: column;
+      gap: 16px;
+    }
+
+    .card {
+      background: var(--panel);
+      border: 1px solid var(--border);
+      border-radius: 14px;
+      padding: 16px;
+      box-shadow: 0 16px 40px rgba(0, 0, 0, 0.35);
+    }
+
+    .auth-form {
+      display: flex;
+      flex-direction: column;
+      gap: 10px;
+    }
+    .auth-row {
+      display: flex;
+      flex-wrap: wrap;
+      align-items: center;
+      gap: 8px;
+    }
+    .input-wrap {
+      position: relative;
+      flex: 1;
+      min-width: 240px;
+      display: flex;
+      align-items: center;
+      gap: 6px;
+    }
+    input[type="password"],
+    input[type="text"],
+    select {
+      background: rgba(8, 13, 24, 0.92);
+      border: 1px solid rgba(148, 163, 184, 0.28);
+      color: #f8fafc;
+      border-radius: 9px;
+      padding: 9px 12px;
+      font-size: 13px;
+      font-family: inherit;
+      outline: none;
+    }
+    input[type="password"]:focus,
+    input[type="text"]:focus,
+    select:focus {
+      border-color: var(--accent);
+    }
+    .input-wrap input { flex: 1; min-width: 0; }
+
+    .btn {
+      border: 1px solid rgba(148, 163, 184, 0.28);
+      background: rgba(15, 23, 42, 0.9);
+      color: #e2e8f0;
+      padding: 9px 14px;
+      border-radius: 9px;
+      font-size: 12.5px;
+      font-weight: 700;
+      font-family: inherit;
+      cursor: pointer;
+      white-space: nowrap;
+      transition: border-color 0.15s ease, background 0.15s ease, opacity 0.15s ease;
+    }
+    .btn:hover:not(:disabled) { border-color: var(--accent); color: #fff; }
+    .btn:disabled { opacity: 0.45; cursor: not-allowed; }
+    .btn-primary {
+      background: var(--accent);
+      border-color: var(--accent);
+      color: #020617;
+    }
+    .btn-primary:hover:not(:disabled) { filter: brightness(1.08); color: #020617; }
+    .btn-danger {
+      color: #fca5a5;
+      border-color: rgba(248, 113, 113, 0.35);
+    }
+    .btn-sm {
+      padding: 6px 11px;
+      font-size: 11.5px;
+    }
+
+    .auth-meta {
+      display: flex;
+      flex-wrap: wrap;
+      align-items: center;
+      justify-content: space-between;
+      gap: 8px;
+      font-size: 12px;
+      color: var(--muted);
+    }
+    .check-label {
+      display: inline-flex;
+      align-items: center;
+      gap: 6px;
+      cursor: pointer;
+      color: #cbd5e1;
+      user-select: none;
+    }
+    .check-label input { margin: 0; }
+
+    .status-bar {
+      padding: 10px 13px;
+      border-radius: 10px;
+      font-size: 12.5px;
+      line-height: 1.5;
+      background: rgba(15, 23, 42, 0.72);
+      border: 1px solid var(--border);
+      color: #cbd5e1;
+    }
+    .status-bar.ok {
+      border-color: rgba(52, 211, 153, 0.4);
+      background: rgba(6, 78, 59, 0.25);
+      color: #a7f3d0;
+    }
+    .status-bar.err {
+      border-color: rgba(248, 113, 113, 0.45);
+      background: rgba(127, 29, 29, 0.28);
+      color: #fecaca;
+    }
+    .status-bar.loading {
+      border-color: rgba(56, 189, 248, 0.45);
+      background: rgba(12, 74, 110, 0.25);
+      color: #bae6fd;
+    }
+
+    .layout {
+      display: grid;
+      grid-template-columns: 300px minmax(0, 1fr);
+      gap: 16px;
+      align-items: start;
+    }
+
+    .users-panel {
+      position: sticky;
+      top: 76px;
+      max-height: calc(100vh - 96px);
+      display: flex;
+      flex-direction: column;
+      gap: 10px;
+    }
+    .panel-head {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 8px;
+    }
+    .panel-title {
+      margin: 0;
+      font-size: 13.5px;
+      font-weight: 800;
+      color: #f8fafc;
+    }
+    .count-pill {
+      font-size: 11px;
+      font-weight: 700;
+      color: #7dd3fc;
+      background: rgba(56, 189, 248, 0.14);
+      border: 1px solid rgba(56, 189, 248, 0.3);
+      padding: 2px 8px;
+      border-radius: 999px;
+    }
+    .users-list {
+      overflow-y: auto;
+      display: flex;
+      flex-direction: column;
+      gap: 6px;
+      max-height: calc(100vh - 200px);
+      padding-right: 2px;
+    }
+    .user-item {
+      width: 100%;
+      text-align: left;
+      border: 1px solid rgba(148, 163, 184, 0.18);
+      background: rgba(8, 13, 24, 0.72);
+      color: #e2e8f0;
+      border-radius: 10px;
+      padding: 9px 11px;
+      cursor: pointer;
+      font-family: inherit;
+      display: flex;
+      flex-direction: column;
+      gap: 4px;
+      transition: border-color 0.15s ease, background 0.15s ease;
+    }
+    .user-item:hover {
+      border-color: rgba(56, 189, 248, 0.55);
+      background: rgba(15, 28, 52, 0.85);
+    }
+    .user-item.active {
+      border-color: var(--accent);
+      background: rgba(14, 42, 84, 0.72);
+      box-shadow: 0 0 0 1px rgba(56, 189, 248, 0.25);
+    }
+    .user-email {
+      font-size: 12.5px;
+      font-weight: 700;
+      color: #f8fafc;
+      word-break: break-all;
+    }
+    .user-meta {
+      display: flex;
+      justify-content: space-between;
+      gap: 8px;
+      font-size: 11px;
+      color: var(--muted);
+    }
+
+    .logs-panel {
+      display: flex;
+      flex-direction: column;
+      gap: 12px;
+      min-width: 0;
+    }
+    .toolbar {
+      display: flex;
+      flex-wrap: wrap;
+      align-items: center;
+      justify-content: space-between;
+      gap: 10px;
+    }
+    .search-form {
+      display: flex;
+      flex-wrap: wrap;
+      align-items: center;
+      gap: 6px;
+      flex: 1;
+      min-width: 240px;
+    }
+    .search-form input[type="text"] {
+      flex: 1;
+      min-width: 180px;
+    }
+    .pager {
+      display: flex;
+      flex-wrap: wrap;
+      align-items: center;
+      gap: 8px;
+      justify-content: flex-end;
+    }
+    .pager-info {
+      font-size: 12px;
+      color: #cbd5e1;
+      white-space: nowrap;
+    }
+
+    .logs-list {
+      display: flex;
+      flex-direction: column;
+      gap: 12px;
+    }
+    .empty-state {
+      text-align: center;
+      padding: 36px 16px;
+      color: var(--muted);
+      font-size: 13px;
+      border: 1px dashed rgba(148, 163, 184, 0.24);
+      border-radius: 12px;
+      background: rgba(8, 13, 24, 0.45);
+    }
+
+    .log-card {
+      background: rgba(8, 13, 24, 0.86);
+      border: 1px solid rgba(148, 163, 184, 0.2);
+      border-radius: 12px;
+      padding: 13px 14px;
+      display: flex;
+      flex-direction: column;
+      gap: 10px;
+    }
+    .log-card.blocked {
+      border-color: rgba(248, 113, 113, 0.48);
+      background: rgba(34, 12, 20, 0.65);
+    }
+    .log-meta {
+      display: flex;
+      flex-wrap: wrap;
+      align-items: center;
+      gap: 6px 8px;
+      padding-bottom: 8px;
+      border-bottom: 1px solid rgba(148, 163, 184, 0.14);
+      font-size: 11.5px;
+    }
+    .log-time {
+      font-weight: 700;
+      color: #e2e8f0;
+      font-variant-numeric: tabular-nums;
+    }
+    .log-email-btn {
+      border: none;
+      background: rgba(56, 189, 248, 0.14);
+      color: #bae6fd;
+      border-radius: 6px;
+      padding: 2px 8px;
+      font-size: 11.5px;
+      font-weight: 700;
+      font-family: inherit;
+      cursor: pointer;
+      word-break: break-all;
+    }
+    .log-email-btn:hover { background: rgba(56, 189, 248, 0.26); color: #fff; }
+    .badge {
+      display: inline-flex;
+      align-items: center;
+      padding: 2px 7px;
+      border-radius: 999px;
+      font-size: 10.5px;
+      font-weight: 700;
+      border: 1px solid rgba(148, 163, 184, 0.24);
+      background: rgba(30, 41, 59, 0.8);
+      color: #cbd5e1;
+    }
+    .badge-mode-normal { border-color: rgba(56, 189, 248, 0.35); color: #7dd3fc; }
+    .badge-mode-high { border-color: rgba(167, 139, 250, 0.45); color: #c4b5fd; }
+    .badge-mode-ultra { border-color: rgba(251, 191, 36, 0.5); color: #fde68a; }
+    .badge-stage { border-color: rgba(52, 211, 153, 0.35); color: #6ee7b7; }
+    .badge-blocked {
+      border-color: rgba(248, 113, 113, 0.6);
+      background: rgba(153, 27, 27, 0.55);
+      color: #fecaca;
+    }
+    .badge-ok {
+      border-color: rgba(52, 211, 153, 0.3);
+      background: rgba(6, 78, 59, 0.35);
+      color: #a7f3d0;
+    }
+
+    .log-submeta {
+      display: flex;
+      flex-wrap: wrap;
+      gap: 6px 16px;
+      font-size: 11.5px;
+      color: var(--muted);
+    }
+    .log-submeta strong { color: #cbd5e1; font-weight: 700; }
+
+    .msg-grid {
+      display: grid;
+      grid-template-columns: 1fr 1fr;
+      gap: 10px;
+    }
+    .msg-box {
+      border-radius: 10px;
+      padding: 10px 12px;
+      border: 1px solid rgba(148, 163, 184, 0.16);
+      background: rgba(15, 23, 42, 0.65);
+      min-width: 0;
+      display: flex;
+      flex-direction: column;
+      gap: 6px;
+    }
+    .msg-box.user {
+      border-color: rgba(56, 189, 248, 0.28);
+      background: rgba(14, 34, 62, 0.45);
+    }
+    .msg-box-head {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 8px;
+      font-size: 11px;
+      font-weight: 800;
+      color: #93c5fd;
+    }
+    .msg-box.ai .msg-box-head { color: #6ee7b7; }
+    .msg-body {
+      margin: 0;
+      font-size: 12.5px;
+      line-height: 1.62;
+      color: #f1f5f9;
+      white-space: pre-wrap;
+      word-break: break-word;
+      font-family: inherit;
+    }
+    .msg-body.clamped {
+      max-height: 220px;
+      overflow: hidden;
+      mask-image: linear-gradient(180deg, #000 72%, transparent 100%);
+      -webkit-mask-image: linear-gradient(180deg, #000 72%, transparent 100%);
+    }
+    .expand-btn {
+      align-self: flex-start;
+      border: 1px solid rgba(148, 163, 184, 0.25);
+      background: rgba(15, 23, 42, 0.85);
+      color: #7dd3fc;
+      border-radius: 7px;
+      padding: 3px 9px;
+      font-size: 11px;
+      font-weight: 700;
+      font-family: inherit;
+      cursor: pointer;
+    }
+    .expand-btn:hover { border-color: var(--accent); color: #fff; }
+
+    @media (max-width: 960px) {
+      .layout { grid-template-columns: 1fr; }
+      .users-panel { position: static; max-height: none; }
+      .users-list { max-height: 240px; }
+      .msg-grid { grid-template-columns: 1fr; }
+    }
+    @media (max-width: 600px) {
+      .header { padding: 12px 14px; }
+      .container { padding: 12px 12px 28px; }
+      .card { padding: 12px; }
+      input[type="password"], input[type="text"], select { font-size: 16px; }
+    }
+  </style>
+</head>
+<body>
+  <header class="header">
+    <div class="brand">
+      <span class="brand-dot" aria-hidden="true"></span>
+      <div>
+        <div class="brand-title">LinQ Admin — チャット履歴ビューアー</div>
+        <div class="brand-sub">サポート・品質確認用（本文・添付ファイル名のみ／最大90日保存・添付中身は非保存）</div>
+      </div>
+    </div>
+    <a class="header-link" href="./" target="_blank" rel="noopener noreferrer">← LinQ 本体へ</a>
+  </header>
+
+  <main class="container">
+    <section class="card" aria-label="管理者認証">
+      <form class="auth-form" id="authForm" autocomplete="off">
+        <div class="auth-row">
+          <div class="input-wrap">
+            <input type="password" id="adminTokenInput" placeholder="ADMIN_API_TOKEN を入力してください" autocomplete="off" spellcheck="false" aria-label="管理者APIトークン">
+            <button type="button" class="btn" id="btnToggleToken" aria-pressed="false">表示</button>
+          </div>
+          <button type="submit" class="btn btn-primary" id="btnLoadLogs">履歴を読み込む</button>
+          <button type="button" class="btn btn-danger" id="btnClearSession">クリア</button>
+        </div>
+        <div class="auth-meta">
+          <label class="check-label" for="rememberToken">
+            <input type="checkbox" id="rememberToken">
+            <span>このタブを閉じるまでトークンを記憶する（sessionStorage・既定OFF）</span>
+          </label>
+          <span>※ トークンは Authorization ヘッダーのみで使用し、URL パラメータには一切載せません。</span>
+        </div>
+      </form>
+    </section>
+
+    <div class="status-bar" id="statusBar" role="status" aria-live="polite">
+      ADMIN_API_TOKEN を入力して「履歴を読み込む」を押してください。
+    </div>
+
+    <div class="layout">
+      <aside class="card users-panel" aria-label="ユーザー一覧">
+        <div class="panel-head">
+          <h2 class="panel-title">ユーザー一覧</h2>
+          <span class="count-pill" id="usersCountBadge">0名</span>
+        </div>
+        <button type="button" class="user-item active" id="btnAllUsers">
+          <span class="user-email">すべてのユーザー（全件）</span>
+          <span class="user-meta"><span id="allUsersMeta">未読込</span></span>
+        </button>
+        <div class="users-list" id="usersList"></div>
+      </aside>
+
+      <section class="card logs-panel" aria-label="会話履歴一覧">
+        <div class="toolbar">
+          <form class="search-form" id="searchForm" autocomplete="off">
+            <input type="text" id="emailSearchInput" placeholder="メールアドレスで絞り込み（部分一致）" aria-label="メールアドレス検索">
+            <button type="submit" class="btn btn-sm">絞り込み</button>
+            <button type="button" class="btn btn-sm" id="btnResetFilter">解除</button>
+          </form>
+          <div class="pager">
+            <label for="limitSelect" style="font-size:12px;color:#94a3b8;">表示件数</label>
+            <select id="limitSelect" aria-label="1ページの表示件数">
+              <option value="20">20件</option>
+              <option value="50" selected>50件</option>
+              <option value="100">100件</option>
+              <option value="200">200件</option>
+            </select>
+            <button type="button" class="btn btn-sm" id="btnPrevTop" disabled>◀ 前へ</button>
+            <span class="pager-info" id="pagerInfoTop">0 件</span>
+            <button type="button" class="btn btn-sm" id="btnNextTop" disabled>次へ ▶</button>
+          </div>
+        </div>
+
+        <div class="logs-list" id="logsList">
+          <div class="empty-state">まだ履歴を読み込んでいません。</div>
+        </div>
+
+        <div class="pager" id="bottomPager">
+          <button type="button" class="btn btn-sm" id="btnPrevBottom" disabled>◀ 前へ</button>
+          <span class="pager-info" id="pagerInfoBottom">0 件</span>
+          <button type="button" class="btn btn-sm" id="btnNextBottom" disabled>次へ ▶</button>
+        </div>
+      </section>
+    </div>
+  </main>
+
+  <script>
+    (function () {
+      "use strict";
+
+      const TOKEN_SESSION_KEY = "linq_admin_api_token_v1";
+      const COLLAPSE_THRESHOLD = 900;
+
+      const state = {
+        emailFilter: "",
+        limit: 50,
+        offset: 0,
+        total: 0,
+        users: [],
+        logs: [],
+        loading: false,
+        loadSeq: 0,
+        abortCtrl: null,
+        lastVerifiedToken: "",
+      };
+
+      const authForm = document.getElementById("authForm");
+      const adminTokenInput = document.getElementById("adminTokenInput");
+      const btnToggleToken = document.getElementById("btnToggleToken");
+      const rememberToken = document.getElementById("rememberToken");
+      const btnLoadLogs = document.getElementById("btnLoadLogs");
+      const btnClearSession = document.getElementById("btnClearSession");
+      const statusBar = document.getElementById("statusBar");
+
+      const usersCountBadge = document.getElementById("usersCountBadge");
+      const btnAllUsers = document.getElementById("btnAllUsers");
+      const allUsersMeta = document.getElementById("allUsersMeta");
+      const usersListEl = document.getElementById("usersList");
+
+      const searchForm = document.getElementById("searchForm");
+      const emailSearchInput = document.getElementById("emailSearchInput");
+      const btnResetFilter = document.getElementById("btnResetFilter");
+      const limitSelect = document.getElementById("limitSelect");
+      const btnPrevTop = document.getElementById("btnPrevTop");
+      const btnNextTop = document.getElementById("btnNextTop");
+      const pagerInfoTop = document.getElementById("pagerInfoTop");
+      const btnPrevBottom = document.getElementById("btnPrevBottom");
+      const btnNextBottom = document.getElementById("btnNextBottom");
+      const pagerInfoBottom = document.getElementById("pagerInfoBottom");
+      const logsListEl = document.getElementById("logsList");
+
+      function setStatus(text, kind) {
+        statusBar.textContent = text;
+        statusBar.className = kind ? "status-bar " + kind : "status-bar";
+      }
+
+      function formatJstTime(iso) {
+        if (!iso) return "-";
+        const d = new Date(iso);
+        if (Number.isNaN(d.getTime())) return String(iso);
+        try {
+          return new Intl.DateTimeFormat("ja-JP", {
+            timeZone: "Asia/Tokyo",
+            year: "numeric",
+            month: "2-digit",
+            day: "2-digit",
+            hour: "2-digit",
+            minute: "2-digit",
+            second: "2-digit",
+            hour12: false,
+          }).format(d);
+        } catch (_) {
+          return String(iso);
+        }
+      }
+
+      function syncStoredToken(verifiedToken) {
+        const tok = typeof verifiedToken === "string" ? verifiedToken : state.lastVerifiedToken;
+        try {
+          if (rememberToken.checked && tok && tok === adminTokenInput.value.trim()) {
+            sessionStorage.setItem(TOKEN_SESSION_KEY, tok);
+          } else {
+            sessionStorage.removeItem(TOKEN_SESSION_KEY);
+          }
+        } catch (_) {}
+      }
+
+      function restoreStoredToken() {
+        try {
+          const saved = sessionStorage.getItem(TOKEN_SESSION_KEY);
+          if (saved) {
+            adminTokenInput.value = saved;
+            rememberToken.checked = true;
+            state.lastVerifiedToken = saved;
+          }
+        } catch (_) {}
+      }
+
+      function renderUsers() {
+        usersListEl.replaceChildren();
+        const users = Array.isArray(state.users) ? state.users : [];
+        usersCountBadge.textContent = String(users.length) + "名";
+
+        const totalAllCount = users.reduce(function (acc, u) {
+          return acc + (Number(u && u.count) || 0);
+        }, 0);
+        allUsersMeta.textContent = users.length
+          ? "合計 " + totalAllCount.toLocaleString() + " 件"
+          : "記録なし";
+        btnAllUsers.classList.toggle("active", !state.emailFilter);
+
+        for (let i = 0; i < users.length; i++) {
+          const u = users[i] || {};
+          const email = String(u.email || "");
+          const count = Number(u.count || 0);
+          const lastAt = String(u.lastAt || "");
+
+          const btn = document.createElement("button");
+          btn.type = "button";
+          btn.className = "user-item" + (state.emailFilter === email.toLowerCase() ? " active" : "");
+
+          const emailSpan = document.createElement("span");
+          emailSpan.className = "user-email";
+          emailSpan.textContent = email || "(不明)";
+
+          const metaRow = document.createElement("span");
+          metaRow.className = "user-meta";
+
+          const countSpan = document.createElement("span");
+          countSpan.textContent = count.toLocaleString() + " 件";
+
+          const timeSpan = document.createElement("span");
+          timeSpan.textContent = formatJstTime(lastAt);
+          timeSpan.title = lastAt;
+
+          metaRow.appendChild(countSpan);
+          metaRow.appendChild(timeSpan);
+          btn.appendChild(emailSpan);
+          btn.appendChild(metaRow);
+
+          btn.addEventListener("click", function () {
+            selectEmailFilter(email);
+          });
+          usersListEl.appendChild(btn);
+        }
+      }
+
+      function createMessageBox(title, bodyText, boxClass) {
+        const box = document.createElement("div");
+        box.className = "msg-box " + boxClass;
+
+        const head = document.createElement("div");
+        head.className = "msg-box-head";
+
+        const label = document.createElement("span");
+        label.textContent = title;
+
+        const lenNote = document.createElement("span");
+        const safeText = String(bodyText || "");
+        lenNote.textContent = safeText.length.toLocaleString() + " 文字";
+
+        head.appendChild(label);
+        head.appendChild(lenNote);
+
+        const pre = document.createElement("pre");
+        pre.className = "msg-body";
+        pre.textContent = safeText || "（空）";
+
+        box.appendChild(head);
+        box.appendChild(pre);
+
+        if (safeText.length > COLLAPSE_THRESHOLD) {
+          pre.classList.add("clamped");
+          const toggleBtn = document.createElement("button");
+          toggleBtn.type = "button";
+          toggleBtn.className = "expand-btn";
+          toggleBtn.textContent = "全文を表示";
+          toggleBtn.addEventListener("click", function () {
+            const isClamped = pre.classList.toggle("clamped");
+            toggleBtn.textContent = isClamped ? "全文を表示" : "折りたたむ";
+          });
+          box.appendChild(toggleBtn);
+        }
+
+        return box;
+      }
+
+      function createSubMetaItem(label, value) {
+        const span = document.createElement("span");
+        const strong = document.createElement("strong");
+        strong.textContent = label + ": ";
+        const textNode = document.createTextNode(value);
+        span.appendChild(strong);
+        span.appendChild(textNode);
+        return span;
+      }
+
+      function renderLogs() {
+        logsListEl.replaceChildren();
+        const logs = Array.isArray(state.logs) ? state.logs : [];
+
+        if (!logs.length) {
+          const empty = document.createElement("div");
+          empty.className = "empty-state";
+          empty.textContent = state.emailFilter
+            ? "条件「" + state.emailFilter + "」に一致するチャット履歴はありません。"
+            : "保存されているチャット履歴はまだありません。";
+          logsListEl.appendChild(empty);
+          return;
+        }
+
+        for (let i = 0; i < logs.length; i++) {
+          const item = logs[i] || {};
+          const blocked = Boolean(item.blockedOutOfScope);
+          const modeVal = String(item.mode || "normal").toLowerCase();
+          const stageVal = String(item.stage || "-");
+          const endpointVal = String(item.endpoint || "chat");
+          const emailVal = String(item.email || "");
+          const sessionIdVal = String(item.sessionId || "").trim() || "（なし）";
+          const attNamesVal = String(item.attachmentNames || "").trim() || "なし";
+          const createdAtVal = String(item.createdAt || "");
+
+          const card = document.createElement("article");
+          card.className = blocked ? "log-card blocked" : "log-card";
+
+          const meta = document.createElement("div");
+          meta.className = "log-meta";
+
+          const timeEl = document.createElement("span");
+          timeEl.className = "log-time";
+          timeEl.textContent = formatJstTime(createdAtVal);
+          timeEl.title = createdAtVal;
+          meta.appendChild(timeEl);
+
+          const emailBtn = document.createElement("button");
+          emailBtn.type = "button";
+          emailBtn.className = "log-email-btn";
+          emailBtn.textContent = emailVal || "(不明)";
+          emailBtn.title = "このユーザーの履歴だけ絞り込む";
+          emailBtn.addEventListener("click", function () {
+            selectEmailFilter(emailVal);
+          });
+          meta.appendChild(emailBtn);
+
+          const modeBadge = document.createElement("span");
+          modeBadge.className =
+            "badge " +
+            (modeVal === "ultra"
+              ? "badge-mode-ultra"
+              : modeVal === "high"
+                ? "badge-mode-high"
+                : "badge-mode-normal");
+          modeBadge.textContent = "モード: " + modeVal.toUpperCase();
+          meta.appendChild(modeBadge);
+
+          const stageBadge = document.createElement("span");
+          stageBadge.className = "badge badge-stage";
+          stageBadge.textContent = "工程: " + stageVal;
+          meta.appendChild(stageBadge);
+
+          const epBadge = document.createElement("span");
+          epBadge.className = "badge";
+          epBadge.textContent = "種別: " + endpointVal;
+          meta.appendChild(epBadge);
+
+          const blockBadge = document.createElement("span");
+          blockBadge.className = blocked ? "badge badge-blocked" : "badge badge-ok";
+          blockBadge.textContent = blocked ? "ブロック: 対象外ブロック" : "ブロック: なし";
+          meta.appendChild(blockBadge);
+
+          card.appendChild(meta);
+
+          const subMeta = document.createElement("div");
+          subMeta.className = "log-submeta";
+          subMeta.appendChild(createSubMetaItem("セッションID", sessionIdVal));
+          subMeta.appendChild(createSubMetaItem("添付ファイル名", attNamesVal));
+          if (item.id !== undefined && item.id !== null) {
+            subMeta.appendChild(createSubMetaItem("ログID", "#" + String(item.id)));
+          }
+          card.appendChild(subMeta);
+
+          const grid = document.createElement("div");
+          grid.className = "msg-grid";
+          grid.appendChild(createMessageBox("ユーザー入力", item.userText, "user"));
+          grid.appendChild(createMessageBox("AI 応答", item.aiText, "ai"));
+          card.appendChild(grid);
+
+          logsListEl.appendChild(card);
+        }
+      }
+
+      function renderPager() {
+        const total = Math.max(0, Number(state.total || 0));
+        const limit = Math.max(1, Number(state.limit || 50));
+        const offset = Math.max(0, Number(state.offset || 0));
+        const count = Array.isArray(state.logs) ? state.logs.length : 0;
+
+        const hasPrev = offset > 0;
+        const hasNext = offset + count < total;
+
+        let infoText = "0 件";
+        if (total > 0 && count > 0) {
+          const from = offset + 1;
+          const to = offset + count;
+          const page = Math.floor(offset / limit) + 1;
+          const totalPages = Math.max(1, Math.ceil(total / limit));
+          infoText =
+            from.toLocaleString() +
+            "〜" +
+            to.toLocaleString() +
+            " / 全 " +
+            total.toLocaleString() +
+            " 件（" +
+            page +
+            " / " +
+            totalPages +
+            " ページ）";
+        } else if (total > 0) {
+          infoText = "全 " + total.toLocaleString() + " 件";
+        }
+
+        pagerInfoTop.textContent = infoText;
+        pagerInfoBottom.textContent = infoText;
+        btnPrevTop.disabled = state.loading || !hasPrev;
+        btnPrevBottom.disabled = state.loading || !hasPrev;
+        btnNextTop.disabled = state.loading || !hasNext;
+        btnNextBottom.disabled = state.loading || !hasNext;
+      }
+
+      function formatApiError(status, data) {
+        const code = String((data && data.error) || "").toUpperCase();
+        if (status === 403 || code === "FORBIDDEN") {
+          return "認証に失敗しました。ADMIN_API_TOKEN が正しいか確認してください。";
+        }
+        if (code === "ADMIN_NOT_CONFIGURED") {
+          return "サーバー側に ADMIN_API_TOKEN が未設定です。Workers の Secret 設定を確認してください。";
+        }
+        if (code === "DB_NOT_CONFIGURED") {
+          return "サーバー側の D1 データベースが未設定です。";
+        }
+        if (status === 404) {
+          return "管理者 API（/api/admin/chats）が見つかりません。Workers 本番環境から開いているか確認してください。";
+        }
+        return "履歴の読み込みに失敗しました（HTTP " + String(status) + "）。";
+      }
+
+      async function fetchChats(requestedOffset) {
+        const token = adminTokenInput.value.trim();
+        if (!token) {
+          setStatus("ADMIN_API_TOKEN を入力してから「履歴を読み込む」を押してください。", "err");
+          adminTokenInput.focus();
+          return;
+        }
+
+        const targetOffset =
+          requestedOffset !== undefined && Number.isFinite(Number(requestedOffset))
+            ? Math.max(0, Math.trunc(Number(requestedOffset)))
+            : state.offset;
+
+        if (state.abortCtrl) {
+          try { state.abortCtrl.abort(); } catch (_) {}
+        }
+        const ctrl = new AbortController();
+        state.abortCtrl = ctrl;
+        const mySeq = ++state.loadSeq;
+
+        state.loading = true;
+        btnLoadLogs.disabled = true;
+        renderPager();
+        setStatus("チャット履歴を読み込んでいます…", "loading");
+
+        const params = new URLSearchParams();
+        if (state.emailFilter) {
+          params.set("email", state.emailFilter);
+        }
+        params.set("limit", String(state.limit));
+        params.set("offset", String(targetOffset));
+
+        try {
+          const res = await fetch("/api/admin/chats?" + params.toString(), {
+            method: "GET",
+            headers: {
+              Authorization: "Bearer " + token,
+              Accept: "application/json",
+            },
+            signal: ctrl.signal,
+          });
+          const rawData = await res.json().catch(function () { return null; });
+          const data = rawData && typeof rawData === "object" && !Array.isArray(rawData) ? rawData : {};
+          if (mySeq !== state.loadSeq) return;
+
+          if (!res.ok) {
+            if (res.status === 403 || String(data.error || "").toUpperCase() === "FORBIDDEN") {
+              state.lastVerifiedToken = "";
+              try { sessionStorage.removeItem(TOKEN_SESSION_KEY); } catch (_) {}
+              state.total = 0;
+              state.offset = 0;
+              state.logs = [];
+              state.users = [];
+              renderUsers();
+              logsListEl.replaceChildren();
+              const empty = document.createElement("div");
+              empty.className = "empty-state";
+              empty.textContent = "認証に失敗したため、表示していた履歴をクリアしました。";
+              logsListEl.appendChild(empty);
+              renderPager();
+            }
+            setStatus(formatApiError(res.status, data), "err");
+            return;
+          }
+
+          state.lastVerifiedToken = token;
+          syncStoredToken(token);
+
+          state.total = Number(data.total || 0);
+          state.limit = Number(data.limit || state.limit);
+          state.offset = Number.isFinite(Number(data.offset)) ? Number(data.offset) : targetOffset;
+          state.logs = Array.isArray(data.logs) ? data.logs : [];
+          state.users = Array.isArray(data.users) ? data.users : [];
+
+          renderUsers();
+          renderLogs();
+          renderPager();
+
+          const scopeNote = state.emailFilter ? "（絞込: " + state.emailFilter + "）" : "（全ユーザー）";
+          setStatus(
+            "✓ 読み込み完了" + scopeNote + " — 対象 " + state.total.toLocaleString() + " 件中 " + state.logs.length.toLocaleString() + " 件を表示しています。",
+            "ok"
+          );
+        } catch (err) {
+          if (err && err.name === "AbortError") return;
+          if (mySeq !== state.loadSeq) return;
+          setStatus("通信エラーが発生しました。ネットワーク状態を確認して再試行してください。", "err");
+        } finally {
+          if (mySeq === state.loadSeq) {
+            state.loading = false;
+            btnLoadLogs.disabled = false;
+            renderPager();
+          }
+          if (state.abortCtrl === ctrl) {
+            state.abortCtrl = null;
+          }
+        }
+      }
+
+      function selectEmailFilter(email) {
+        const cleaned = String(email || "").trim().toLowerCase();
+        state.emailFilter = cleaned;
+        emailSearchInput.value = cleaned;
+        renderUsers();
+        if (adminTokenInput.value.trim()) {
+          fetchChats(0);
+        } else {
+          state.offset = 0;
+        }
+      }
+
+      authForm.addEventListener("submit", function (ev) {
+        ev.preventDefault();
+        fetchChats(0);
+      });
+
+      btnToggleToken.addEventListener("click", function () {
+        const showing = adminTokenInput.type === "text";
+        adminTokenInput.type = showing ? "password" : "text";
+        btnToggleToken.textContent = showing ? "表示" : "隠す";
+        btnToggleToken.setAttribute("aria-pressed", showing ? "false" : "true");
+      });
+
+      rememberToken.addEventListener("change", function () {
+        syncStoredToken();
+      });
+
+      btnClearSession.addEventListener("click", function () {
+        if (state.abortCtrl) {
+          try { state.abortCtrl.abort(); } catch (_) {}
+          state.abortCtrl = null;
+        }
+        state.loadSeq += 1;
+        state.loading = false;
+        state.lastVerifiedToken = "";
+        adminTokenInput.value = "";
+        adminTokenInput.type = "password";
+        btnToggleToken.textContent = "表示";
+        btnToggleToken.setAttribute("aria-pressed", "false");
+        rememberToken.checked = false;
+        try { sessionStorage.removeItem(TOKEN_SESSION_KEY); } catch (_) {}
+        state.emailFilter = "";
+        state.offset = 0;
+        state.total = 0;
+        state.users = [];
+        state.logs = [];
+        emailSearchInput.value = "";
+        btnLoadLogs.disabled = false;
+        renderUsers();
+        logsListEl.replaceChildren();
+        const empty = document.createElement("div");
+        empty.className = "empty-state";
+        empty.textContent = "トークンと表示内容をクリアしました。";
+        logsListEl.appendChild(empty);
+        renderPager();
+        setStatus("トークンと表示中の履歴をクリアしました。", "");
+      });
+
+      btnAllUsers.addEventListener("click", function () {
+        selectEmailFilter("");
+      });
+
+      searchForm.addEventListener("submit", function (ev) {
+        ev.preventDefault();
+        selectEmailFilter(emailSearchInput.value);
+      });
+
+      btnResetFilter.addEventListener("click", function () {
+        selectEmailFilter("");
+      });
+
+      limitSelect.addEventListener("change", function () {
+        const val = Number.parseInt(limitSelect.value, 10);
+        state.limit = Number.isFinite(val) ? Math.min(200, Math.max(1, val)) : 50;
+        if (adminTokenInput.value.trim()) {
+          fetchChats(0);
+        } else {
+          state.offset = 0;
+        }
+      });
+
+      function goPrev() {
+        if (state.offset <= 0) return;
+        const nextOffset = Math.max(0, state.offset - state.limit);
+        fetchChats(nextOffset);
+      }
+
+      function goNext() {
+        if (state.offset + state.logs.length >= state.total) return;
+        const nextOffset = state.offset + state.limit;
+        fetchChats(nextOffset);
+      }
+
+      btnPrevTop.addEventListener("click", goPrev);
+      btnPrevBottom.addEventListener("click", goPrev);
+      btnNextTop.addEventListener("click", goNext);
+      btnNextBottom.addEventListener("click", goNext);
+
+      restoreStoredToken();
+      renderUsers();
+      renderPager();
+    })();
+  </script>
+</body>
+</html>

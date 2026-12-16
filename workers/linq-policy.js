@@ -5,7 +5,7 @@
  * 内部原価（円）やモデル ID（Hydrogen / Neon / Carbon）は顧客向けレスポンスへ一切返さない。
  */
 
-export const TERMS_VERSION = "2026-12-13.v1";
+export const TERMS_VERSION = "2026-12-16.v2";
 
 /**
  * 民法548条の2〜4（定型約款）・消費者契約法第8条（2023年改正サルベージ条項規制含む）準拠。
@@ -29,7 +29,7 @@ export const TERMS_TEXT = `LinQ 利用規約・重要確認事項（版数: ${TE
 第3条（入力データ・外部 AI 送信および個人情報・機密情報の禁止）
 1. 本サービスに入力されたテキストおよび添付資料は、回答および成果物生成のため、Google Gemini API（外部 AI 基盤モデル）へ送信されます。
 2. 利用者は、第三者の個人情報（実名・住所・電話番号・メールアドレス・マイナンバー等）、秘密保持契約（NDA）で外部送信が禁じられた機密情報、API キー・パスワード等の認証情報を入力してはなりません。
-3. 本サービスは、会話履歴・生成ファイルを原則として利用者端末のブラウザ内に保存します。重要な成果物は速やかに利用者自身で ZIP ダウンロードし、手元へバックアップしてください。
+3. 本サービスは、サポート対応・品質確認・不具合調査のため、会話履歴（本文および添付ファイル名のみ。添付ファイルの中身は保存せず、最大90日保存後に自動削除します）および利用者が登録した個人設定を当社管理サーバーへ保存します。生成ファイル本体は利用者端末のブラウザ内に保存されるため、重要な成果物は速やかに利用者自身で ZIP ダウンロードし、手元へバックアップすることを推奨します。
 
 第4条（禁止事項および利用制限）
 1. プロンプトインジェクション（本サービスの安全制御を迂回・無効化しようとする入力）、不正アクセス、利用上限の回避行為、法令または公序良俗に反する利用を禁止します。
@@ -265,7 +265,7 @@ export function detectOutOfScopeInRequest(text) {
       const globalRe = new RegExp(re.source, flags);
       for (const m of src.matchAll(globalRe)) {
         const idx = m.index ?? 0;
-        const after = src.slice(idx + m[0].length, idx + m[0].length + 18);
+        const after = src.slice(idx + m[0].length, idx + m[0].length + 18).split(/[\r\n。！？!?]/)[0];
         if (NEGATION_TAIL_RE.test(after)) continue;
         matched = true;
         break;
@@ -322,4 +322,37 @@ export function formatOutOfScopeNotice(rules) {
     "\n\nLinQ では、PC 向けブラウザツール・静的 Web サイト・かんたんな PWA（無料公開手順ナビ付き）・専用 AI エージェント一式を作成できます。" +
     "対象外機能を外した構成で進めるか、個別開発として窓口へご相談ください。"
   );
+}
+
+/**
+ * 利用者個人設定（user_profiles）の許可フィールドと最大文字数定義。
+ */
+export const PROFILE_FIELDS = Object.freeze({
+  industry: 300,
+  users_and_approver: 300,
+  device_os: 300,
+  existing_tools: 300,
+  ai_env: 300,
+  constraints_memo: 1000,
+});
+
+/**
+ * 利用者個人設定の入力を正規化する（制御文字除去・前後空白除去・最大文字数制限）。
+ * constraints_memo のみ改行（\n）を保持し、それ以外の制御文字は除去する。
+ */
+export function sanitizeUserProfile(raw) {
+  const src = raw && typeof raw === "object" ? raw : {};
+  const out = {};
+  for (const [key, maxLen] of Object.entries(PROFILE_FIELDS)) {
+    let val = typeof src[key] === "string" ? src[key] : "";
+    if (key === "constraints_memo") {
+      val = val
+        .replace(/\r\n?/g, "\n")
+        .replace(/[\u0000-\u0008\u000B\u000C\u000E-\u001F\u007F]/g, "");
+    } else {
+      val = val.replace(/[\u0000-\u001F\u007F]/g, "");
+    }
+    out[key] = val.trim().slice(0, maxLen);
+  }
+  return out;
 }
