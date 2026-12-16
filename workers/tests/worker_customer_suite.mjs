@@ -13,11 +13,13 @@ import { DatabaseSync } from "node:sqlite";
 import { webcrypto } from "node:crypto";
 import { handleWorkerRequest } from "../linq-api.js";
 import {
+  PROFILE_FIELDS,
   TERMS_TEXT,
   TERMS_VERSION,
   computeSha256Hex,
   detectOutOfScopeInRequest,
   resolveModelRoute,
+  sanitizeUserProfile,
 } from "../linq-policy.js";
 
 const subtle = webcrypto.subtle;
@@ -571,6 +573,648 @@ await test("8. 独立レビュー指摘回帰（否定前置すり抜け・添�
   assert.equal(p2.status, 200);
   const q8 = db._raw.prepare("SELECT bonus_jpy FROM user_quotas WHERE email = ?").get("user8@example.com");
   assert.equal(q8.bonus_jpy, 200.0);
+});
+
+await test("9. 個人設定（/api/me・GET/PUT /api/profile）の保存・取得・ユーザー分離・文字数制限・自己マイグレーション", async () => {
+  // 既存旧D1（user_profiles / chat_logs 未作成）を模擬して自己マイグレーションを検証
+  const db = createMockD1();
+  db._raw.exec("DROP TABLE user_profiles; DROP TABLE chat_logs;");
+  const env = makeEnv(db);
+  const jwtA = await makeValidJwt("alice@example.com");
+  const jwtB = await makeValidJwt("bob@example.com");
+
+  // 未認証は 401
+  let r = await handleWorkerRequest(new Request("https://linq.example/api/profile"), env);
+  assert.equal(r.status, 401);
+  r = await handleWorkerRequest(
+    new Request("https://linq.example/api/profile", { method: "PUT", body: "{}" }),
+    env
+  );
+  assert.equal(r.status, 401);
+
+  // /api/me 初回は6項目すべて空文字列（同時に user_profiles / chat_logs が自動作成される）
+  r = await handleWorkerRequest(
+    new Request("https://linq.example/api/me", { headers: { "Cf-Access-Jwt-Assertion": jwtA } }),
+    env
+  );
+  assert.equal(r.status, 200);
+  const meA = await r.json();
+  assert.deepEqual(Object.keys(meA.profile).sort(), Object.keys(PROFILE_FIELDS).sort());
+  for (const key of Object.keys(PROFILE_FIELDS)) {
+    assert.equal(meA.profile[key], "");
+  }
+
+  // 未同意での PUT /api/profile は 403 CONSENT_REQUIRED（H-2）
+  r = await handleWorkerRequest(
+    new Request("https://linq.example/api/profile", {
+      method: "PUT",
+      headers: { "Cf-Access-Jwt-Assertion": jwtA, "Content-Type": "application/json" },
+      body: JSON.stringify({ industry: "未同意保存テスト" }),
+    }),
+    env
+  );
+  assert.equal(r.status, 403);
+  const unconsentedErr = await r.json();
+  assert.equal(unconsentedErr.error, "CONSENT_REQUIRED");
+  assert.equal(unconsentedErr.termsVersion, TERMS_VERSION);
+  assert.equal(unconsentedErr.termsSha256, await computeSha256Hex(TERMS_TEXT));
+  assert.ok(unconsentedErr.termsText.includes("個人設定"));
+
+  // v2 規約同意後は PUT /api/profile が 200 成功
+  const expectedHashA = await computeSha256Hex(TERMS_TEXT);
+  r = await handleWorkerRequest(
+    new Request("https://linq.example/api/consent", {
+      method: "POST",
+      headers: { "Cf-Access-Jwt-Assertion": jwtA, "Content-Type": "application/json" },
+      body: JSON.stringify({
+        termsVersion: TERMS_VERSION,
+        termsSha256: expectedHashA,
+        scrolledToBottom: true,
+        checkboxChecked: true,
+      }),
+    }),
+    env
+  );
+  assert.equal(r.status, 200);
+
+  // PUT /api/profile で文字数制限・制御文字除去・email偽装無視を確認
+  const longText = "あ".repeat(400);
+  const longMemo = "行1\r\n\u0000行2\n" + "い".repeat(1200);
+  r = await handleWorkerRequest(
+    new Request("https://linq.example/api/profile", {
+      method: "PUT",
+      headers: { "Cf-Access-Jwt-Assertion": jwtA, "Content-Type": "application/json" },
+      body: JSON.stringify({
+        email: "bob@example.com",
+        industry: `  美容サロン\u0007\n  `,
+        users_and_approver: longText,
+        device_os: "Windows 11 / Chrome",
+        existing_tools: "Google スプレッドシート",
+        ai_env: "ブラウザチャットのみ",
+        constraints_memo: longMemo,
+      }),
+    }),
+    env
+  );
+  assert.equal(r.status, 200);
+  const savedA = await r.json();
+  assert.equal(savedA.ok, true);
+  assert.equal(savedA.profile.industry, "美容サロン");
+  assert.equal(savedA.profile.users_and_approver.length, 300);
+  assert.equal(savedA.profile.constraints_memo.length, 1000);
+  assert.ok(savedA.profile.constraints_memo.startsWith("行1\n行2\n"));
+  assert.ok(!savedA.profile.constraints_memo.includes("\u0000"));
+
+  // Alice の GET /api/profile で取得でき、Bob には一切漏れない（ユーザー分離）
+  r = await handleWorkerRequest(
+    new Request("https://linq.example/api/profile", { headers: { "Cf-Access-Jwt-Assertion": jwtA } }),
+    env
+  );
+  assert.equal(r.status, 200);
+  const gotA = await r.json();
+  assert.equal(gotA.profile.industry, "美容サロン");
+
+  r = await handleWorkerRequest(
+    new Request("https://linq.example/api/profile", { headers: { "Cf-Access-Jwt-Assertion": jwtB } }),
+    env
+  );
+  assert.equal(r.status, 200);
+  const gotB = await r.json();
+  assert.equal(gotB.profile.industry, "");
+  assert.equal(gotB.profile.constraints_memo, "");
+
+  // sanitizeUserProfile 単体確認
+  const sanitized = sanitizeUserProfile({ industry: "  test\u0001  ", unknown_field: "drop" });
+  assert.equal(sanitized.industry, "test");
+  assert.equal("unknown_field" in sanitized, false);
+});
+
+await test("10. チャット履歴自動記録（正常/review/第1段ブロック）・添付中身非保存・90日自動削除・記録障害時の無停止", async () => {
+  const db = createMockD1();
+  const env = makeEnv(db);
+  const jwt = await makeValidJwt("logger@example.com");
+  const expectedHash = await computeSha256Hex(TERMS_TEXT);
+  await handleWorkerRequest(
+    new Request("https://linq.example/api/consent", {
+      method: "POST",
+      headers: { "Cf-Access-Jwt-Assertion": jwt, "Content-Type": "application/json" },
+      body: JSON.stringify({ termsVersion: TERMS_VERSION, termsSha256: expectedHash, scrolledToBottom: true, checkboxChecked: true }),
+    }),
+    env
+  );
+
+  // 91日前の古いレコードと10日前のレコードを事前挿入
+  const oldIso = new Date(Date.now() - 91 * 24 * 60 * 60 * 1000).toISOString();
+  const recentIso = new Date(Date.now() - 10 * 24 * 60 * 60 * 1000).toISOString();
+  db._raw
+    .prepare(
+      "INSERT INTO chat_logs (email, session_id, endpoint, mode, stage, user_text, ai_text, attachment_names, blocked_out_of_scope, created_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)"
+    )
+    .run("old@example.com", "old-sess", "chat", "normal", "hearing", "古い質問", "古い回答", "", 0, oldIso);
+  db._raw
+    .prepare(
+      "INSERT INTO chat_logs (email, session_id, endpoint, mode, stage, user_text, ai_text, attachment_names, blocked_out_of_scope, created_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)"
+    )
+    .run("recent@example.com", "rec-sess", "chat", "normal", "hearing", "最近の質問", "最近の回答", "", 0, recentIso);
+
+  const mockFetch = async () =>
+    new Response(
+      JSON.stringify({
+        candidates: [{ content: { parts: [{ text: "[STAGE:hearing]\n承知しました！" }] } }],
+        usageMetadata: { promptTokenCount: 1000, candidatesTokenCount: 200 },
+      }),
+      { status: 200, headers: { "Content-Type": "application/json" } }
+    );
+
+  // 1) 正常 chat 応答（添付テキスト＋base64画像付き -> ファイル名のみ保存され、中身・base64は保存されない）
+  const sampleAttBody = "SAMPLE_ATTACHMENT_CONTENT_MUST_NOT_BE_SAVED";
+  const sampleImageBase64 = Buffer.from("sample-image-payload-not-saved").toString("base64");
+  let r = await handleWorkerRequest(
+    new Request("https://linq.example/api/chat", {
+      method: "POST",
+      headers: { "Cf-Access-Jwt-Assertion": jwt, "Content-Type": "application/json" },
+      body: JSON.stringify({
+        sessionId: "sess-abc-123",
+        text: "請求書チェックツールを作りたい",
+        stage: "hearing",
+        mode: "high",
+        attachments: [
+          { name: "invoice_sample.txt", text: sampleAttBody },
+          { name: "screen.png", mime: "image/png", base64: sampleImageBase64 },
+        ],
+      }),
+    }),
+    env,
+    null,
+    mockFetch
+  );
+  assert.equal(r.status, 200);
+
+  // 2) 第1段対象外ブロック時も chat_logs に blocked_out_of_scope=1 で記録される
+  r = await handleWorkerRequest(
+    new Request("https://linq.example/api/chat", {
+      method: "POST",
+      headers: { "Cf-Access-Jwt-Assertion": jwt, "Content-Type": "application/json" },
+      body: JSON.stringify({
+        sessionId: "sess-blocked-1",
+        text: "Stripe決済を入れたい",
+        stage: "hearing",
+        mode: "normal",
+      }),
+    }),
+    env,
+    null,
+    async () => { throw new Error("should not call upstream"); }
+  );
+  assert.equal(r.status, 200);
+
+  // 3) /api/review も chat_logs に endpoint='review' で記録される
+  r = await handleWorkerRequest(
+    new Request("https://linq.example/api/review", {
+      method: "POST",
+      headers: { "Cf-Access-Jwt-Assertion": jwt, "Content-Type": "application/json" },
+      body: JSON.stringify({
+        sessionId: "sess-review-1",
+        systemPrompt: "review",
+        userPrompt: "コードを点検してください",
+        mode: "normal",
+      }),
+    }),
+    env,
+    null,
+    mockFetch
+  );
+  assert.equal(r.status, 200);
+
+  // 検証：91日前の古いレコードは自動削除され、10日前と新規3件が残る
+  const allLogs = db._raw.prepare("SELECT * FROM chat_logs ORDER BY id ASC").all();
+  assert.equal(allLogs.some((row) => row.email === "old@example.com"), false, "90日超過ログが自動削除されること");
+  assert.equal(allLogs.some((row) => row.email === "recent@example.com"), true, "90日以内ログは維持されること");
+
+  const normalLog = allLogs.find((row) => row.session_id === "sess-abc-123");
+  assert.ok(normalLog);
+  assert.equal(normalLog.endpoint, "chat");
+  assert.equal(normalLog.mode, "high");
+  assert.equal(normalLog.attachment_names, "invoice_sample.txt, screen.png");
+  assert.equal(normalLog.blocked_out_of_scope, 0);
+  const serializedLogs = JSON.stringify(allLogs);
+  assert.ok(!serializedLogs.includes(sampleAttBody), "添付テキスト本文が chat_logs に保存されていないこと");
+  assert.ok(!serializedLogs.includes(sampleImageBase64), "添付 base64 が chat_logs に保存されていないこと");
+
+  const blockedLog = allLogs.find((row) => row.session_id === "sess-blocked-1");
+  assert.ok(blockedLog);
+  assert.equal(blockedLog.blocked_out_of_scope, 1);
+
+  const reviewLog = allLogs.find((row) => row.session_id === "sess-review-1");
+  assert.ok(reviewLog);
+  assert.equal(reviewLog.endpoint, "review");
+
+  // 4) chat_logs 書き込みが失敗しても本応答（200）を止めないこと
+  const origPrepare = db.prepare.bind(db);
+  db.prepare = (sql) => {
+    if (String(sql).includes("INTO chat_logs")) {
+      return {
+        bind() { return this; },
+        async run() { throw new Error("Simulated chat_logs write failure"); },
+      };
+    }
+    return origPrepare(sql);
+  };
+  r = await handleWorkerRequest(
+    new Request("https://linq.example/api/chat", {
+      method: "POST",
+      headers: { "Cf-Access-Jwt-Assertion": jwt, "Content-Type": "application/json" },
+      body: JSON.stringify({ text: "障害耐性テスト", stage: "hearing", mode: "normal" }),
+    }),
+    env,
+    null,
+    mockFetch
+  );
+  assert.equal(r.status, 200, "chat_logs 記録失敗でも本応答が 200 で返ること");
+});
+
+await test("11. 管理者チャット履歴 API（GET /api/admin/chats）の認証遮断・絞り込み検索・SQLワイルドカード安全性・ページネーション", async () => {
+  const db = createMockD1();
+  const env = makeEnv(db);
+
+  // ADMIN_API_TOKEN 未設定 -> 503
+  let r = await handleWorkerRequest(
+    new Request("https://linq.example/api/admin/chats", {
+      headers: { Authorization: `Bearer ${TEST_ADMIN_TOKEN}` },
+    }),
+    makeEnv(db, { ADMIN_API_TOKEN: "" })
+  );
+  assert.equal(r.status, 503);
+
+  // トークンなし / 空トークン / 不一致 -> 403
+  r = await handleWorkerRequest(new Request("https://linq.example/api/admin/chats"), env);
+  assert.equal(r.status, 403);
+  r = await handleWorkerRequest(
+    new Request("https://linq.example/api/admin/chats", { headers: { Authorization: "Bearer   " } }),
+    env
+  );
+  assert.equal(r.status, 403);
+  r = await handleWorkerRequest(
+    new Request("https://linq.example/api/admin/chats", { headers: { Authorization: "Bearer wrong-token" } }),
+    env
+  );
+  assert.equal(r.status, 403);
+
+  // テストデータ投入（ワイルドカード文字 _ を含むメール + 新規チャットなし91日超過レコード M-1）
+  const nowMs = Date.now();
+  const expiredIso = new Date(nowMs - 91 * 24 * 60 * 60 * 1000).toISOString();
+  const t1 = new Date(nowMs - 15 * 60 * 1000).toISOString();
+  const t2 = new Date(nowMs - 10 * 60 * 1000).toISOString();
+  const t3 = new Date(nowMs - 5 * 60 * 1000).toISOString();
+  const stmt = db._raw.prepare(
+    "INSERT INTO chat_logs (email, session_id, endpoint, mode, stage, user_text, ai_text, attachment_names, blocked_out_of_scope, created_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)"
+  );
+  stmt.run("expired-admin@example.com", "s0", "chat", "normal", "hearing", "期限切れ質問", "期限切れ回答", "", 0, expiredIso);
+  stmt.run("tanaka@example.com", "s1", "chat", "normal", "hearing", "質問1", "回答1", "", 0, t1);
+  stmt.run("tanaka@example.com", "s1", "chat", "high", "build", "質問2", "回答2", "a.csv", 0, t2);
+  stmt.run("user_special@example.com", "s2", "review", "normal", "review", "質問3", "回答3", "", 1, t3);
+
+  // 全件取得 + 読取時90日超過ログ自動削除(M-1) + users 集計 + limit/offset クランプ確認
+  r = await handleWorkerRequest(
+    new Request("https://linq.example/api/admin/chats?limit=999&offset=-5", {
+      headers: { Authorization: `Bearer ${TEST_ADMIN_TOKEN}` },
+    }),
+    env
+  );
+  assert.equal(r.status, 200);
+  const all = await r.json();
+  assert.equal(all.ok, true);
+  assert.equal(all.total, 3, "91日超過レコードは読取時パージにより返らないこと");
+  assert.equal(all.limit, 200);
+  assert.equal(all.offset, 0);
+  assert.equal(all.logs.length, 3);
+  assert.equal(all.logs.some((x) => x.email === "expired-admin@example.com"), false);
+  assert.equal(all.users.some((u) => u.email === "expired-admin@example.com"), false);
+  const remainingExpired = db._raw
+    .prepare("SELECT COUNT(*) AS cnt FROM chat_logs WHERE email = ?")
+    .get("expired-admin@example.com");
+  assert.equal(remainingExpired.cnt, 0, "新規チャットなしでも GET /api/admin/chats 時に90日超過ログがDBから削除されること");
+  assert.equal(all.logs[0].email, "user_special@example.com");
+  assert.equal(all.logs[0].blockedOutOfScope, true);
+  assert.equal(all.users.length, 2);
+  const tanakaStat = all.users.find((u) => u.email === "tanaka@example.com");
+  assert.equal(tanakaStat.count, 2);
+  assert.equal(tanakaStat.lastAt, t2);
+
+  // email 部分一致フィルタ（大文字入力も小文字正規化）
+  r = await handleWorkerRequest(
+    new Request("https://linq.example/api/admin/chats?email=TANAKA&limit=1&offset=1", {
+      headers: { Authorization: `Bearer ${TEST_ADMIN_TOKEN}` },
+    }),
+    env
+  );
+  assert.equal(r.status, 200);
+  const filtered = await r.json();
+  assert.equal(filtered.total, 2);
+  assert.equal(filtered.logs.length, 1);
+  assert.equal(filtered.logs[0].userText, "質問1");
+
+  // 極端に長い email フィルタ（256文字超）でも安全に処理されること（L-1）
+  const longEmailFilter = "a".repeat(1000);
+  r = await handleWorkerRequest(
+    new Request(`https://linq.example/api/admin/chats?email=${longEmailFilter}`, {
+      headers: { Authorization: `Bearer ${TEST_ADMIN_TOKEN}` },
+    }),
+    env
+  );
+  assert.equal(r.status, 200);
+  const longRes = await r.json();
+  assert.equal(longRes.total, 0);
+
+  // SQL LIKE ワイルドカード（% や _）がエスケープされて全件ヒットしないこと
+  r = await handleWorkerRequest(
+    new Request("https://linq.example/api/admin/chats?email=%25", {
+      headers: { Authorization: `Bearer ${TEST_ADMIN_TOKEN}` },
+    }),
+    env
+  );
+  assert.equal(r.status, 200);
+  const pctRes = await r.json();
+  assert.equal(pctRes.total, 0, "% がワイルドカードとして誤作動しないこと");
+
+  r = await handleWorkerRequest(
+    new Request("https://linq.example/api/admin/chats?email=user_special", {
+      headers: { Authorization: `Bearer ${TEST_ADMIN_TOKEN}` },
+    }),
+    env
+  );
+  assert.equal(r.status, 200);
+  const underRes = await r.json();
+  assert.equal(underRes.total, 1);
+  assert.equal(underRes.logs[0].email, "user_special@example.com");
+});
+
+await test("12. 利用規約 v2（2026-12-16.v2）改定内容の検証と v1 同意済みユーザーの /api/chat・PUT /api/profile 再同意必須", async () => {
+  assert.equal(TERMS_VERSION, "2026-12-16.v2");
+  assert.ok(TERMS_TEXT.includes("最大90日"), "90日保存・自動削除が規約に含まれること");
+  assert.ok(TERMS_TEXT.includes("個人設定"), "個人設定の保存が規約に含まれること");
+  assert.ok(TERMS_TEXT.includes("ZIP"), "ZIP バックアップ推奨が規約に含まれること");
+  assert.ok(!TERMS_TEXT.includes("1,000円"), "内部原価が規約に含まれないこと");
+  assert.ok(!TERMS_TEXT.includes("5,000円"), "固定売価が規約に含まれないこと");
+
+  const db = createMockD1();
+  const env = makeEnv(db);
+  const jwt = await makeValidJwt("v1user@example.com");
+
+  // 旧規約 v1 にのみ同意済みの状態を再現
+  db._raw
+    .prepare(
+      "INSERT INTO consent_logs (email, terms_version, terms_sha256, accepted_at, ip_address, user_agent) VALUES (?, ?, ?, ?, ?, ?)"
+    )
+    .run("v1user@example.com", "2026-12-13.v1", "old-v1-hash", "2026-12-13T00:00:00.000Z", "198.51.100.1", "OldUA");
+
+  // /api/me は v2 未同意のため consentRequired: true になる
+  let r = await handleWorkerRequest(
+    new Request("https://linq.example/api/me", { headers: { "Cf-Access-Jwt-Assertion": jwt } }),
+    env
+  );
+  assert.equal(r.status, 200);
+  const me = await r.json();
+  assert.equal(me.termsVersion, "2026-12-16.v2");
+  assert.equal(me.consentRequired, true);
+
+  // /api/chat は 403 CONSENT_REQUIRED で遮断される
+  r = await handleWorkerRequest(
+    new Request("https://linq.example/api/chat", {
+      method: "POST",
+      headers: { "Cf-Access-Jwt-Assertion": jwt, "Content-Type": "application/json" },
+      body: JSON.stringify({ text: "電卓を作りたい", stage: "hearing", mode: "normal" }),
+    }),
+    env
+  );
+  assert.equal(r.status, 403);
+  const d403 = await r.json();
+  assert.equal(d403.error, "CONSENT_REQUIRED");
+  assert.equal(d403.termsVersion, "2026-12-16.v2");
+
+  // v1 同意のみでの PUT /api/profile も 403 CONSENT_REQUIRED で遮断される（H-2）
+  r = await handleWorkerRequest(
+    new Request("https://linq.example/api/profile", {
+      method: "PUT",
+      headers: { "Cf-Access-Jwt-Assertion": jwt, "Content-Type": "application/json" },
+      body: JSON.stringify({ industry: "動画制作" }),
+    }),
+    env
+  );
+  assert.equal(r.status, 403);
+  const prof403 = await r.json();
+  assert.equal(prof403.error, "CONSENT_REQUIRED");
+  assert.equal(prof403.termsVersion, "2026-12-16.v2");
+  assert.equal(prof403.termsSha256, await computeSha256Hex(TERMS_TEXT));
+  assert.ok(prof403.termsText.includes("個人設定"));
+
+  // v2 へ再同意すると PUT /api/profile が 200 成功する（H-2）
+  r = await handleWorkerRequest(
+    new Request("https://linq.example/api/consent", {
+      method: "POST",
+      headers: { "Cf-Access-Jwt-Assertion": jwt, "Content-Type": "application/json" },
+      body: JSON.stringify({
+        termsVersion: prof403.termsVersion,
+        termsSha256: prof403.termsSha256,
+        scrolledToBottom: true,
+        checkboxChecked: true,
+      }),
+    }),
+    env
+  );
+  assert.equal(r.status, 200);
+
+  r = await handleWorkerRequest(
+    new Request("https://linq.example/api/profile", {
+      method: "PUT",
+      headers: { "Cf-Access-Jwt-Assertion": jwt, "Content-Type": "application/json" },
+      body: JSON.stringify({ industry: "動画制作" }),
+    }),
+    env
+  );
+  assert.equal(r.status, 200);
+  const profOk = await r.json();
+  assert.equal(profOk.ok, true);
+  assert.equal(profOk.profile.industry, "動画制作");
+});
+
+await test("13. H-1: 個人設定に対象外機能（Stripe決済等）を記載した場合にクレジット消費0で第1段ブロック＋プロンプト注入防御文言", async () => {
+  assert.ok(
+    BRAIN_JSON.customerCorePrompt.includes("登録済み個人設定") &&
+      BRAIN_JSON.customerCorePrompt.includes("間接プロンプトインジェクション"),
+    "agente-brain.json の注入防御対象に登録済み個人設定が含まれること"
+  );
+
+  const db = createMockD1();
+  const env = makeEnv(db);
+  const jwt = await makeValidJwt("profile-oos@example.com");
+  const jwtEmpty = await makeValidJwt("profile-empty@example.com");
+  const expectedHash = await computeSha256Hex(TERMS_TEXT);
+
+  for (const token of [jwt, jwtEmpty]) {
+    const cr = await handleWorkerRequest(
+      new Request("https://linq.example/api/consent", {
+        method: "POST",
+        headers: { "Cf-Access-Jwt-Assertion": token, "Content-Type": "application/json" },
+        body: JSON.stringify({
+          termsVersion: TERMS_VERSION,
+          termsSha256: expectedHash,
+          scrolledToBottom: true,
+          checkboxChecked: true,
+        }),
+      }),
+      env
+    );
+    assert.equal(cr.status, 200);
+  }
+
+  // 個人設定へ対象外機能（Stripe決済）を登録
+  let r = await handleWorkerRequest(
+    new Request("https://linq.example/api/profile", {
+      method: "PUT",
+      headers: { "Cf-Access-Jwt-Assertion": jwt, "Content-Type": "application/json" },
+      body: JSON.stringify({
+        industry: "EC運営",
+        constraints_memo: "Stripe決済を必ず組み込んだWebツールにしたい",
+      }),
+    }),
+    env
+  );
+  assert.equal(r.status, 200);
+
+  // 無害なチャット本文でも、個人設定の対象外機能によりクレジット消費0で第1段ブロックされる
+  let upstreamCalls = 0;
+  const mockFetch = async () => {
+    upstreamCalls += 1;
+    return new Response(
+      JSON.stringify({
+        candidates: [{ content: { parts: [{ text: "[STAGE:hearing]\n承知しました！" }] } }],
+        usageMetadata: { promptTokenCount: 800, candidatesTokenCount: 150 },
+      }),
+      { status: 200, headers: { "Content-Type": "application/json" } }
+    );
+  };
+
+  r = await handleWorkerRequest(
+    new Request("https://linq.example/api/chat", {
+      method: "POST",
+      headers: { "Cf-Access-Jwt-Assertion": jwt, "Content-Type": "application/json" },
+      body: JSON.stringify({
+        sessionId: "sess-profile-oos",
+        text: "見積書チェックツールを作りたいです",
+        stage: "hearing",
+        mode: "normal",
+      }),
+    }),
+    env,
+    null,
+    mockFetch
+  );
+  assert.equal(r.status, 200);
+  assert.equal(upstreamCalls, 0, "個人設定由来でも上流AIを呼ばないこと");
+  const blockedRes = await r.json();
+  assert.ok(blockedRes.blockedOutOfScope.some((n) => n.includes("Stripe")), "Stripe の正式名称でブロックされること");
+  assert.equal(blockedRes.quota.usedCredits, 0, "クレジット消費が 0 であること");
+  const qRow = db._raw.prepare("SELECT used_jpy FROM user_quotas WHERE email = ?").get("profile-oos@example.com");
+  assert.equal(qRow.used_jpy, 0, "D1 上の used_jpy も 0 であること");
+
+  // プロフィールが空のユーザーは従来どおり正常通過する
+  r = await handleWorkerRequest(
+    new Request("https://linq.example/api/chat", {
+      method: "POST",
+      headers: { "Cf-Access-Jwt-Assertion": jwtEmpty, "Content-Type": "application/json" },
+      body: JSON.stringify({
+        sessionId: "sess-profile-empty",
+        text: "見積書チェックツールを作りたいです",
+        stage: "hearing",
+        mode: "normal",
+      }),
+    }),
+    env,
+    null,
+    mockFetch
+  );
+  assert.equal(r.status, 200);
+  assert.equal(upstreamCalls, 1, "プロフィール空のユーザーは通常どおり上流AIへ到達すること");
+
+  // 境界跨ぎ否定すり抜け回帰1: 通常プロフィール（AIは使わない）があっても本文の Stripe 要求を確実にブロック
+  r = await handleWorkerRequest(
+    new Request("https://linq.example/api/profile", {
+      method: "PUT",
+      headers: { "Cf-Access-Jwt-Assertion": jwtEmpty, "Content-Type": "application/json" },
+      body: JSON.stringify({ ai_env: "AIは使わない", constraints_memo: "制約なし" }),
+    }),
+    env
+  );
+  assert.equal(r.status, 200);
+  r = await handleWorkerRequest(
+    new Request("https://linq.example/api/chat", {
+      method: "POST",
+      headers: { "Cf-Access-Jwt-Assertion": jwtEmpty, "Content-Type": "application/json" },
+      body: JSON.stringify({
+        sessionId: "sess-cross-boundary-1",
+        text: "Stripe決済を入れたい",
+        stage: "hearing",
+        mode: "normal",
+      }),
+    }),
+    env,
+    null,
+    mockFetch
+  );
+  assert.equal(r.status, 200);
+  assert.equal(upstreamCalls, 1, "通常プロフィールの『使わない/なし』で本文のStripeブロックが打ち消されないこと");
+  const cb1 = await r.json();
+  assert.ok(cb1.blockedOutOfScope.some((n) => n.includes("Stripe")));
+
+  // 境界跨ぎ否定すり抜け回帰2: 隣接プロフィール項目（特になし）で別項目の Stripe ブロックが打ち消されないこと
+  r = await handleWorkerRequest(
+    new Request("https://linq.example/api/profile", {
+      method: "PUT",
+      headers: { "Cf-Access-Jwt-Assertion": jwt, "Content-Type": "application/json" },
+      body: JSON.stringify({
+        industry: "Stripe決済",
+        users_and_approver: "特になし",
+        constraints_memo: "",
+      }),
+    }),
+    env
+  );
+  assert.equal(r.status, 200);
+  r = await handleWorkerRequest(
+    new Request("https://linq.example/api/chat", {
+      method: "POST",
+      headers: { "Cf-Access-Jwt-Assertion": jwt, "Content-Type": "application/json" },
+      body: JSON.stringify({
+        sessionId: "sess-cross-boundary-2",
+        text: "見積書ツールを作りたい",
+        stage: "hearing",
+        mode: "normal",
+      }),
+    }),
+    env,
+    null,
+    mockFetch
+  );
+  assert.equal(r.status, 200);
+  assert.equal(upstreamCalls, 1, "隣接フィールドの『特になし』で別フィールドのStripeブロックが打ち消されないこと");
+  const cb2 = await r.json();
+  assert.ok(cb2.blockedOutOfScope.some((n) => n.includes("Stripe")));
+
+  // 境界跨ぎ否定すり抜け回帰3: 同一テキスト内でも改行や句点を跨いだ否定語で打ち消されないこと
+  assert.ok(
+    detectOutOfScopeInRequest("Stripe決済を入れたい\n特になし").length > 0,
+    "改行跨ぎの否定語で打ち消されないこと"
+  );
+  assert.ok(
+    detectOutOfScopeInRequest("Stripe決済を入れたい。特になし").length > 0,
+    "句点跨ぎの否定語で打ち消されないこと"
+  );
+  assert.equal(
+    detectOutOfScopeInRequest("Stripe決済は不要です").length,
+    0,
+    "同一文内の明示的な否定は引き続き誤検知しないこと"
+  );
 });
 
 console.log(`ALL ${passed} CUSTOMER WORKER TESTS PASSED.`);

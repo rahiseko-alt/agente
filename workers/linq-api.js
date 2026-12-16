@@ -25,12 +25,19 @@ import {
   formatOutOfScopeNotice,
   jpyFromCredits,
   resolveModelRoute,
+  sanitizeUserProfile,
   scanAiFileBlocksForOutOfScope,
   toCustomerQuotaView,
 } from "./linq-policy.js";
 
 const JWKS_CACHE = new Map();
 const JWKS_TTL_MS = 5 * 60 * 1000;
+const EXTENDED_TABLES_READY = new WeakSet();
+const CHAT_LOG_RETENTION_DAYS = 90;
+const CHAT_LOG_MAX_USER_CHARS = 10_000;
+const CHAT_LOG_MAX_AI_CHARS = 20_000;
+const CHAT_LOG_MAX_ATTACHMENT_NAMES_CHARS = 500;
+const CHAT_LOG_MAX_SESSION_ID_CHARS = 64;
 
 function jsonResponse(body, status = 200) {
   return new Response(JSON.stringify(body), {
@@ -64,12 +71,19 @@ function decodeBase64UrlJson(segment) {
   return JSON.parse(new TextDecoder().decode(bytes));
 }
 
-function constantTimeEqual(a, b) {
-  const sa = new TextEncoder().encode(String(a || ""));
-  const sb = new TextEncoder().encode(String(b || ""));
-  if (sa.length !== sb.length || sa.length === 0) return false;
+async function constantTimeEqualAsync(a, b) {
+  const strA = String(a || "");
+  const strB = String(b || "");
+  if (!strA || !strB) return false;
+  const enc = new TextEncoder();
+  const [hashA, hashB] = await Promise.all([
+    crypto.subtle.digest("SHA-256", enc.encode(strA)),
+    crypto.subtle.digest("SHA-256", enc.encode(strB)),
+  ]);
+  const bytesA = new Uint8Array(hashA);
+  const bytesB = new Uint8Array(hashB);
   let diff = 0;
-  for (let i = 0; i < sa.length; i++) diff |= sa[i] ^ sb[i];
+  for (let i = 0; i < bytesA.length; i++) diff |= bytesA[i] ^ bytesB[i];
   return diff === 0;
 }
 
@@ -218,6 +232,132 @@ async function getLatestConsent(db, email, termsVersion) {
     .first();
 }
 
+async function requireValidTermsConsent(db, email) {
+  const termsSha256 = await computeSha256Hex(TERMS_TEXT);
+  const consent = await getLatestConsent(db, email, TERMS_VERSION);
+  if (!consent || consent.terms_sha256 !== termsSha256) {
+    return {
+      ok: false,
+      response: jsonResponse(
+        {
+          error: "CONSENT_REQUIRED",
+          termsVersion: TERMS_VERSION,
+          termsSha256,
+          termsText: TERMS_TEXT,
+        },
+        403
+      ),
+    };
+  }
+  return { ok: true, termsSha256, consent };
+}
+
+export async function ensureExtendedTables(db) {
+  if (!db || EXTENDED_TABLES_READY.has(db)) return;
+  await db
+    .prepare(
+      `CREATE TABLE IF NOT EXISTS user_profiles (
+        email TEXT PRIMARY KEY,
+        industry TEXT NOT NULL DEFAULT '',
+        users_and_approver TEXT NOT NULL DEFAULT '',
+        device_os TEXT NOT NULL DEFAULT '',
+        existing_tools TEXT NOT NULL DEFAULT '',
+        ai_env TEXT NOT NULL DEFAULT '',
+        constraints_memo TEXT NOT NULL DEFAULT '',
+        updated_at TEXT NOT NULL
+      )`
+    )
+    .run();
+  await db
+    .prepare(
+      `CREATE TABLE IF NOT EXISTS chat_logs (
+        id INTEGER PRIMARY KEY AUTOINCREMENT,
+        email TEXT NOT NULL,
+        session_id TEXT NOT NULL DEFAULT '',
+        endpoint TEXT NOT NULL DEFAULT 'chat',
+        mode TEXT NOT NULL DEFAULT 'normal',
+        stage TEXT NOT NULL DEFAULT 'hearing',
+        user_text TEXT NOT NULL DEFAULT '',
+        ai_text TEXT NOT NULL DEFAULT '',
+        attachment_names TEXT NOT NULL DEFAULT '',
+        blocked_out_of_scope INTEGER NOT NULL DEFAULT 0,
+        created_at TEXT NOT NULL
+      )`
+    )
+    .run();
+  await db
+    .prepare("CREATE INDEX IF NOT EXISTS idx_chat_logs_email_created ON chat_logs (email, created_at DESC)")
+    .run();
+  await db
+    .prepare("CREATE INDEX IF NOT EXISTS idx_chat_logs_created ON chat_logs (created_at DESC)")
+    .run();
+  EXTENDED_TABLES_READY.add(db);
+}
+
+async function getUserProfile(db, email) {
+  await ensureExtendedTables(db);
+  const row = await db
+    .prepare(
+      "SELECT industry, users_and_approver, device_os, existing_tools, ai_env, constraints_memo, updated_at FROM user_profiles WHERE email = ?"
+    )
+    .bind(email)
+    .first();
+  return {
+    profile: sanitizeUserProfile(row),
+    updatedAt: row?.updated_at || null,
+  };
+}
+
+function extractAttachmentNames(attachments) {
+  if (!Array.isArray(attachments) || attachments.length === 0) return "";
+  return attachments
+    .map((a) => String(a?.name || "").replace(/[\u0000-\u001F\u007F]/g, "").trim())
+    .filter(Boolean)
+    .join(", ")
+    .slice(0, CHAT_LOG_MAX_ATTACHMENT_NAMES_CHARS);
+}
+
+async function purgeExpiredChatLogs(db, now = new Date()) {
+  const cutoffIso = new Date(now.getTime() - CHAT_LOG_RETENTION_DAYS * 24 * 60 * 60 * 1000).toISOString();
+  await db.prepare("DELETE FROM chat_logs WHERE created_at < ?").bind(cutoffIso).run();
+}
+
+async function recordChatLog(db, entry) {
+  try {
+    await ensureExtendedTables(db);
+    const now = new Date();
+    const nowIso = now.toISOString();
+    const sessionId = String(entry.sessionId || "")
+      .replace(/[\u0000-\u001F\u007F]/g, "")
+      .trim()
+      .slice(0, CHAT_LOG_MAX_SESSION_ID_CHARS);
+    const endpoint = String(entry.endpoint || "chat").slice(0, 32);
+    const mode = ALLOWED_MODES.includes(String(entry.mode || "").toLowerCase())
+      ? String(entry.mode).toLowerCase()
+      : "normal";
+    const stage = String(entry.stage || "hearing").slice(0, 32);
+    const userText = String(entry.userText || "").slice(0, CHAT_LOG_MAX_USER_CHARS);
+    const aiText = String(entry.aiText || "").slice(0, CHAT_LOG_MAX_AI_CHARS);
+    const attachmentNames = extractAttachmentNames(entry.attachments);
+    const blocked = entry.blockedOutOfScope ? 1 : 0;
+
+    await db
+      .prepare(
+        "INSERT INTO chat_logs (email, session_id, endpoint, mode, stage, user_text, ai_text, attachment_names, blocked_out_of_scope, created_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)"
+      )
+      .bind(entry.email, sessionId, endpoint, mode, stage, userText, aiText, attachmentNames, blocked, nowIso)
+      .run();
+
+    await purgeExpiredChatLogs(db, now);
+  } catch {
+    // chat_logs 記録失敗時は本応答を止めない
+  }
+}
+
+function escapeLikePattern(str) {
+  return String(str || "").replace(/[\\%_]/g, (ch) => `\\${ch}`);
+}
+
 async function callGeminiUpstream(modelId, systemPrompt, contents, apiKey, fetchImpl) {
   const url = `https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(modelId)}:generateContent`;
   const body = {
@@ -299,6 +439,7 @@ async function handleGetMe(request, env, fetchImpl) {
   const termsSha256 = await computeSha256Hex(TERMS_TEXT);
   const consent = await getLatestConsent(env.DB, auth.email, TERMS_VERSION);
   const consentValid = Boolean(consent && consent.terms_sha256 === termsSha256);
+  const { profile } = await getUserProfile(env.DB, auth.email);
 
   return jsonResponse({
     authenticated: true,
@@ -312,7 +453,66 @@ async function handleGetMe(request, env, fetchImpl) {
     consentedAt: consentValid ? consent.accepted_at : null,
     quota: toCustomerQuotaView(quotaRow, month),
     modes: ALLOWED_MODES,
+    profile,
   });
+}
+
+async function handleGetProfile(request, env, fetchImpl) {
+  const auth = await authenticateRequest(request, env, fetchImpl);
+  if (!auth.ok) return jsonResponse({ error: auth.error }, auth.status);
+  if (!env.DB) return jsonResponse({ error: "DB_NOT_CONFIGURED" }, 503);
+
+  const { profile, updatedAt } = await getUserProfile(env.DB, auth.email);
+  return jsonResponse({ ok: true, profile, updatedAt });
+}
+
+async function handlePutProfile(request, env, fetchImpl) {
+  const auth = await authenticateRequest(request, env, fetchImpl);
+  if (!auth.ok) return jsonResponse({ error: auth.error }, auth.status);
+  if (!env.DB) return jsonResponse({ error: "DB_NOT_CONFIGURED" }, 503);
+
+  const consentCheck = await requireValidTermsConsent(env.DB, auth.email);
+  if (!consentCheck.ok) return consentCheck.response;
+
+  let body;
+  try {
+    body = await request.json();
+  } catch {
+    return jsonResponse({ error: "INVALID_JSON" }, 400);
+  }
+  if (!body || typeof body !== "object" || Array.isArray(body)) {
+    return jsonResponse({ error: "INVALID_JSON" }, 400);
+  }
+
+  const profile = sanitizeUserProfile(body);
+  const nowIso = new Date().toISOString();
+  await ensureExtendedTables(env.DB);
+  await env.DB.prepare(
+    `INSERT INTO user_profiles (
+      email, industry, users_and_approver, device_os, existing_tools, ai_env, constraints_memo, updated_at
+    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?)
+    ON CONFLICT(email) DO UPDATE SET
+      industry = excluded.industry,
+      users_and_approver = excluded.users_and_approver,
+      device_os = excluded.device_os,
+      existing_tools = excluded.existing_tools,
+      ai_env = excluded.ai_env,
+      constraints_memo = excluded.constraints_memo,
+      updated_at = excluded.updated_at`
+  )
+    .bind(
+      auth.email,
+      profile.industry,
+      profile.users_and_approver,
+      profile.device_os,
+      profile.existing_tools,
+      profile.ai_env,
+      profile.constraints_memo,
+      nowIso
+    )
+    .run();
+
+  return jsonResponse({ ok: true, profile, updatedAt: nowIso });
 }
 
 async function handlePostConsent(request, env, fetchImpl) {
@@ -361,19 +561,8 @@ async function handleAiProxy(request, env, endpointName, fetchImpl) {
   if (!env.DB) return jsonResponse({ error: "DB_NOT_CONFIGURED" }, 503);
   if (!env.GEMINI_API_KEY) return jsonResponse({ error: "AI_SERVICE_UNAVAILABLE" }, 503);
 
-  const termsSha256 = await computeSha256Hex(TERMS_TEXT);
-  const consent = await getLatestConsent(env.DB, auth.email, TERMS_VERSION);
-  if (!consent || consent.terms_sha256 !== termsSha256) {
-    return jsonResponse(
-      {
-        error: "CONSENT_REQUIRED",
-        termsVersion: TERMS_VERSION,
-        termsSha256,
-        termsText: TERMS_TEXT,
-      },
-      403
-    );
-  }
+  const consentCheck = await requireValidTermsConsent(env.DB, auth.email);
+  if (!consentCheck.ok) return consentCheck.response;
 
   let body;
   try {
@@ -409,13 +598,43 @@ async function handleAiProxy(request, env, endpointName, fetchImpl) {
     );
   }
 
-  // 第1段：ユーザー要求および添付テキストに対象外機能が含まれていれば API 呼び出し前（クレジット消費0）で正式名称ブロック
+  // 第1段：ユーザー要求・添付テキスト・登録済み個人設定に対象外機能が含まれていれば API 呼び出し前（クレジット消費0）で正式名称ブロック
   if (endpointName === "chat") {
-    const reqViolations = detectOutOfScopeInRequest(`${userText}\n${attTextConcat}`);
+    const { profile: userProfile } = await getUserProfile(env.DB, auth.email);
+    const scopeSegments = [
+      userText,
+      ...attachments
+        .map((a) => (a && typeof a.text === "string" ? a.text.slice(0, 15_000) : ""))
+        .filter((v) => v.trim().length > 0),
+      ...Object.values(userProfile || {}).filter((v) => typeof v === "string" && v.trim().length > 0),
+    ];
+    const violationMap = new Map();
+    for (const seg of scopeSegments) {
+      for (const rule of detectOutOfScopeInRequest(seg)) {
+        if (!violationMap.has(rule.id)) violationMap.set(rule.id, rule);
+      }
+    }
+    const reqViolations = [...violationMap.values()];
     if (reqViolations.length > 0) {
       const notice = formatOutOfScopeNotice(reqViolations);
+      const blockedReply = `[STAGE:hearing]\n${notice}`;
+      const reqStage = String(body?.stage || "hearing").toLowerCase().slice(0, 32);
+      const reqMode = ALLOWED_MODES.includes(String(body?.mode || "").toLowerCase())
+        ? String(body.mode).toLowerCase()
+        : "normal";
+      await recordChatLog(env.DB, {
+        email: auth.email,
+        sessionId: body?.sessionId,
+        endpoint: endpointName,
+        mode: reqMode,
+        stage: reqStage,
+        userText,
+        aiText: blockedReply,
+        attachments,
+        blockedOutOfScope: true,
+      });
       return jsonResponse({
-        text: `[STAGE:hearing]\n${notice}`,
+        text: blockedReply,
         quota: toCustomerQuotaView(quotaBefore, month),
         blockedOutOfScope: reqViolations.map((r) => r.officialName),
       });
@@ -504,6 +723,18 @@ async function handleAiProxy(request, env, endpointName, fetchImpl) {
       )
       .run();
 
+    await recordChatLog(env.DB, {
+      email: auth.email,
+      sessionId: body?.sessionId,
+      endpoint: endpointName,
+      mode: route.mode,
+      stage: route.stage,
+      userText,
+      aiText: finalText,
+      attachments,
+      blockedOutOfScope: blockedNames.length > 0,
+    });
+
     const updatedQuota = await ensureQuotaRow(env.DB, auth.email, month, env);
     return jsonResponse({
       text: finalText,
@@ -535,7 +766,7 @@ async function handleAdminAddCredits(request, env) {
 
   const authHeader = String(request.headers.get("Authorization") || "");
   const provided = authHeader.startsWith("Bearer ") ? authHeader.slice(7).trim() : "";
-  if (!constantTimeEqual(provided, adminToken)) {
+  if (!(await constantTimeEqualAsync(provided, adminToken))) {
     return jsonResponse({ error: "FORBIDDEN" }, 403);
   }
 
@@ -594,12 +825,96 @@ async function handleAdminAddCredits(request, env) {
   });
 }
 
+async function handleAdminGetChats(request, env, url) {
+  if (!env.DB) return jsonResponse({ error: "DB_NOT_CONFIGURED" }, 503);
+  const adminToken = String(env.ADMIN_API_TOKEN || "").trim();
+  if (!adminToken) return jsonResponse({ error: "ADMIN_NOT_CONFIGURED" }, 503);
+
+  const authHeader = String(request.headers.get("Authorization") || "");
+  const provided = authHeader.startsWith("Bearer ") ? authHeader.slice(7).trim() : "";
+  if (!(await constantTimeEqualAsync(provided, adminToken))) {
+    return jsonResponse({ error: "FORBIDDEN" }, 403);
+  }
+
+  await ensureExtendedTables(env.DB);
+  await purgeExpiredChatLogs(env.DB);
+
+  const emailFilter = String(url.searchParams.get("email") || "").trim().toLowerCase().slice(0, 256);
+  const rawLimit = url.searchParams.get("limit");
+  const parsedLimit = rawLimit === null || rawLimit === "" ? 50 : Number.parseInt(rawLimit, 10);
+  const limit = Number.isFinite(parsedLimit) ? Math.min(200, Math.max(1, parsedLimit)) : 50;
+
+  const rawOffset = url.searchParams.get("offset");
+  const parsedOffset = rawOffset === null || rawOffset === "" ? 0 : Number.parseInt(rawOffset, 10);
+  const offset = Number.isFinite(parsedOffset) ? Math.min(10000, Math.max(0, parsedOffset)) : 0;
+
+  let countRow;
+  let logsRes;
+  if (emailFilter) {
+    const pattern = `%${escapeLikePattern(emailFilter)}%`;
+    countRow = await env.DB.prepare("SELECT COUNT(*) AS cnt FROM chat_logs WHERE email LIKE ? ESCAPE '\\'")
+      .bind(pattern)
+      .first();
+    logsRes = await env.DB.prepare(
+      "SELECT id, email, session_id, endpoint, mode, stage, user_text, ai_text, attachment_names, blocked_out_of_scope, created_at FROM chat_logs WHERE email LIKE ? ESCAPE '\\' ORDER BY created_at DESC, id DESC LIMIT ? OFFSET ?"
+    )
+      .bind(pattern, limit, offset)
+      .all();
+  } else {
+    countRow = await env.DB.prepare("SELECT COUNT(*) AS cnt FROM chat_logs").first();
+    logsRes = await env.DB.prepare(
+      "SELECT id, email, session_id, endpoint, mode, stage, user_text, ai_text, attachment_names, blocked_out_of_scope, created_at FROM chat_logs ORDER BY created_at DESC, id DESC LIMIT ? OFFSET ?"
+    )
+      .bind(limit, offset)
+      .all();
+  }
+
+  const usersRes = await env.DB.prepare(
+    "SELECT email, COUNT(*) AS count, MAX(created_at) AS lastAt FROM chat_logs GROUP BY email ORDER BY lastAt DESC LIMIT 200"
+  ).all();
+
+  const logs = (logsRes?.results || []).map((row) => ({
+    id: row.id,
+    email: row.email,
+    sessionId: row.session_id,
+    endpoint: row.endpoint,
+    mode: row.mode,
+    stage: row.stage,
+    userText: row.user_text,
+    aiText: row.ai_text,
+    attachmentNames: row.attachment_names,
+    blockedOutOfScope: Boolean(row.blocked_out_of_scope),
+    createdAt: row.created_at,
+  }));
+
+  const users = (usersRes?.results || []).map((u) => ({
+    email: u.email,
+    count: Number(u.count || 0),
+    lastAt: u.lastAt || "",
+  }));
+
+  return jsonResponse({
+    ok: true,
+    total: Number(countRow?.cnt || 0),
+    limit,
+    offset,
+    logs,
+    users,
+  });
+}
+
 export async function handleWorkerRequest(request, env, ctx, fetchImpl = fetch) {
   const url = new URL(request.url);
   const path = url.pathname;
 
   if (path === "/api/me" && request.method === "GET") {
     return handleGetMe(request, env, fetchImpl);
+  }
+  if (path === "/api/profile" && request.method === "GET") {
+    return handleGetProfile(request, env, fetchImpl);
+  }
+  if (path === "/api/profile" && request.method === "PUT") {
+    return handlePutProfile(request, env, fetchImpl);
   }
   if (path === "/api/consent" && request.method === "POST") {
     return handlePostConsent(request, env, fetchImpl);
@@ -612,6 +927,9 @@ export async function handleWorkerRequest(request, env, ctx, fetchImpl = fetch) 
   }
   if (path === "/api/admin/credits" && request.method === "POST") {
     return handleAdminAddCredits(request, env);
+  }
+  if (path === "/api/admin/chats" && request.method === "GET") {
+    return handleAdminGetChats(request, env, url);
   }
   if (path.startsWith("/api/")) {
     return jsonResponse({ error: "NOT_FOUND" }, 404);

@@ -1092,6 +1092,7 @@ jobs:
           targets = [
               Path("tools/live-monitor/chat_backend.py"),
               Path("tools/live-monitor/index.html"),
+              Path("tools/live-monitor/admin.html"),
               Path("tools/live-monitor/linq-core.js"),
               Path("tools/live-monitor/linq-syntax.js"),
               Path("tools/live-monitor/linq-scene3d.js"),
@@ -1119,14 +1120,16 @@ jobs:
           for bi, blk in enumerate(mod_blocks, start=1):
               chk_res = subprocess.run(["node", "--input-type=module", "--check"], input=blk, capture_output=True, text=True)
               assert chk_res.returncode == 0, f"index.html module script #{bi} SyntaxError:\n{chk_res.stderr}"
-          abt_html = Path("tools/live-monitor/about.html").read_text(encoding="utf-8")
-          plain_blocks = re.findall(r"<script>([\s\S]*?)</script>", abt_html)
-          for bi, blk in enumerate(plain_blocks, start=1):
-              with tempfile.NamedTemporaryFile("w", suffix=".js", encoding="utf-8", delete=True) as tf:
-                  tf.write(blk); tf.flush()
-                  chk_res = subprocess.run(["node", "--check", tf.name], capture_output=True, text=True)
-                  assert chk_res.returncode == 0, f"about.html script #{bi} SyntaxError:\n{chk_res.stderr}"
-          print("PASS: index.html / about.html インラインJS構文検査（SyntaxError 0件）")
+          for html_rel in ("tools/live-monitor/about.html", "tools/live-monitor/admin.html"):
+              html_txt = Path(html_rel).read_text(encoding="utf-8")
+              plain_blocks = re.findall(r"<script>([\s\S]*?)</script>", html_txt)
+              assert len(plain_blocks) >= 1, f"{html_rel} に <script> が見つかりません"
+              for bi, blk in enumerate(plain_blocks, start=1):
+                  with tempfile.NamedTemporaryFile("w", suffix=".js", encoding="utf-8", delete=True) as tf:
+                      tf.write(blk); tf.flush()
+                      chk_res = subprocess.run(["node", "--check", tf.name], capture_output=True, text=True)
+                      assert chk_res.returncode == 0, f"{html_rel} script #{bi} SyntaxError:\n{chk_res.stderr}"
+          print("PASS: index.html / about.html / admin.html インラインJS構文検査（SyntaxError 0件）")
           PY
 
           # 3) R3-02 & R4-1 & BS-07 & C-4: gate.py 構造化検証セルフテスト & monitor_server.py Host/Auth/Cancel 検査
