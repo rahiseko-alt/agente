@@ -13,17 +13,22 @@
    - `linq-customer-db`（`binding: "DB"`）は `wrangler.jsonc` に紐付け済みのため、管理画面でのバインディング追加は不要です。
 
 2. **必須シークレット 2 件の登録（暗号化 Secret・デプロイで消えない）**
-   - **方法A（Cloudflare 管理画面）**: Workers → `linq` → **Settings** → **Variables and Secrets**（※`Settings > Build > Build variables and secrets` ではないので注意）で、Type を **Secret** にして以下 2 件を追加し、最後に **Deploy** を押します。
+   - **方法A（Cloudflare 管理画面）**: Workers → `linq` → **Settings** → 最上部の **Runtime variables and secrets**（※下部の `Settings > Builds > Variables and secrets` はビルド時専用で実行時に渡らないので注意）で、Type を **Secret** にして以下 2 件を追加して保存します。
    - **方法B（CLI）**:
      ```sh
      npx wrangler secret put GEMINI_API_KEY   # 恒平さんの Google Gemini 有料 API キー（学習オフ契約）
      npx wrangler secret put ADMIN_API_TOKEN  # 追加クレジット付与用の長いランダム文字列
      npx wrangler secret list                 # 2 件とも登録済みであることを確認
      ```
+   - ※`wrangler.jsonc` の `secrets.required` にこの 2 件を宣言しているため、未登録のままデプロイしようとすると `wrangler deploy` がエラーで停止し、設定抜けによるサイレント障害を物理的に防止します。
    - ※Gemini 公開 API でモデル名が異なる場合は、`wrangler.jsonc` の `vars` に `MODEL_HYDROGEN` / `MODEL_NEON` / `MODEL_CARBON` を追記すればコード修正なしで差し替えられます。
 
-3. **デプロイ**
+3. **デプロイと Build watch paths 設定**
    - `main` ブランチへのマージで Cloudflare Workers Builds が自動デプロイします（手動の場合は `npx wrangler deploy`）。
+   - ドキュメントや引き継ぎメモ更新時の不要な自動デプロイを防ぐため、Workers → `linq` → **Settings** → **Builds** → **Build watch paths** の `Include paths` に以下 3 件を設定しておくことを推奨します（公式仕様の `*` はサブディレクトリ配下にも一致します）：
+     - `workers/*`
+     - `tools/live-monitor/*`
+     - `wrangler.jsonc`
 
 ## 2. 顧客の招待と追加クレジット付与（日常運用）
 
