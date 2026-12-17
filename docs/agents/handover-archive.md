@@ -4,6 +4,24 @@
 
 ---
 
+## 2026-12-13 第9回・改修確認監査の残存指摘6件（R9-B01〜D01）全改修・v1.2.0独立採点とgate.py段階1〜4合格
+
+- **決めたこと**:
+  - 第9回・改修確認監査（対象コミット `e3ab3c2` / `86b076c` / `fd26c0b`）の残存指摘6件（High 3件・Medium 3件）をすべて改修し、独立コードレビュー **判定：合格（違反0件）** を取得した。
+    - **R9-B01（`chat_backend.py`）**: 作業フォルダ自体が削除・ファイル/リンク置換された場合に `enforce_workspace_file_policy` / `_restore_workspace_snapshot` が見落とさず違反検知→再作成→5MB超退避データ含む全ファイル復元を行うよう修正し、`workspace_rollback_suite.py` へ回帰テストを追加。
+    - **R9-B02（`linq-app.js`）**: バックアップ・セッション復元時に `syncServerProjectGate("sync", ...)` の戻り値（`requirements_verified` / `exploration_verified`）を UI 側 `flowState` へ反映し、失効済み承認証明で画面とサーバーが不整合にならないよう Fail-Closed 同期を実装。
+    - **R9-C01（`linq-core.js` / `linq-app.js`）**: `reviewedSpecHash`・`reviewedSpecVersion` を追加し、レビュー開始・終了・保存・復元・ZIP出力のすべての経路で承認済み仕様との一致を強制。
+    - **R9-C03（`linq-core.js` / `chat_backend.py` / `flow_gate.py` / `linq-syntax.js`）**: 3ファイルの `TENTATIVE_OR_QUESTION_RE` に条件付き表現（`〜ならよい` 等）拒否を同期、配送手段変更（`完成品をメールで届ける` 等）検出、レビュー不合格文言（`動きません` / `unusable` 等）拒否、Python 演算子隣接（`return 1 + * 2` 等）検出を追加。
+    - **R9-D01（`stock/video-editing-assist-agent/tools/srt_tool.py`・`srt_tool_selftest.py`）**: 連番順入れ替わりおよび文字バイグラム類似度による字幕本文入れ替わり検知（`restore` は作成前中止、`check` は不合格）を追加し、自己テストを 12→14 項目へ拡充。`video-editing-assist-agent` へ同期し、`v1.2.0` フル ZIP / 差分 ZIP を再生成・機械検証。
+    - **R9-C02（`video-editing-assist-build-records`）**: 独立審査サブエージェントによるブラインド A/B 採点（3/3 合格・各 6/6・即不合格 0 件）と `v1.2.0` `srt_tool.py check` によるケース1・2の機械照合を実施し、`evals/results.json`（製品ダイジェスト・各ファイル SHA-256 紐付け済み）・`evals/summary.md`・`progress.md`・`spec.md` を `v1.2.0` へ更新、`gate.py` 段階 1〜4 すべて合格を確認（未実施の段階5 `acceptance.md` は改ざんせずそのまま保持）。
+- **次にやること**（次回最初に開くスキル：案件進行時は `dev-flow`、教訓整理時は `lessons-db`）:
+  1. Cloudflare Workers 本番環境（`https://linq.rahiseko.workers.dev/`）での実 API キー・実 Google Drive 許可フォルダ・未認証遮断（`E-06`）の疎通確認。
+  2. 外部監査向けの公開要否を踏まえ、リポジトリ本体への `LICENSE` 追加要否を恒平さんが判断する。
+- **未解決の問題**（※2026-12-13 時点の記録。次回はブランチ・PR・状態を必ず再確認すること）:
+  - 実 LLM による複数モデル比較評価、本番サーバーに対する侵入試験、Cloudflare Workers 本番認証環境の実疎通は未確認。
+  - `video-editing-assist-agent` v1.2.0 の Premiere Pro 実読み込み・Google ドライブ実機接続（段階5 `acceptance.md`）はこの環境に実機がないため未確認。
+  - リポジトリ本体の `LICENSE` ファイルは未設定（所有者判断待ち）。
+
 ## 2026-12-13 第8回・対象別総合監査の残存欠陥10件全改修・独立レビュー合格とenforce_admins有効化
 
 - **決めたこと**:
