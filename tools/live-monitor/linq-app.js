@@ -1268,7 +1268,7 @@ export function bootLinqStudio() {
   function buildSessionSnapshot({ fullExport = false } = {}) {
     const historySlice = fullExport
       ? chatHistory.map((m) => ({ role: m.role, text: String(m.text || "") }))
-      : chatHistory.slice(-24).map((m) => ({ role: m.role, text: String(m.text || "").slice(0, 2000) }));
+      : chatHistory.slice(-60).map((m) => ({ role: m.role, text: String(m.text || "").slice(0, 2000) }));
 
     const realStage = demoActive ? (preDemoStage || "hearing") : currentStage;
     const realParts = demoActive
@@ -2706,10 +2706,36 @@ export function bootLinqStudio() {
   }
 
   function getCompactHistory() {
-    return chatHistory.slice(-6).map((t) => ({
-      role: t.role,
-      text: String(t.text || "").slice(0, 1000),
-    }));
+    const MAX_HISTORY_MESSAGES = 40;
+    const HEAD_PRESERVE_MESSAGES = 2;
+    const MAX_SINGLE_MSG_CHARS = 1500;
+    const MAX_TOTAL_HISTORY_CHARS = 22000;
+
+    let items = [];
+    for (const t of chatHistory) {
+      const text = String((t && t.text) || "").trim().slice(0, MAX_SINGLE_MSG_CHARS).trim();
+      if (!text) continue;
+      items.push({
+        role: t && t.role === "user" ? "user" : "assistant",
+        text,
+      });
+    }
+    if (items.length > MAX_HISTORY_MESSAGES) {
+      items = [
+        ...items.slice(0, HEAD_PRESERVE_MESSAGES),
+        ...items.slice(-(MAX_HISTORY_MESSAGES - HEAD_PRESERVE_MESSAGES)),
+      ];
+    }
+    let totalChars = items.reduce((sum, m) => sum + m.text.length, 0);
+    while (totalChars > MAX_TOTAL_HISTORY_CHARS && items.length > HEAD_PRESERVE_MESSAGES + 2) {
+      const [removed] = items.splice(HEAD_PRESERVE_MESSAGES, 1);
+      totalChars -= removed.text.length;
+    }
+    while (totalChars > MAX_TOTAL_HISTORY_CHARS && items.length > 0) {
+      const [removed] = items.splice(0, 1);
+      totalChars -= removed.text.length;
+    }
+    return items;
   }
 
   function stripStreamingTags(raw) {
@@ -2773,6 +2799,7 @@ export function bootLinqStudio() {
         const claudeMsgs = [];
         recent.forEach((t) => {
           const role = t.role === "user" ? "user" : "assistant";
+          if (!claudeMsgs.length && role !== "user") return;
           if (claudeMsgs.length && claudeMsgs[claudeMsgs.length - 1].role === role) {
             claudeMsgs[claudeMsgs.length - 1].content += "\n" + t.text;
           } else {
@@ -2793,7 +2820,22 @@ export function bootLinqStudio() {
             }
           });
         }
-        claudeMsgs.push({ role: "user", content: userContent });
+        const lastClaudeMsg = claudeMsgs[claudeMsgs.length - 1];
+        if (lastClaudeMsg && lastClaudeMsg.role === "user") {
+          if (typeof lastClaudeMsg.content === "string" && typeof userContent === "string") {
+            lastClaudeMsg.content += "\n" + userContent;
+          } else {
+            const prevBlocks = Array.isArray(lastClaudeMsg.content)
+              ? lastClaudeMsg.content
+              : [{ type: "text", text: String(lastClaudeMsg.content || "") }];
+            const nextBlocks = Array.isArray(userContent)
+              ? userContent
+              : [{ type: "text", text: String(userContent || "") }];
+            lastClaudeMsg.content = [...prevBlocks, ...nextBlocks];
+          }
+        } else {
+          claudeMsgs.push({ role: "user", content: userContent });
+        }
 
         const headers = {
           "content-type": "application/json",
@@ -2902,17 +2944,29 @@ export function bootLinqStudio() {
         return finishTurn((d.choices && d.choices[0] && d.choices[0].message && d.choices[0].message.content) || "", d.usage || null);
       }
 
-      const contents = recent.map((t) => ({
-        role: t.role === "user" ? "user" : "model",
-        parts: [{ text: t.text }],
-      }));
+      const contents = [];
+      recent.forEach((t) => {
+        const role = t.role === "user" ? "user" : "model";
+        if (!contents.length && role !== "user") return;
+        const prev = contents[contents.length - 1];
+        if (prev && prev.role === role) {
+          prev.parts.push({ text: t.text });
+        } else {
+          contents.push({ role, parts: [{ text: t.text }] });
+        }
+      });
       const userParts = [{ text: combinedText }];
       attachments
         .filter((f) => f.kind === "binary")
         .forEach((f) => {
           userParts.push({ inline_data: { mime_type: f.mimeType || "application/octet-stream", data: f.base64 } });
         });
-      contents.push({ role: "user", parts: userParts });
+      const lastGemContent = contents[contents.length - 1];
+      if (lastGemContent && lastGemContent.role === "user") {
+        lastGemContent.parts.push(...userParts);
+      } else {
+        contents.push({ role: "user", parts: userParts });
+      }
 
       const gemModel = encodeURIComponent(model || defaults.gemini);
       const basePayload = { system_instruction: { parts: [{ text: sysPrompt }] }, contents };
