@@ -95,6 +95,7 @@ jobs:
               "tools/live-monitor/tests/structural_audit_suite.mjs",
               "tools/live-monitor/tests/backend_security_suite.py",
               "tools/live-monitor/tests/e2e_playwright_suite.py",
+              "tools/live-monitor/tests/fullstack_e2e_suite.py",
           ]
 
           errors = []
@@ -1374,6 +1375,7 @@ jobs:
           "$TMPVENV/venv/bin/pip" install --no-cache-dir --quiet "playwright>=1.49,<2.0"
           "$TMPVENV/venv/bin/playwright" install --with-deps chromium
           "$TMPVENV/venv/bin/python" tools/live-monitor/tests/e2e_playwright_suite.py
+          "$TMPVENV/venv/bin/python" tools/live-monitor/tests/fullstack_e2e_suite.py
 
 
 

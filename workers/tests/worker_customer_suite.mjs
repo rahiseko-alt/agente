@@ -1118,6 +1118,7 @@ await test("13. H-1: 個人設定に対象外機能（Stripe決済等）を記�
   assert.equal(upstreamCalls, 0, "個人設定由来でも上流AIを呼ばないこと");
   const blockedRes = await r.json();
   assert.ok(blockedRes.blockedOutOfScope.some((n) => n.includes("Stripe")), "Stripe の正式名称でブロックされること");
+  assert.ok(!blockedRes.text.includes("[STAGE:hearing]"), "ブロック応答に [STAGE:hearing] が含まれず承認ロックを壊さないこと");
   assert.equal(blockedRes.quota.usedCredits, 0, "クレジット消費が 0 であること");
   const qRow = db._raw.prepare("SELECT used_jpy FROM user_quotas WHERE email = ?").get("profile-oos@example.com");
   assert.equal(qRow.used_jpy, 0, "D1 上の used_jpy も 0 であること");
@@ -1170,16 +1171,52 @@ await test("13. H-1: 個人設定に対象外機能（Stripe決済等）を記�
   assert.equal(upstreamCalls, 1, "通常プロフィールの『使わない/なし』で本文のStripeブロックが打ち消されないこと");
   const cb1 = await r.json();
   assert.ok(cb1.blockedOutOfScope.some((n) => n.includes("Stripe")));
+  assert.ok(!cb1.text.includes("[STAGE:hearing]"), "本文ブロック応答も [STAGE:hearing] を含まないこと");
 
-  // 境界跨ぎ否定すり抜け回帰2: 隣接プロフィール項目（特になし）で別項目の Stripe ブロックが打ち消されないこと
+  // 誤爆回帰2: industry / existing_tools に環境事実として Stripe, Supabase が含まれても constraints_memo が空なら通過する
   r = await handleWorkerRequest(
     new Request("https://linq.example/api/profile", {
       method: "PUT",
       headers: { "Cf-Access-Jwt-Assertion": jwt, "Content-Type": "application/json" },
       body: JSON.stringify({
-        industry: "Stripe決済",
+        industry: "EC運営（Stripe決済事業者の事務）",
+        existing_tools: "Stripe, Supabase, Googleスプレッドシート",
         users_and_approver: "特になし",
         constraints_memo: "",
+      }),
+    }),
+    env
+  );
+  assert.equal(r.status, 200);
+  r = await handleWorkerRequest(
+    new Request("https://linq.example/api/chat", {
+      method: "POST",
+      headers: { "Cf-Access-Jwt-Assertion": jwt, "Content-Type": "application/json" },
+      body: JSON.stringify({
+        sessionId: "sess-env-fact-pass",
+        text: "見積書ツールを作りたい",
+        stage: "hearing",
+        mode: "normal",
+      }),
+    }),
+    env,
+    null,
+    mockFetch
+  );
+  assert.equal(r.status, 200);
+  assert.equal(upstreamCalls, 2, "existing_tools / industry の環境事実では誤爆せず上流AIへ到達すること");
+  const envFactRes = await r.json();
+  assert.deepEqual(envFactRes.blockedOutOfScope, []);
+
+  // 境界跨ぎ否定すり抜け回帰2b: 隣接フィールド（users_and_approver: 特になし）があっても constraints_memo の Stripe 要求は遮断される
+  r = await handleWorkerRequest(
+    new Request("https://linq.example/api/profile", {
+      method: "PUT",
+      headers: { "Cf-Access-Jwt-Assertion": jwt, "Content-Type": "application/json" },
+      body: JSON.stringify({
+        industry: "EC運営",
+        users_and_approver: "特になし",
+        constraints_memo: "Stripe決済を必ず入れる",
       }),
     }),
     env
@@ -1201,7 +1238,7 @@ await test("13. H-1: 個人設定に対象外機能（Stripe決済等）を記�
     mockFetch
   );
   assert.equal(r.status, 200);
-  assert.equal(upstreamCalls, 1, "隣接フィールドの『特になし』で別フィールドのStripeブロックが打ち消されないこと");
+  assert.equal(upstreamCalls, 2, "隣接フィールドの『特になし』で constraints_memo のStripeブロックが打ち消されないこと");
   const cb2 = await r.json();
   assert.ok(cb2.blockedOutOfScope.some((n) => n.includes("Stripe")));
 
@@ -1849,6 +1886,53 @@ await test("18. auto-build/continuation 第1段自己ブロック根絶・第2�
   // 4) agente-brain.json に『つぎと送ってください』禁止文言が入っていること
   assert.ok(BRAIN_JSON.studioDirectives.includes("つぎと送ってください"));
   assert.ok(BRAIN_JSON.customerDirectives.includes("つぎと送ってください"));
+});
+
+await test("19. 第2段コード検査の高精度化（.zebra-stripe・解説文・非実行ドキュメント0誤爆／本物の実装コード100%遮断）", async () => {
+  const benignBundle = [
+    "[STAGE:build]",
+    "[FILE:style.css]",
+    ".zebra-stripe { background: rgba(255,255,255,0.04); }",
+    ".stripe-accent { border-left: 3px solid #38bdf8; }",
+    "[/FILE]",
+    "[FILE:data.js]",
+    'window.DEVMAP = [{ title: "決済・認証・DB比較", note: "Stripe決済やSupabase・React Native・SwiftUI・express の導入は対象外" }];',
+    "[/FILE]",
+    "[FILE:README.md]",
+    "外部決済が必要な場合は @stripe/stripe-js や https://js.stripe.com/v3/ を使う別案件としてご相談ください。",
+    "[/FILE]",
+    "[FILE:docs/guide.txt]",
+    "import Stripe from 'stripe'; // 参考例テキスト",
+    "[/FILE]",
+  ].join("\n");
+  assert.deepEqual(scanAiFileBlocksForOutOfScope(benignBundle), [], "CSS/解説文/README/txtで誤爆しないこと");
+
+  // 未閉じの非実行ドキュメントも除外されること
+  assert.deepEqual(
+    scanAiFileBlocksForOutOfScope("[FILE:README.md]\n参考: Stripe('pk_test_unclosed')"),
+    [],
+    "未閉じの Markdown ドキュメントでも誤爆しないこと"
+  );
+
+  // 本物の実装コードは確実に遮断されること
+  const blockedCases = [
+    ["pay.js", "const s = Stripe('pk_test_123');", "payment"],
+    ["pay2.js", "import { loadStripe } from '@stripe/stripe-js'; const p = loadStripe('pk_test');", "payment"],
+    ["pay3.js", "import Stripe from 'stripe';", "payment"],
+    ["pay4.html", '<script src="https://js.stripe.com/v3/"></script>', "payment"],
+    ["auth.js", "supabase.auth.signInWithPassword({ email: 'a', password: 'b' });", "auth"],
+    ["db.js", "import { createClient } from '@supabase/supabase-js';", "backend_db"],
+    ["app.jsx", "import React from 'react-native';", "native_store"],
+    ["server.js", "const app = express();", "infra_dns"],
+  ];
+  for (const [fp, code, expectedRuleId] of blockedCases) {
+    const hits = scanAiFileBlocksForOutOfScope(`[FILE:${fp}]\n${code}\n[/FILE]`);
+    assert.ok(hits.length === 1, `${fp} の実装コードが遮断されること: ${code}`);
+    assert.ok(
+      hits[0].rules.some((r) => r.id === expectedRuleId),
+      `${fp} で ${expectedRuleId} が検知されること（実際: ${JSON.stringify(hits[0].rules)}）`
+    );
+  }
 });
 
 console.log(`ALL ${passed} CUSTOMER WORKER TESTS PASSED.`);
