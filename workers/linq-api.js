@@ -40,6 +40,7 @@ const CHAT_LOG_MAX_USER_CHARS = 10_000;
 const CHAT_LOG_MAX_AI_CHARS = 20_000;
 const CHAT_LOG_MAX_ATTACHMENT_NAMES_CHARS = 500;
 const CHAT_LOG_MAX_SESSION_ID_CHARS = 64;
+const RESERVATION_TTL_MS = 180 * 1000;
 
 function jsonResponse(body, status = 200) {
   return new Response(JSON.stringify(body), {
@@ -293,7 +294,63 @@ export async function ensureExtendedTables(db) {
   await db
     .prepare("CREATE INDEX IF NOT EXISTS idx_chat_logs_created ON chat_logs (created_at DESC)")
     .run();
+  await db
+    .prepare(
+      `CREATE TABLE IF NOT EXISTS quota_reservations (
+        id TEXT PRIMARY KEY,
+        email TEXT NOT NULL,
+        month TEXT NOT NULL,
+        reserved_jpy REAL NOT NULL,
+        expires_at TEXT NOT NULL,
+        created_at TEXT NOT NULL
+      )`
+    )
+    .run();
+  await db
+    .prepare("CREATE INDEX IF NOT EXISTS idx_quota_reservations_email_month ON quota_reservations (email, month, expires_at)")
+    .run();
   EXTENDED_TABLES_READY.add(db);
+}
+
+/**
+ * 期限切れ予約を掃除し、旧バージョンの仮予約残留（user_quotas.used_jpy > SUM(usage_events.cost_jpy)）を自動補正したうえで、
+ * 実行中（有効期限内）の予約を含めた厳密な残高ビューを返す。
+ */
+async function getSyncedQuotaState(db, email, month, env, now = new Date()) {
+  await ensureExtendedTables(db);
+  const row = await ensureQuotaRow(db, email, month, env);
+  const nowIso = now.toISOString();
+
+  await db
+    .prepare("DELETE FROM quota_reservations WHERE email = ? AND month = ? AND expires_at <= ?")
+    .bind(email, month, nowIso)
+    .run();
+
+  const evSum = await db
+    .prepare("SELECT COUNT(*) AS cnt, COALESCE(SUM(cost_jpy), 0.0) AS total_cost FROM usage_events WHERE email = ? AND month = ?")
+    .bind(email, month)
+    .first();
+  const evCount = Number(evSum?.cnt || 0);
+  const actualTotal = Math.round(Math.max(0, Number(evSum?.total_cost || 0)) * 10000) / 10000;
+  if (evCount > 0 && Number(row?.used_jpy || 0) > actualTotal + 0.01) {
+    await db
+      .prepare("UPDATE user_quotas SET used_jpy = ?, updated_at = ? WHERE email = ? AND month = ?")
+      .bind(actualTotal, nowIso, email, month)
+      .run();
+    row.used_jpy = actualTotal;
+  }
+
+  const resRow = await db
+    .prepare("SELECT COALESCE(SUM(reserved_jpy), 0.0) AS active_reserved FROM quota_reservations WHERE email = ? AND month = ? AND expires_at > ?")
+    .bind(email, month, nowIso)
+    .first();
+  const activeReservedJpy = Math.max(0, Number(resRow?.active_reserved || 0));
+
+  return {
+    row,
+    activeReservedJpy,
+    quota: toCustomerQuotaView(row, month, activeReservedJpy),
+  };
 }
 
 async function getUserProfile(db, email) {
@@ -504,7 +561,7 @@ async function handleGetMe(request, env, fetchImpl) {
   if (!env.DB) return jsonResponse({ error: "DB_NOT_CONFIGURED" }, 503);
 
   const month = getCurrentJstMonth();
-  const quotaRow = await ensureQuotaRow(env.DB, auth.email, month, env);
+  const { quota } = await getSyncedQuotaState(env.DB, auth.email, month, env);
   const termsSha256 = await computeSha256Hex(TERMS_TEXT);
   const consent = await getLatestConsent(env.DB, auth.email, TERMS_VERSION);
   const consentValid = Boolean(consent && consent.terms_sha256 === termsSha256);
@@ -520,7 +577,7 @@ async function handleGetMe(request, env, fetchImpl) {
     consentRequired: !consentValid,
     consentedVersion: consentValid ? consent.terms_version : null,
     consentedAt: consentValid ? consent.accepted_at : null,
-    quota: toCustomerQuotaView(quotaRow, month),
+    quota,
     modes: ALLOWED_MODES,
     profile,
   });
@@ -641,7 +698,7 @@ async function handleAiProxy(request, env, endpointName, fetchImpl) {
   }
 
   const month = getCurrentJstMonth();
-  const quotaBefore = await ensureQuotaRow(env.DB, auth.email, month, env);
+  const { quota: quotaBeforeView } = await getSyncedQuotaState(env.DB, auth.email, month, env);
 
   const userText = String(body?.text || body?.userPrompt || "");
   if (!userText.trim()) {
@@ -704,7 +761,7 @@ async function handleAiProxy(request, env, endpointName, fetchImpl) {
       });
       return jsonResponse({
         text: blockedReply,
-        quota: toCustomerQuotaView(quotaBefore, month),
+        quota: quotaBeforeView,
         blockedOutOfScope: reqViolations.map((r) => r.officialName),
       });
     }
@@ -717,28 +774,43 @@ async function handleAiProxy(request, env, endpointName, fetchImpl) {
   const usdToJpy = Number(env.USD_TO_JPY || DEFAULT_USD_TO_JPY);
   const dynamicReserveJpy = estimateDynamicReserveJpy(route.tier, totalInputChars, stageMaxOutputTokens, usdToJpy);
 
-  // 原子的クレジット予約（実費が予約額を超えない動的上限で予約し、並列送信でも上限突破を許さない）
-  const nowIso = new Date().toISOString();
+  // 原子的クレジット仮予約（有効期限付き quota_reservations へ記録し、user_quotas.used_jpy には実費のみ加算する）
+  const reservationId = crypto.randomUUID();
+  const nowDate = new Date();
+  const nowIso = nowDate.toISOString();
+  const expiresIso = new Date(nowDate.getTime() + RESERVATION_TTL_MS).toISOString();
+  await env.DB.prepare("DELETE FROM quota_reservations WHERE email = ? AND month = ? AND expires_at <= ?")
+    .bind(auth.email, month, nowIso)
+    .run();
+
   const reserveRes = await env.DB.prepare(
-    "UPDATE user_quotas SET used_jpy = used_jpy + ?, updated_at = ? WHERE email = ? AND month = ? AND (used_jpy + ?) <= (base_limit_jpy + bonus_jpy)"
+    `INSERT INTO quota_reservations (id, email, month, reserved_jpy, expires_at, created_at)
+     SELECT ?, q.email, q.month, ?, ?, ?
+     FROM user_quotas q
+     WHERE q.email = ? AND q.month = ?
+       AND (
+         q.used_jpy
+         + COALESCE((SELECT SUM(r.reserved_jpy) FROM quota_reservations r WHERE r.email = q.email AND r.month = q.month AND r.expires_at > ?), 0.0)
+         + ?
+       ) <= (q.base_limit_jpy + q.bonus_jpy)`
   )
-    .bind(dynamicReserveJpy, nowIso, auth.email, month, dynamicReserveJpy)
+    .bind(reservationId, dynamicReserveJpy, expiresIso, nowIso, auth.email, month, nowIso, dynamicReserveJpy)
     .run();
 
   const changed = Number(reserveRes?.meta?.changes ?? reserveRes?.changes ?? 0);
   if (changed !== 1) {
-    const latest = await ensureQuotaRow(env.DB, auth.email, month, env);
+    const latest = await getSyncedQuotaState(env.DB, auth.email, month, env);
     return jsonResponse(
       {
         error: "QUOTA_EXHAUSTED",
         message: "今月の利用枠に達しました。来月のリセット後、または追加クレジットの付与後に再開できます。",
-        quota: toCustomerQuotaView(latest, month),
+        quota: latest.quota,
       },
       402
     );
   }
 
-  let settled = false;
+  let reservationReleased = false;
   try {
     const contents =
       endpointName === "review"
@@ -764,13 +836,6 @@ async function handleAiProxy(request, env, endpointName, fetchImpl) {
     );
     // 構造保証：実費精算は予約額（dynamicReserveJpy）以下へキャップし、月間上限の突破を物理的に防ぐ
     const settledJpy = Math.min(dynamicReserveJpy, actualRawJpy);
-    const delta = Math.round((settledJpy - dynamicReserveJpy) * 10000) / 10000;
-    await env.DB.prepare(
-      "UPDATE user_quotas SET used_jpy = MAX(0.0, used_jpy + ?), updated_at = ? WHERE email = ? AND month = ?"
-    )
-      .bind(delta, new Date().toISOString(), auth.email, month)
-      .run();
-    settled = true;
 
     // 第2段：AI 生成コード（[FILE:...]）に対象外機能が含まれていれば決定的に出力ブロック
     let finalText = upstream.text;
@@ -784,6 +849,7 @@ async function handleAiProxy(request, env, endpointName, fetchImpl) {
       }
     }
 
+    const settledAt = new Date().toISOString();
     await env.DB.prepare(
       "INSERT INTO usage_events (email, month, endpoint, mode, stage, model_tier, input_tokens, output_tokens, cost_jpy, blocked_out_of_scope, created_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)"
     )
@@ -798,9 +864,18 @@ async function handleAiProxy(request, env, endpointName, fetchImpl) {
         upstream.outputTokens,
         settledJpy,
         blockedNames.length > 0 ? 1 : 0,
-        new Date().toISOString()
+        settledAt
       )
       .run();
+
+    await env.DB.prepare(
+      "UPDATE user_quotas SET used_jpy = used_jpy + ?, updated_at = ? WHERE email = ? AND month = ?"
+    )
+      .bind(settledJpy, settledAt, auth.email, month)
+      .run();
+
+    await env.DB.prepare("DELETE FROM quota_reservations WHERE id = ?").bind(reservationId).run();
+    reservationReleased = true;
 
     await recordChatLog(env.DB, {
       email: auth.email,
@@ -814,25 +889,23 @@ async function handleAiProxy(request, env, endpointName, fetchImpl) {
       blockedOutOfScope: blockedNames.length > 0,
     });
 
-    const updatedQuota = await ensureQuotaRow(env.DB, auth.email, month, env);
+    const updated = await getSyncedQuotaState(env.DB, auth.email, month, env);
     return jsonResponse({
       text: finalText,
-      quota: toCustomerQuotaView(updatedQuota, month),
+      quota: updated.quota,
       blockedOutOfScope: blockedNames,
       truncated: Boolean(upstream.truncated),
     });
   } catch (err) {
-    if (!settled) {
-      await env.DB.prepare(
-        "UPDATE user_quotas SET used_jpy = MAX(0.0, used_jpy - ?), updated_at = ? WHERE email = ? AND month = ?"
-      )
-        .bind(dynamicReserveJpy, new Date().toISOString(), auth.email, month)
-        .run();
+    if (!reservationReleased) {
+      await env.DB.prepare("DELETE FROM quota_reservations WHERE id = ?").bind(reservationId).run().catch(() => {});
     }
+    const latest = await getSyncedQuotaState(env.DB, auth.email, month, env).catch(() => null);
     return jsonResponse(
       {
         error: "AI_UPSTREAM_FAILED",
         message: "AI サービスとの通信で一時的なエラーが発生しました。少し待ってからもう一度お試しください。",
+        quota: latest ? latest.quota : null,
       },
       502
     );
@@ -888,20 +961,20 @@ async function handleAdminAddCredits(request, env) {
 
   const inserted = Number(insRes?.meta?.changes ?? insRes?.changes ?? 0);
   if (inserted !== 1) {
-    const row = await ensureQuotaRow(env.DB, email, month, env);
-    return jsonResponse({ ok: true, idempotentReplay: true, quota: toCustomerQuotaView(row, month) });
+    const synced = await getSyncedQuotaState(env.DB, email, month, env);
+    return jsonResponse({ ok: true, idempotentReplay: true, quota: synced.quota });
   }
 
   await env.DB.prepare("UPDATE user_quotas SET bonus_jpy = bonus_jpy + ?, updated_at = ? WHERE email = ? AND month = ?")
     .bind(addedJpy, nowIso, email, month)
     .run();
 
-  const updated = await ensureQuotaRow(env.DB, email, month, env);
+  const updated = await getSyncedQuotaState(env.DB, email, month, env);
   return jsonResponse({
     ok: true,
     idempotentReplay: false,
     addedCredits: addCredits,
-    quota: toCustomerQuotaView(updated, month),
+    quota: updated.quota,
   });
 }
 

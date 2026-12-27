@@ -11,6 +11,18 @@ CREATE TABLE IF NOT EXISTS user_quotas (
   PRIMARY KEY (email, month)
 );
 
+CREATE TABLE IF NOT EXISTS quota_reservations (
+  id TEXT PRIMARY KEY,
+  email TEXT NOT NULL,
+  month TEXT NOT NULL,
+  reserved_jpy REAL NOT NULL,
+  expires_at TEXT NOT NULL,
+  created_at TEXT NOT NULL
+);
+
+CREATE INDEX IF NOT EXISTS idx_quota_reservations_email_month
+  ON quota_reservations (email, month, expires_at);
+
 CREATE TABLE IF NOT EXISTS consent_logs (
   id INTEGER PRIMARY KEY AUTOINCREMENT,
   email TEXT NOT NULL,
