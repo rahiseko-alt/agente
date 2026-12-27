@@ -68,6 +68,22 @@ export function resolveMaxOutputTokens(stageRaw) {
   return BUILD_OUTPUT_STAGES.has(stage) ? MAX_OUTPUT_TOKENS_BUILD : MAX_OUTPUT_TOKENS;
 }
 
+export const THINKING_LEVEL_BY_STAGE = Object.freeze({
+  hearing: "low",
+  requirements: "low",
+  explore: "low",
+  plan: "medium",
+  build: "medium",
+  debug: "medium",
+  review: "high",
+  done: "low",
+});
+
+export function resolveThinkingLevel(stageRaw) {
+  const stage = String(stageRaw || "hearing").toLowerCase();
+  return THINKING_LEVEL_BY_STAGE[stage] || "low";
+}
+
 /** 難しい工程（設計・実装・独立レビュー・デバッグ） */
 export const HARD_STAGES = new Set(["plan", "build", "review", "debug"]);
 
@@ -297,14 +313,17 @@ export function detectOutOfScopeInCode(codeText) {
 }
 
 /**
- * AI 応答内の [FILE:path]...[/FILE] ブロックを検査し、対象外コードがあれば決定的に検出する。
+ * AI 応答内の [FILE:path]...[/FILE] ブロック（および途中切れの未閉じ [FILE:path]... 末尾）を検査し、
+ * 対象外コードがあれば決定的に検出する。
  */
 export function scanAiFileBlocksForOutOfScope(aiText) {
   const src = String(aiText || "");
   const fileRe = /\[FILE:([^\]]+)\]([\s\S]*?)\[\/FILE\]/gi;
   const violations = [];
+  let lastClosedEnd = 0;
   let m;
   while ((m = fileRe.exec(src)) !== null) {
+    lastClosedEnd = m.index + m[0].length;
     const filePath = String(m[1] || "").trim();
     const body = String(m[2] || "");
     const hits = detectOutOfScopeInCode(body);
@@ -312,6 +331,20 @@ export function scanAiFileBlocksForOutOfScope(aiText) {
       violations.push({
         filePath,
         rules: hits.map((h) => ({ id: h.id, officialName: h.officialName })),
+      });
+    }
+  }
+  const tail = src.slice(lastClosedEnd);
+  const unclosedMatch = tail.match(/\[FILE:([^\]]+)\]([\s\S]*)$/i);
+  if (unclosedMatch) {
+    const filePath = String(unclosedMatch[1] || "").trim();
+    const body = String(unclosedMatch[2] || "");
+    const hits = detectOutOfScopeInCode(body);
+    if (hits.length > 0) {
+      violations.push({
+        filePath,
+        rules: hits.map((h) => ({ id: h.id, officialName: h.officialName })),
+        unclosed: true,
       });
     }
   }

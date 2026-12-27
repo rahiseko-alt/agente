@@ -1350,6 +1350,386 @@ export function resolveReviewerConfig(saved, sharedModels = EMPTY_MODELS_CONFIG)
 }
 
 /**
+ * ADR-0012: Pure factory creating a clean resumable build-plan checkpoint.
+ */
+export function createCleanBuildPlan() {
+  return {
+    manifest: [],
+    status: "idle", // "idle" | "building" | "paused" | "done"
+    currentFile: "",
+    partialFile: null, // { path, content, chunks } | null
+    lastError: "",
+    updatedAt: "",
+  };
+}
+
+/**
+ * ADR-0012: Parse `[MANIFEST:["README.md","index.html",...]]` (balanced JSON array).
+ * Sanitizes paths via sanitizeFilePath, deduplicates preserving order, caps at 16 entries.
+ */
+export function parseManifestTag(rawText) {
+  const text = String(rawText ?? "");
+  const m = text.match(/\[MANIFEST\s*:\s*\[/i);
+  if (!m || m.index === undefined) {
+    return { manifest: [], cleanedText: text };
+  }
+  const tagStart = m.index;
+  const arrStart = text.indexOf("[", tagStart + 1);
+  if (arrStart < 0) {
+    return { manifest: [], cleanedText: text };
+  }
+  let depth = 0;
+  let inStr = false;
+  let esc = false;
+  let arrEnd = -1;
+  for (let i = arrStart; i < text.length; i++) {
+    const ch = text[i];
+    if (inStr) {
+      if (esc) esc = false;
+      else if (ch === "\\") esc = true;
+      else if (ch === "\"") inStr = false;
+    } else {
+      if (ch === "\"") inStr = true;
+      else if (ch === "[") depth += 1;
+      else if (ch === "]") {
+        depth -= 1;
+        if (depth === 0) {
+          arrEnd = i;
+          break;
+        }
+      }
+    }
+  }
+  if (arrEnd < 0) {
+    return { manifest: [], cleanedText: text };
+  }
+  let closeBracket = arrEnd + 1;
+  while (closeBracket < text.length && /\s/.test(text[closeBracket])) closeBracket += 1;
+  if (text[closeBracket] !== "]") {
+    return { manifest: [], cleanedText: text };
+  }
+  const cleanedText = (text.slice(0, tagStart) + "\n" + text.slice(closeBracket + 1))
+    .replace(/\n{3,}/g, "\n\n")
+    .trim();
+  let parsed;
+  try {
+    parsed = JSON.parse(text.slice(arrStart, arrEnd + 1));
+  } catch (_) {
+    return { manifest: [], cleanedText };
+  }
+  if (!Array.isArray(parsed)) {
+    return { manifest: [], cleanedText };
+  }
+  const seen = new Set();
+  const manifest = [];
+  for (const item of parsed) {
+    if (typeof item !== "string") continue;
+    const safe = sanitizeFilePath(item);
+    if (!safe || seen.has(safe)) continue;
+    seen.add(safe);
+    manifest.push(safe);
+    if (manifest.length >= 16) break;
+  }
+  return { manifest, cleanedText };
+}
+
+/**
+ * ADR-0012: Capture a trailing unclosed `[FILE:path]...` block (after closed blocks have already been removed)
+ * so truncated partial code is checkpointed cleanly and never dumped raw into the chat bubble.
+ */
+export function extractUnclosedFileBlock(rawText) {
+  const text = String(rawText ?? "");
+  const m = text.match(/\[FILE:([^\]]+)\]\s*\n?([\s\S]*)$/i);
+  if (!m || m.index === undefined) {
+    return { unclosedFile: null, cleanedText: text };
+  }
+  const safePath = sanitizeFilePath(m[1]);
+  const prefix = text.slice(0, m.index).trimEnd();
+  if (!safePath) {
+    const cleaned = `${prefix}${prefix ? "\n" : ""}⛔ 危険なファイルパスを遮断しました`.trim();
+    return { unclosedFile: null, cleanedText: cleaned };
+  }
+  const body = String(m[2] || "").replace(/^\r?\n/, "");
+  const placeholder = `📄 生成途中で一時停止: ${safePath}（続きから再開できます）`;
+  const cleaned = `${prefix}${prefix ? "\n" : ""}${placeholder}`.trim();
+  return {
+    unclosedFile: { path: safePath, content: body },
+    cleanedText: cleaned,
+  };
+}
+
+function _stripContinuationWrappers(rawChunk) {
+  let s = String(rawChunk ?? "");
+  // Remove leading accidental [STAGE:...] or [FILE:...] header
+  s = s.replace(/^\s*\[STAGE:[^\]]+\]\s*/i, "");
+  s = s.replace(/^\s*\[FILE:[^\]]+\]\s*\r?\n?/i, "");
+  // Remove trailing [/FILE]
+  s = s.replace(/\r?\n?\s*\[\/FILE\]\s*$/i, "");
+  // Remove wrapping markdown code fence if the whole chunk is fenced
+  const trimmed = s.trim();
+  const fenceMatch = trimmed.match(/^```[A-Za-z0-9_-]*\r?\n([\s\S]*?)\r?\n?```$/);
+  if (fenceMatch) {
+    s = fenceMatch[1];
+  } else {
+    s = s.replace(/^\s*```[A-Za-z0-9_-]*\r?\n/, "");
+    s = s.replace(/\r?\n```\s*$/, "");
+  }
+  return s;
+}
+
+/**
+ * ADR-0012: Stitch a continuation chunk onto an existing partial file cleanly.
+ * Handles: (A) accidental full rewrite, (B) line-level overlap, (C) truncated mid-line repeat,
+ * (D) character-level suffix/prefix overlap, and (E) clean mid-line vs newline join.
+ */
+export function mergePartialFileChunk(existingContent, continuationChunk) {
+  const prev = String(existingContent ?? "");
+  const nextRaw = _stripContinuationWrappers(continuationChunk);
+  if (!prev) return nextRaw;
+  if (!nextRaw) return prev;
+
+  // Case A: Accidental full rewrite detection
+  const prevTrimmed = prev.trim();
+  if (prevTrimmed.length >= 120) {
+    const prevFirst3 = prevTrimmed
+      .split(/\r?\n/)
+      .map((l) => l.trim())
+      .filter(Boolean)
+      .slice(0, 3);
+    const nextFirst3 = nextRaw
+      .trim()
+      .split(/\r?\n/)
+      .map((l) => l.trim())
+      .filter(Boolean)
+      .slice(0, 3);
+    if (
+      prevFirst3.length === 3 &&
+      nextFirst3.length === 3 &&
+      prevFirst3.every((l, idx) => l === nextFirst3[idx]) &&
+      nextRaw.length >= prev.length * 0.75
+    ) {
+      return nextRaw;
+    }
+  }
+
+  const prevLines = prev.split(/\r?\n/);
+  const nextLines = nextRaw.split(/\r?\n/);
+  // Trim trailing empty line only when matching overlap lines
+  const prevNoTrailEmpty = prev.endsWith("\n") ? prevLines.slice(0, -1) : prevLines;
+  const maxOverlapLines = Math.min(20, prevNoTrailEmpty.length, nextLines.length);
+
+  // Case B: Line-level overlap (trimmed comparison, ignoring blank-only overlaps)
+  for (let k = maxOverlapLines; k >= 1; k -= 1) {
+    const tailSlice = prevNoTrailEmpty.slice(prevNoTrailEmpty.length - k);
+    const headSlice = nextLines.slice(0, k);
+    const hasNonBlank = tailSlice.some((l) => l.trim().length > 0);
+    if (!hasNonBlank) continue;
+    let allMatch = true;
+    for (let i = 0; i < k; i += 1) {
+      if (tailSlice[i].trim() !== headSlice[i].trim()) {
+        allMatch = false;
+        break;
+      }
+    }
+    if (allMatch) {
+      const restLines = nextLines.slice(k);
+      if (restLines.length === 0) return prev;
+      return `${prevNoTrailEmpty.join("\n")}\n${restLines.join("\n")}`;
+    }
+  }
+
+  // Case C: Truncated mid-line repetition (last non-empty line of prev is a prefix of first non-empty line of next)
+  const lastPrevIdx = prevNoTrailEmpty.length - 1;
+  const lastPrevLine = lastPrevIdx >= 0 ? prevNoTrailEmpty[lastPrevIdx] : "";
+  const lastPrevTrim = lastPrevLine.trim();
+  const nextTrimStart = nextRaw.replace(/^\r?\n+/, "");
+  const firstNextNl = nextTrimStart.indexOf("\n");
+  const firstNextLine = firstNextNl >= 0 ? nextTrimStart.slice(0, firstNextNl) : nextTrimStart;
+  const firstNextTrim = firstNextLine.trim();
+  if (
+    lastPrevTrim.length >= 6 &&
+    firstNextTrim.length > lastPrevTrim.length &&
+    firstNextTrim.startsWith(lastPrevTrim)
+  ) {
+    const prefixLines = prevNoTrailEmpty.slice(0, lastPrevIdx);
+    const afterFirstNext = firstNextNl >= 0 ? nextTrimStart.slice(firstNextNl + 1) : "";
+    const leadingIndent = lastPrevLine.slice(0, lastPrevLine.length - lastPrevLine.trimStart().length);
+    const stitchedLine = firstNextLine.trimStart() === firstNextLine ? `${leadingIndent}${firstNextLine}` : firstNextLine;
+    const head = prefixLines.length > 0 ? `${prefixLines.join("\n")}\n${stitchedLine}` : stitchedLine;
+    return afterFirstNext ? `${head}\n${afterFirstNext}` : head;
+  }
+
+  // Case D: Character-level suffix/prefix overlap
+  const maxCharOverlap = Math.min(120, prev.length, nextRaw.length);
+  for (let len = maxCharOverlap; len >= 8; len -= 1) {
+    if (prev.endsWith(nextRaw.slice(0, len))) {
+      return prev + nextRaw.slice(len);
+    }
+  }
+
+  // Case E: Direct mid-line vs newline join
+  if (prev.endsWith("\n") || nextRaw.startsWith("\n")) {
+    return prev + nextRaw;
+  }
+  const prevLastLine = prevLines[prevLines.length - 1] || "";
+  const looksMidToken = prevLastLine.length > 0 && !/[;}>,\]\)]$/.test(prevLastLine) && !/^\s/.test(nextRaw);
+  return looksMidToken ? prev + nextRaw : `${prev}\n${nextRaw}`;
+}
+
+/**
+ * ADR-0012: Strip raw `[FILE:...]` bodies and huge fenced code blocks from chatHistory
+ * so input tokens stay flat (O(1)) instead of snowballing across turns.
+ */
+export function sanitizeChatHistoryText(rawText) {
+  let s = String(rawText ?? "");
+  s = s.replace(/\[FILE:([^\]]+)\][\s\S]*?\[\/FILE\]/gi, (_, p) => `📄 生成済みファイル: ${String(p || "").trim()}`);
+  s = s.replace(/\[FILE:([^\]]+)\][\s\S]*$/i, (_, p) => `📄 生成中ファイル: ${String(p || "").trim()}`);
+  s = s.replace(/```[A-Za-z0-9_-]*\r?\n([\s\S]*?)```/g, (full, body) => {
+    if (String(body || "").length > 800) {
+      return "（長文コードブロックを省略・生成ファイル領域へ退避済み）";
+    }
+    return full;
+  });
+  return s.trim();
+}
+
+/**
+ * ADR-0012: Build a compact File Map / Outline across all generated files.
+ * Optionally appends full contents only for explicitly requested target files.
+ */
+export function buildFileMapSummary(filesMap, options = {}) {
+  const { includeFullPaths = [], maxFullCharsPerFile = 14000 } = options || {};
+  if (!filesMap || typeof filesMap.entries !== "function" || filesMap.size === 0) {
+    return "（まだ生成済みファイルはありません）";
+  }
+  const sorted = [...filesMap.entries()].sort(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0));
+  const outlineLines = [];
+
+  for (const [p, raw] of sorted) {
+    const text = String(raw ?? "");
+    const lines = text.split(/\r?\n/).length;
+    const chars = text.length;
+    const notes = [];
+
+    if (/\.html?$/i.test(p)) {
+      const ids = [...new Set([...text.matchAll(/\bid\s*=\s*["']([^"']{1,40})["']/gi)].map((m) => m[1]))].slice(0, 12);
+      const refs = [
+        ...new Set(
+          [
+            ...[...text.matchAll(/<script[^>]*\bsrc\s*=\s*["']([^"']{1,80})["']/gi)].map((m) => m[1]),
+            ...[...text.matchAll(/<link[^>]*\bhref\s*=\s*["']([^"']{1,80})["']/gi)].map((m) => m[1]),
+          ]
+        ),
+      ].slice(0, 8);
+      if (ids.length) notes.push(`IDs: ${ids.join(", ")}`);
+      if (refs.length) notes.push(`参照: ${refs.join(", ")}`);
+    } else if (/\.css$/i.test(p)) {
+      const vars = [...new Set([...text.matchAll(/(--[A-Za-z0-9_-]{2,32})\s*:/g)].map((m) => m[1]))].slice(0, 10);
+      const sels = [...new Set([...text.matchAll(/([.#][A-Za-z][A-Za-z0-9_-]{1,30})\s*\{/g)].map((m) => m[1]))].slice(0, 10);
+      const items = vars.length >= 3 ? vars : [...vars, ...sels].slice(0, 10);
+      if (items.length) notes.push(`定義: ${items.join(", ")}`);
+    } else if (/\.(?:js|mjs|cjs)$/i.test(p)) {
+      const syms = [
+        ...new Set([
+          ...[...text.matchAll(/^\s*(?:export\s+)?(?:async\s+)?function\s+([A-Za-z_$][\w$]*)/gm)].map((m) => `${m[1]}()`),
+          ...[...text.matchAll(/^\s*(?:export\s+)?class\s+([A-Za-z_$][\w$]*)/gm)].map((m) => m[1]),
+          ...[...text.matchAll(/^(?:export\s+)?(?:const|let|var)\s+([A-Za-z_$][\w$]*)/gm)].map((m) => m[1]),
+        ]),
+      ].slice(0, 14);
+      if (syms.length) notes.push(`要素: ${syms.join(", ")}`);
+    }
+
+    outlineLines.push(`- ${p}（${lines}行 / ${chars}文字）${notes.length ? ` | ${notes.join(" / ")}` : ""}`);
+  }
+
+  let out = outlineLines.join("\n");
+  const fullSet = new Set(Array.isArray(includeFullPaths) ? includeFullPaths : []);
+  if (fullSet.size > 0) {
+    const sections = [];
+    for (const [p, raw] of sorted) {
+      if (!fullSet.has(p)) continue;
+      const body = String(raw ?? "");
+      const clipped = body.length > maxFullCharsPerFile ? `${body.slice(0, maxFullCharsPerFile)}\n/* ...省略... */` : body;
+      sections.push(`=== 編集対象ファイル全文: ${p} ===\n${clipped}`);
+    }
+    if (sections.length > 0) {
+      out += `\n\n${sections.join("\n\n")}`;
+    }
+  }
+  return out;
+}
+
+/**
+ * ADR-0012: Build a compact Manus-style progress checklist from buildPlan + generatedFiles.
+ */
+export function buildProgressChecklist(buildPlan, filesMap) {
+  const manifest = Array.isArray(buildPlan?.manifest) ? buildPlan.manifest : [];
+  const partialPath = buildPlan?.partialFile?.path || "";
+  const seen = new Set();
+  const lines = [];
+
+  const pushEntry = (p) => {
+    if (!p || seen.has(p)) return;
+    seen.add(p);
+    if (filesMap && typeof filesMap.has === "function" && filesMap.has(p)) {
+      const nLines = String(filesMap.get(p) ?? "").split(/\r?\n/).length;
+      lines.push(`- [x] ${p}（${nLines}行）`);
+    } else if (partialPath && partialPath === p) {
+      lines.push(`- [~] ${p}（途中保存済み・続き待ち）`);
+    } else {
+      lines.push(`- [ ] ${p}（未生成）`);
+    }
+  };
+
+  for (const p of manifest) pushEntry(p);
+  if (partialPath) pushEntry(partialPath);
+  if (filesMap && typeof filesMap.keys === "function") {
+    for (const p of [...filesMap.keys()].sort()) pushEntry(p);
+  }
+  return lines.length > 0 ? lines.join("\n") : "- （計画ファイルなし）";
+}
+
+/**
+ * ADR-0012: Return manifest files not yet saved in filesMap.
+ */
+export function getRemainingManifestFiles(buildPlan, filesMap) {
+  const manifest = Array.isArray(buildPlan?.manifest) ? buildPlan.manifest : [];
+  return manifest.filter((p) => !(filesMap && typeof filesMap.has === "function" && filesMap.has(p)));
+}
+
+/**
+ * ADR-0012: Identify targeted files mentioned in a review report so auto-fix only sends flagged files.
+ */
+export function extractTargetFilesFromReview(reviewReport, filesMap) {
+  if (!filesMap || typeof filesMap.entries !== "function" || filesMap.size === 0) return [];
+  const report = String(reviewReport ?? "");
+  const sorted = [...filesMap.entries()].sort(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0));
+  const matched = [];
+  for (const [fullPath] of sorted) {
+    const baseName = fullPath.split("/").pop() || fullPath;
+    if (report.includes(fullPath) || (baseName.length >= 4 && report.includes(baseName))) {
+      matched.push(fullPath);
+    }
+  }
+  if (matched.length > 0) return matched;
+
+  const totalChars = sorted.reduce((acc, [, c]) => acc + String(c ?? "").length, 0);
+  if (totalChars <= 16000) {
+    return sorted.map(([p]) => p);
+  }
+  const picked = [];
+  let sum = 0;
+  for (const [p, c] of sorted) {
+    if (/^README\.md$/i.test(p)) continue;
+    const len = String(c ?? "").length;
+    if (sum + len > 16000 && picked.length > 0) break;
+    picked.push(p);
+    sum += len;
+  }
+  return picked.length > 0 ? picked : [sorted[0][0]];
+}
+
+/**
  * B-2 (Critical): Pure factory creating a 100% clean, isolated project `flowState`.
  */
 export function createCleanFlowState(projectId = createProjectId(), budgetUsd = 3.0) {
@@ -1375,6 +1755,7 @@ export function createCleanFlowState(projectId = createProjectId(), budgetUsd = 
     lastReviewReport: "",
     lastReviewModeLabel: "",
     lastReviewStatus: "idle",
+    buildPlan: createCleanBuildPlan(),
     usage: { turns: 0, inputTokens: 0, outputTokens: 0, estimatedUsd: 0 },
     budgetUsd: safeBudget,
   };
@@ -1568,6 +1949,50 @@ export async function validateAndBuildRestoredSession(rawObj, options = {}) {
     : cleanFiles.size > 0 && rawFs.lastReviewStatus === "fail"
       ? "fail"
       : "idle";
+
+  // ADR-0012: Validate & sanitize optional resumable buildPlan checkpoint
+  const restoredPlan = createCleanBuildPlan();
+  if (reqValid && nextFlow.explorationEvidence && rawFs.buildPlan && typeof rawFs.buildPlan === "object" && !Array.isArray(rawFs.buildPlan)) {
+    const rawPlan = rawFs.buildPlan;
+    if (Array.isArray(rawPlan.manifest)) {
+      const seen = new Set();
+      for (const item of rawPlan.manifest) {
+        if (typeof item !== "string") continue;
+        const safePath = sanitizeFilePath(item);
+        if (!safePath || seen.has(safePath)) continue;
+        seen.add(safePath);
+        restoredPlan.manifest.push(safePath);
+        if (restoredPlan.manifest.length >= 16) break;
+      }
+    }
+    if (rawPlan.partialFile && typeof rawPlan.partialFile === "object" && !Array.isArray(rawPlan.partialFile)) {
+      const safePartialPath = sanitizeFilePath(rawPlan.partialFile.path);
+      if (safePartialPath && typeof rawPlan.partialFile.content === "string" && !cleanFiles.has(safePartialPath)) {
+        const rawChunks = Number(rawPlan.partialFile.chunks);
+        restoredPlan.partialFile = {
+          path: safePartialPath,
+          content: rawPlan.partialFile.content,
+          chunks: Number.isInteger(rawChunks) && rawChunks >= 0 ? Math.min(20, rawChunks) : 0,
+        };
+      }
+    }
+    const rawStatus = String(rawPlan.status || "idle").toLowerCase();
+    const hasRemaining = restoredPlan.manifest.some((p) => !cleanFiles.has(p));
+    if (rawStatus === "building" || rawStatus === "paused") {
+      restoredPlan.status = (restoredPlan.partialFile || hasRemaining) ? "paused" : "done";
+    } else if (rawStatus === "done") {
+      restoredPlan.status = (restoredPlan.partialFile || hasRemaining) ? "paused" : "done";
+    } else {
+      restoredPlan.status = (restoredPlan.partialFile || hasRemaining) ? "paused" : "idle";
+    }
+    if (typeof rawPlan.currentFile === "string") {
+      const safeCurr = sanitizeFilePath(rawPlan.currentFile);
+      restoredPlan.currentFile = safeCurr || "";
+    }
+    restoredPlan.lastError = typeof rawPlan.lastError === "string" ? rawPlan.lastError.slice(0, 500) : "";
+    restoredPlan.updatedAt = typeof rawPlan.updatedAt === "string" ? rawPlan.updatedAt.slice(0, 64) : "";
+  }
+  nextFlow.buildPlan = restoredPlan;
 
   const requestedStage = VALID_STAGE_KEYS.has(rawObj.stage) ? rawObj.stage : "hearing";
 

@@ -16,6 +16,15 @@ import {
   inspectBinaryAttachmentSafety,
   runMechanicalStaticChecks,
   createCleanFlowState,
+  createCleanBuildPlan,
+  parseManifestTag,
+  extractUnclosedFileBlock,
+  mergePartialFileChunk,
+  sanitizeChatHistoryText,
+  buildFileMapSummary,
+  buildProgressChecklist,
+  getRemainingManifestFiles,
+  extractTargetFilesFromReview,
   validateAndBuildRestoredSession,
   selectRelevantLessons,
   doesApiKeyMatchProvider,
@@ -621,6 +630,145 @@ const VALID_10_SLOTS_TEXT = [
   });
   assert.equal(matchedSpecRev.ok, true);
   assert.equal(matchedSpecRev.state.flowState.reviewPassed, true, "Matching reviewedSpecHash/Version must preserve reviewPassed");
+}
+
+// 10. ADR-0012: Modular Build, Context Engineering & Independent Checkpoint/Resume Helpers
+{
+  // parseManifestTag: valid, dedup, traversal rejected
+  const pm = parseManifestTag(
+    '計画です\n[MANIFEST:["README.md","index.html","../evil.js","index.html","data.js"]]\n続けます'
+  );
+  assert.deepEqual(pm.manifest, ["README.md", "index.html", "data.js"]);
+  assert.ok(!pm.cleanedText.includes("[MANIFEST:"));
+  assert.ok(pm.cleanedText.includes("計画です") && pm.cleanedText.includes("続けます"));
+
+  // extractUnclosedFileBlock: captures trailing partial code and hides raw source
+  const uf = extractUnclosedFileBlock('説明文\n[FILE:data.js]\nconst items = [{ q: "途中');
+  assert.deepEqual(uf.unclosedFile, { path: "data.js", content: 'const items = [{ q: "途中' });
+  assert.ok(!uf.cleanedText.includes("const items"));
+  assert.ok(uf.cleanedText.includes("生成途中で一時停止: data.js"));
+
+  const ufBad = extractUnclosedFileBlock("[FILE:../../etc/passwd]\nroot:x");
+  assert.equal(ufBad.unclosedFile, null);
+  assert.ok(ufBad.cleanedText.includes("危険なファイルパスを遮断"));
+
+  // mergePartialFileChunk: (a) mid-line quote split
+  const mergedMidLine = mergePartialFileChunk(
+    '  tip: "「分離の仕組み」と「確認テスト',
+    '」が重要です"\n};'
+  );
+  assert.equal(mergedMidLine, '  tip: "「分離の仕組み」と「確認テスト」が重要です"\n};');
+
+  // mergePartialFileChunk: (b) overlapping tail/head lines
+  const mergedOverlap = mergePartialFileChunk(
+    "line1\nline2\nline3\nline4",
+    "line3\nline4\nline5\nline6"
+  );
+  assert.equal(mergedOverlap, "line1\nline2\nline3\nline4\nline5\nline6");
+
+  // mergePartialFileChunk: (c) accidental full-file rewrite dedup
+  const longStart = "<!DOCTYPE html>\n<html lang=\"ja\">\n<head><title>App</title></head>\n<body>\n" + "x".repeat(120);
+  const fullRewrite = longStart + "\n<script>ok()</script>\n</body></html>";
+  const mergedRewrite = mergePartialFileChunk(longStart, fullRewrite);
+  assert.equal(mergedRewrite, fullRewrite);
+
+  // mergePartialFileChunk: (d) clean newline join
+  const mergedClean = mergePartialFileChunk("const a = 1;\n", "const b = 2;\n");
+  assert.equal(mergedClean, "const a = 1;\nconst b = 2;\n");
+
+  // mergePartialFileChunk: (e) truncated mid-line repeated prefix
+  const mergedMidRepeat = mergePartialFileChunk(
+    'const msg = "hello',
+    'const msg = "hello world";\nconsole.log(msg);'
+  );
+  assert.equal(mergedMidRepeat, 'const msg = "hello world";\nconsole.log(msg);');
+
+  // sanitizeChatHistoryText
+  const cleanedHist = sanitizeChatHistoryText(
+    '作成しました\n[FILE:app.js]\nconst huge = 1;\n[/FILE]\n```js\n' + "a".repeat(900) + "\n```"
+  );
+  assert.ok(cleanedHist.includes("生成済みファイル: app.js"));
+  assert.ok(!cleanedHist.includes("const huge = 1;"));
+  assert.ok(cleanedHist.includes("長文コードブロックを省略"));
+
+  // buildFileMapSummary & buildProgressChecklist & getRemainingManifestFiles
+  const filesMap = new Map([
+    ["README.md", "# Demo\n使い方の説明\n"],
+    ["index.html", '<!DOCTYPE html><html><body><div id="app"></div><script src="app.js"></script></body></html>'],
+  ]);
+  const fMap = buildFileMapSummary(filesMap, { includeFullPaths: ["index.html"] });
+  assert.ok(fMap.includes("index.html") && fMap.includes("IDs: app") && fMap.includes("参照: app.js"));
+  assert.ok(fMap.includes("=== 編集対象ファイル全文: index.html ==="));
+  assert.ok(!fMap.includes("=== 編集対象ファイル全文: README.md ==="));
+
+  const bp = {
+    ...createCleanBuildPlan(),
+    manifest: ["README.md", "index.html", "data.js", "app.js"],
+    partialFile: { path: "data.js", content: "const d = [", chunks: 1 },
+  };
+  const cl = buildProgressChecklist(bp, filesMap);
+  assert.ok(cl.includes("- [x] README.md"));
+  assert.ok(cl.includes("- [~] data.js"));
+  assert.ok(cl.includes("- [ ] app.js"));
+  assert.deepEqual(getRemainingManifestFiles(bp, filesMap), ["data.js", "app.js"]);
+
+  // extractTargetFilesFromReview
+  const tFiles = extractTargetFilesFromReview("data.js に構文エラーがあります", new Map([
+    ["README.md", "# doc"],
+    ["index.html", "<html></html>"],
+    ["src/data.js", "const x = 1;"],
+  ]));
+  assert.deepEqual(tFiles, ["src/data.js"]);
+
+  // validateAndBuildRestoredSession buildPlan validation & building->paused normalization
+  const reqHash = await sha256Hex(VALID_10_SLOTS_TEXT);
+  const backupWithPlan = {
+    v: 4,
+    stage: "build",
+    parts: { oss: [], skill: [], lib: [], mcp: [] },
+    flowState: {
+      projectId: "proj-adr0012-plan",
+      specVersion: 1,
+      approvedSpecVersion: 1,
+      requirementsLocked: true,
+      requirementsApprovedAt: new Date().toISOString(),
+      requirementsText: VALID_10_SLOTS_TEXT,
+      requirementsHash: reqHash,
+      explorationEvidence: {
+        verified: true,
+        mode: "standard_only_confirmed",
+        reason: "既存標準機能のみ採用（外部OSS追加なし）",
+        specHash: reqHash,
+        specVersion: 1,
+        verifiedAt: new Date().toISOString(),
+      },
+      buildPlan: {
+        manifest: ["README.md", "../bad.js", "index.html", "data.js"],
+        status: "building",
+        currentFile: "data.js",
+        partialFile: { path: "data.js", content: "const x = [", chunks: 2 },
+        lastError: "temp network",
+        updatedAt: new Date().toISOString(),
+      },
+    },
+    filesCount: 2,
+    files: [...filesMap.entries()],
+    chatHistory: [{ role: "user", text: "作って" }],
+  };
+  const restoredPlanRes = await validateAndBuildRestoredSession(backupWithPlan, {
+    customSlotSpecs: SHARED_CFG.requirementSlots,
+  });
+  assert.equal(restoredPlanRes.ok, true);
+  assert.deepEqual(restoredPlanRes.state.flowState.buildPlan.manifest, ["README.md", "index.html", "data.js"]);
+  assert.equal(restoredPlanRes.state.flowState.buildPlan.status, "paused", "status='building' must normalize to 'paused'");
+  assert.equal(restoredPlanRes.state.flowState.buildPlan.partialFile.path, "data.js");
+
+  // Unsafe partialFile path must be stripped on restore
+  backupWithPlan.flowState.buildPlan.partialFile.path = "../../secret.js";
+  const restoredUnsafePartial = await validateAndBuildRestoredSession(backupWithPlan, {
+    customSlotSpecs: SHARED_CFG.requirementSlots,
+  });
+  assert.equal(restoredUnsafePartial.state.flowState.buildPlan.partialFile, null);
 }
 
 console.log("OK: structural_audit_suite.mjs 全構造検証・異常系テスト合格");

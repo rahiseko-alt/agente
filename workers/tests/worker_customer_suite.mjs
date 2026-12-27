@@ -21,7 +21,9 @@ import {
   estimateDynamicReserveJpy,
   resolveMaxOutputTokens,
   resolveModelRoute,
+  resolveThinkingLevel,
   sanitizeUserProfile,
+  scanAiFileBlocksForOutOfScope,
 } from "../linq-policy.js";
 
 const subtle = webcrypto.subtle;
@@ -1485,10 +1487,116 @@ await test("15. 工程別 maxOutputTokens（plan/build/debug=16384）・予約�
   assert.equal(capturedMaxTokens[1], 4096, "hearing 工程は 4096 を送信すること");
   assert.equal(dHear.truncated, false, "finishReason=STOP は truncated: false を返すこと");
 
-  // 4) agente-brain.json の顧客・スタジオ双方に単体 index.html 優先指示が含まれること
-  assert.ok(BRAIN_JSON.studioDirectives.includes("単体HTML優先"));
-  assert.ok(BRAIN_JSON.customerDirectives.includes("単体HTML優先"));
-  assert.ok(BRAIN_JSON.customerDirectives.includes("index.html"));
+  // 4) agente-brain.json の顧客・スタジオ双方にモジュール分割・1ターン1ファイル（[MANIFEST:...]）指示が含まれ、旧単体HTML優先が残っていないこと
+  assert.ok(BRAIN_JSON.studioDirectives.includes("[MANIFEST:"));
+  assert.ok(BRAIN_JSON.customerDirectives.includes("[MANIFEST:"));
+  assert.ok(!BRAIN_JSON.studioDirectives.includes("単体HTML優先"));
+  assert.ok(!BRAIN_JSON.customerDirectives.includes("単体HTML優先"));
+  assert.ok(!BRAIN_JSON.customerDirectives.includes("恒平"));
+});
+
+await test("16. ADR-0012 工程別 thinkingLevel（minimal禁止）・thought除外・thoughtsTokenCount合算・未閉じ [FILE:] 対象外ブロック", async () => {
+  // 1) resolveThinkingLevel
+  for (const st of ["hearing", "requirements", "explore", "done"]) {
+    assert.equal(resolveThinkingLevel(st), "low", `${st} は low`);
+  }
+  for (const st of ["plan", "build", "debug"]) {
+    assert.equal(resolveThinkingLevel(st), "medium", `${st} は medium`);
+  }
+  assert.equal(resolveThinkingLevel("review"), "high", "review は high");
+  for (const st of ["hearing", "requirements", "explore", "plan", "build", "debug", "review", "done", "unknown"]) {
+    assert.notEqual(resolveThinkingLevel(st), "minimal", "minimal は絶対に使わない");
+  }
+
+  // 2) 未閉じ [FILE:...] 内の対象外コード検出
+  const unclosedHits = scanAiFileBlocksForOutOfScope(
+    "[STAGE:build]\n[FILE:README.md]\nOK\n[/FILE]\n[FILE:pay.js]\nconst s = Stripe('pk_live_123');"
+  );
+  assert.equal(unclosedHits.length, 1);
+  assert.equal(unclosedHits[0].filePath, "pay.js");
+  assert.equal(unclosedHits[0].unclosed, true);
+
+  // 3) POST /api/chat で thinkingConfig.thinkingLevel 送信・thoughtパート除外・thoughtsTokenCount合算・未閉じ対象外ストリップ
+  const db = createMockD1();
+  const env = makeEnv(db);
+  const jwt = await makeValidJwt("thinking-test@example.com");
+  const consentRes = await handleWorkerRequest(
+    new Request("https://linq.example/api/consent", {
+      method: "POST",
+      headers: { "Cf-Access-Jwt-Assertion": jwt, "Content-Type": "application/json" },
+      body: JSON.stringify({
+        termsVersion: TERMS_VERSION,
+        termsSha256: await computeSha256Hex(TERMS_TEXT),
+        scrolledToBottom: true,
+        checkboxChecked: true,
+      }),
+    }),
+    env
+  );
+  assert.equal(consentRes.status, 200);
+
+  const capturedThinking = [];
+  const replies = [
+    {
+      finishReason: "MAX_TOKENS",
+      parts: [
+        { thought: true, text: "INTERNAL_THOUGHT_MUST_NOT_LEAK" },
+        { text: "[STAGE:build]\n[FILE:pay.js]\nconst stripe = Stripe('pk_test_unclosed');" },
+      ],
+      usage: { promptTokenCount: 100, candidatesTokenCount: 200, thoughtsTokenCount: 300 },
+    },
+    {
+      finishReason: "STOP",
+      parts: [{ text: "[REVIEW:PASS]\nok" }],
+      usage: { promptTokenCount: 100, candidatesTokenCount: 50, thoughtsTokenCount: 150 },
+    },
+  ];
+  const mockFetch = async (_url, init) => {
+    const payload = JSON.parse(init.body);
+    capturedThinking.push(payload?.generationConfig?.thinkingConfig?.thinkingLevel);
+    const cur = replies.shift();
+    return new Response(
+      JSON.stringify({
+        candidates: [{ finishReason: cur.finishReason, content: { parts: cur.parts } }],
+        usageMetadata: cur.usage,
+      }),
+      { status: 200, headers: { "Content-Type": "application/json" } }
+    );
+  };
+
+  let resp = await handleWorkerRequest(
+    new Request("https://linq.example/api/chat", {
+      method: "POST",
+      headers: { "Cf-Access-Jwt-Assertion": jwt, "Content-Type": "application/json" },
+      body: JSON.stringify({ text: "作って", stage: "build", mode: "normal" }),
+    }),
+    env,
+    null,
+    mockFetch
+  );
+  assert.equal(resp.status, 200);
+  const dChat = await resp.json();
+  assert.equal(capturedThinking[0], "medium");
+  assert.equal(dChat.truncated, true);
+  assert.ok(!dChat.text.includes("INTERNAL_THOUGHT_MUST_NOT_LEAK"), "thoughtパートが本文へ漏れないこと");
+  assert.ok(!dChat.text.includes("Stripe('pk_test_unclosed')"), "未閉じ対象外コードが強制ストリップされること");
+  assert.ok(dChat.blockedOutOfScope.some((s) => s.includes("Stripe")));
+
+  const evRow = db._raw.prepare("SELECT output_tokens FROM usage_events WHERE email = ? ORDER BY id DESC LIMIT 1").get("thinking-test@example.com");
+  assert.equal(evRow.output_tokens, 500, "candidatesTokenCount(200) + thoughtsTokenCount(300) = 500 で記録されること");
+
+  resp = await handleWorkerRequest(
+    new Request("https://linq.example/api/review", {
+      method: "POST",
+      headers: { "Cf-Access-Jwt-Assertion": jwt, "Content-Type": "application/json" },
+      body: JSON.stringify({ systemPrompt: "check", userPrompt: "files", mode: "normal" }),
+    }),
+    env,
+    null,
+    mockFetch
+  );
+  assert.equal(resp.status, 200);
+  assert.equal(capturedThinking[1], "high", "review 工程は thinkingLevel=high を送信すること");
 });
 
 console.log(`ALL ${passed} CUSTOMER WORKER TESTS PASSED.`);

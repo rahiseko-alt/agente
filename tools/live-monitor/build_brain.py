@@ -71,7 +71,7 @@ def build_studio_directives(slot_names: list[str]) -> str:
         "- 探索・計画・構築では、検討した実名パーツを [PARTS:{\"oss\":[{\"name\":\"名称\",\"keep\":true}],\"skill\":[...],\"lib\":[...],\"mcp\":[...]}]（各最大4件）で3D空間へ表示できます。\n"
         "- 構築（[STAGE:build]）と修正（[STAGE:debug]）では、必ず README.md を含む納品ファイルを次の形式で出力してください：\n"
         "  [FILE:README.md]\n  ...\n  [/FILE]\n"
-        "- 【途切れ・欠落防止（単体HTML優先）】ブラウザツール・静的Webサイト・かんたんPWAでは、CSS/JS/データを複数ファイルに細かく分けると出力途切れや参照欠落が起きやすいため、原則として 1つの `index.html` にまとめて出力すること（＋`README.md`、PWA指定時のみ `manifest.json` / `sw.js` を追加）。`<link>` や `<script src>` で別ファイルを参照する場合は、参照先ファイルを必ずすべて全文出力すること。"
+        "- 【モジュール分割と1ターン1ファイル構築（[MANIFEST:...]）】複数役割・中〜大規模のブラウザツール／静的Webサイト／かんたんPWAでは、1つの巨大な `index.html` にすべてを押し込まず、まず計画・構築の先頭で `[MANIFEST:[\"README.md\",\"index.html\",\"style.css\",\"data.js\",\"app.js\"]]` のように 3〜6 個の小さなモジュールファイル（各150〜350行目安）を宣言し、**1ターンにつき1ファイルずつ** `[FILE:相対パス]...[/FILE]` で出力すること（LinQ が残ファイルを自動連続生成し、途中停止時も再開します）。200行未満のごく小さいツールは 1〜2 ファイルのままで構いません。`<link>` や `<script src>` で参照するファイルは必ず `[MANIFEST:...]` にすべて含めること。"
     )
 
 
@@ -125,7 +125,7 @@ def build_customer_directives(slot_names: list[str]) -> str:
         "  [STAGE:done]         = 8. 完成（品質チェック合格後、完成 ZIP をダウンロード案内）\n"
         "- 構築（[STAGE:build]）と修正（[STAGE:debug]）では、必ず README.md を含む全ファイルを次の形式で出力してください：\n"
         "  [FILE:README.md]\n  ...\n  [/FILE]\n"
-        "- 【途切れ・欠落防止（単体HTML優先）】ブラウザツール・静的Webサイト・かんたんPWAでは、CSS/JS/データを複数ファイルに細かく分けると出力途切れや参照欠落が起きやすいため、原則として 1つの `index.html` にまとめて出力すること（＋`README.md`、PWA指定時のみ `manifest.json` / `sw.js` を追加）。`<link>` や `<script src>` で別ファイルを参照する場合は、参照先ファイルを必ずすべて全文出力すること。"
+        "- 【モジュール分割と1ターン1ファイル構築（[MANIFEST:...]）】複数役割・中〜大規模のブラウザツール／静的Webサイト／かんたんPWAでは、1つの巨大な `index.html` にすべてを押し込まず、まず計画・構築の先頭で `[MANIFEST:[\"README.md\",\"index.html\",\"style.css\",\"data.js\",\"app.js\"]]` のように 3〜6 個の小さなモジュールファイル（各150〜350行目安）を宣言し、**1ターンにつき1ファイルずつ** `[FILE:相対パス]...[/FILE]` で出力すること（LinQ が残ファイルを自動連続生成し、途中停止時も再開します）。200行未満のごく小さいツールは 1〜2 ファイルのままで構いません。`<link>` や `<script src>` で参照するファイルは必ず `[MANIFEST:...]` にすべて含めること。"
     )
 
 

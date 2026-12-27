@@ -26,6 +26,7 @@ import {
   jpyFromCredits,
   resolveMaxOutputTokens,
   resolveModelRoute,
+  resolveThinkingLevel,
   sanitizeUserProfile,
   scanAiFileBlocksForOutOfScope,
   toCustomerQuotaView,
@@ -359,14 +360,26 @@ function escapeLikePattern(str) {
   return String(str || "").replace(/[\\%_]/g, (ch) => `\\${ch}`);
 }
 
-async function callGeminiUpstream(modelId, systemPrompt, contents, apiKey, fetchImpl, maxOutputTokens = MAX_OUTPUT_TOKENS) {
+async function callGeminiUpstream(
+  modelId,
+  systemPrompt,
+  contents,
+  apiKey,
+  fetchImpl,
+  maxOutputTokens = MAX_OUTPUT_TOKENS,
+  thinkingLevel = "low"
+) {
   const url = `https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(modelId)}:generateContent`;
+  const generationConfig = {
+    temperature: 0.3,
+    maxOutputTokens,
+  };
+  if (thinkingLevel) {
+    generationConfig.thinkingConfig = { thinkingLevel };
+  }
   const body = {
     contents,
-    generationConfig: {
-      temperature: 0.3,
-      maxOutputTokens,
-    },
+    generationConfig,
   };
   if (systemPrompt) {
     body.systemInstruction = { parts: [{ text: String(systemPrompt) }] };
@@ -388,14 +401,17 @@ async function callGeminiUpstream(modelId, systemPrompt, contents, apiKey, fetch
   const data = await resp.json();
   const cand = data?.candidates?.[0];
   const finishReason = String(cand?.finishReason || "");
-  const text = (cand?.content?.parts || []).map((p) => p?.text || "").join("");
+  const text = (cand?.content?.parts || [])
+    .filter((p) => !p?.thought)
+    .map((p) => p?.text || "")
+    .join("");
   const usage = data?.usageMetadata || {};
   return {
     text,
     finishReason,
     truncated: finishReason.toUpperCase() === "MAX_TOKENS",
     inputTokens: Number(usage.promptTokenCount || 0),
-    outputTokens: Number(usage.candidatesTokenCount || 0),
+    outputTokens: Number(usage.candidatesTokenCount || 0) + Number(usage.thoughtsTokenCount || 0),
   };
 }
 
@@ -466,7 +482,14 @@ export function buildGeminiContents(history, userText, attachments) {
 
 function stripBlockedFiles(aiText, blockedFilePaths) {
   const blockedSet = new Set(blockedFilePaths);
-  return String(aiText || "").replace(/\[FILE:([^\]]+)\]([\s\S]*?)\[\/FILE\]/gi, (full, p) => {
+  const replacedClosed = String(aiText || "").replace(/\[FILE:([^\]]+)\]([\s\S]*?)\[\/FILE\]/gi, (full, p) => {
+    const trimmed = String(p || "").trim();
+    if (blockedSet.has(trimmed)) {
+      return `（※対象外機能が含まれていたため、${trimmed} の出力を自動ブロックしました）`;
+    }
+    return full;
+  });
+  return replacedClosed.replace(/\[FILE:([^\]]+)\]([\s\S]*)$/i, (full, p) => {
     const trimmed = String(p || "").trim();
     if (blockedSet.has(trimmed)) {
       return `（※対象外機能が含まれていたため、${trimmed} の出力を自動ブロックしました）`;
@@ -690,6 +713,7 @@ async function handleAiProxy(request, env, endpointName, fetchImpl) {
   const stage = endpointName === "review" ? "review" : String(body?.stage || "hearing");
   const route = resolveModelRoute(body?.mode, stage, env);
   const stageMaxOutputTokens = resolveMaxOutputTokens(stage);
+  const stageThinkingLevel = resolveThinkingLevel(stage);
   const usdToJpy = Number(env.USD_TO_JPY || DEFAULT_USD_TO_JPY);
   const dynamicReserveJpy = estimateDynamicReserveJpy(route.tier, totalInputChars, stageMaxOutputTokens, usdToJpy);
 
@@ -727,7 +751,8 @@ async function handleAiProxy(request, env, endpointName, fetchImpl) {
       contents,
       env.GEMINI_API_KEY,
       fetchImpl,
-      stageMaxOutputTokens
+      stageMaxOutputTokens,
+      stageThinkingLevel
     );
     const actualRawJpy = calculateCostJpy(
       route.tier,
