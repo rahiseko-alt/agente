@@ -172,14 +172,17 @@ export function calculateCostJpy(
  * 顧客向けクレジット表示オブジェクトを生成する。
  * 内部原価（円）は絶対に返さない。
  */
-export function toCustomerQuotaView(row, month) {
+export function toCustomerQuotaView(row, month, activeReservedJpy = 0) {
   const baseJpy = Math.max(0, Number(row?.base_limit_jpy ?? DEFAULT_BASE_LIMIT_JPY));
   const bonusJpy = Math.max(0, Number(row?.bonus_jpy ?? 0));
   const usedJpy = Math.max(0, Number(row?.used_jpy ?? 0));
+  const reservedJpy = Math.max(0, Number(activeReservedJpy) || 0);
   const totalJpy = baseJpy + bonusJpy;
-  const remainingJpy = Math.max(0, totalJpy - usedJpy);
+  const effectiveUsedJpy = usedJpy + reservedJpy;
+  const remainingJpy = Math.max(0, totalJpy - effectiveUsedJpy);
 
   const totalCredits = Math.max(0, Math.round(totalJpy / JPY_PER_CREDIT));
+  const reservedCredits = Math.max(0, Math.ceil(reservedJpy / JPY_PER_CREDIT));
   const remainingCredits = Math.max(0, Math.floor(remainingJpy / JPY_PER_CREDIT));
   const usedCredits = Math.max(0, totalCredits - remainingCredits);
   const usedPercent = totalCredits > 0 ? Math.min(100, Math.round((usedCredits / totalCredits) * 100)) : 100;
@@ -189,6 +192,7 @@ export function toCustomerQuotaView(row, month) {
     month: String(month || row?.month || ""),
     totalCredits,
     usedCredits,
+    reservedCredits,
     remainingCredits,
     usedPercent,
     remainingPercent,

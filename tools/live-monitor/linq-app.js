@@ -382,11 +382,16 @@ export function bootLinqStudio() {
     customerState.quota = quota;
     const rem = Math.max(0, Number(quota.remainingCredits || 0));
     const tot = Math.max(0, Number(quota.totalCredits || 0));
+    const reserved = Math.max(0, Number(quota.reservedCredits || 0));
     const remPct = Math.max(0, Math.min(100, Number(quota.remainingPercent ?? (tot > 0 ? Math.round((rem / tot) * 100) : 0))));
     if (creditMeterTextEl) {
-      creditMeterTextEl.textContent = quota.exhausted
-        ? `残り 0 / ${tot.toLocaleString()} クレジット（上限到達）`
-        : `残り ${rem.toLocaleString()} / ${tot.toLocaleString()} クレジット（${remPct}%）`;
+      if (quota.exhausted) {
+        creditMeterTextEl.textContent = `残り 0 / ${tot.toLocaleString()} クレジット（上限到達）`;
+      } else if (reserved > 0) {
+        creditMeterTextEl.textContent = `残り ${rem.toLocaleString()} / ${tot.toLocaleString()} クレジット（${remPct}%・処理中予約 ${reserved.toLocaleString()}）`;
+      } else {
+        creditMeterTextEl.textContent = `残り ${rem.toLocaleString()} / ${tot.toLocaleString()} クレジット（${remPct}%）`;
+      }
     }
     if (creditBarFillEl) {
       creditBarFillEl.style.width = `${remPct}%`;
@@ -396,6 +401,16 @@ export function bootLinqStudio() {
     if (creditBarTrackEl) {
       creditBarTrackEl.setAttribute("aria-valuenow", String(remPct));
     }
+  }
+
+  async function refreshCustomerQuota() {
+    if (!customerState.active) return;
+    try {
+      const r = await fetch("/api/me", { method: "GET", headers: { Accept: "application/json" } });
+      if (!r.ok) return;
+      const d = await r.json().catch(() => null);
+      if (d && d.quota) renderCreditMeter(d.quota);
+    } catch (_) {}
   }
 
   function applyCustomerModeButtons() {
@@ -2158,6 +2173,7 @@ export function bootLinqStudio() {
         flowState.lastReviewStatus = userCancelledReview ? "idle" : "fail";
         saveSessionState();
         addMsg("ai", userCancelledReview ? "⏹ 独立レビューを停止しました（合格状態は未確定です）。" : `⛔ 独立レビュー実行エラー（合格無効）: ${err.message}`);
+        if (customerState.active) void refreshCustomerQuota();
       } finally {
         if (reviewAbortController === myReviewCtrl) reviewAbortController = null;
       }
@@ -2870,6 +2886,7 @@ export function bootLinqStudio() {
       if (isStale()) return { ok: false, aborted: true, text: "", truncated: false, error: "ABORTED" };
       return { ok: true, aborted: false, text: String(reply || ""), truncated: false, error: "" };
     } catch (err) {
+      if (customerState.active) void refreshCustomerQuota();
       if (isStale() || (err && err.name === "AbortError")) {
         return { ok: false, aborted: true, text: "", truncated: false, error: "ABORTED" };
       }
@@ -3854,6 +3871,7 @@ export function bootLinqStudio() {
         liveBubble.textContent = userCancelledRequest || (err && err.name === "AbortError")
           ? "（応答を停止しました）"
           : `エラー: ${err.message}`;
+        void refreshCustomerQuota();
         return;
       } finally {
         inFlightControllers.delete(ctrl);
@@ -4691,6 +4709,7 @@ export function bootLinqStudio() {
       flowState.reviewRunning = false;
       updateSendButtonState();
       updateMachineBar();
+      void refreshCustomerQuota();
       return;
     }
 

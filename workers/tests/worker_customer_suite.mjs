@@ -1599,4 +1599,127 @@ await test("16. ADR-0012 工程別 thinkingLevel（minimal禁止）・thought除
   assert.equal(capturedThinking[1], "high", "review 工程は thinkingLevel=high を送信すること");
 });
 
+await test("17. 実消費（usage_events）とメーター（user_quotas / quota_reservations）の厳密同期・期限切れ解放・過去ズレ自動補正", async () => {
+  const db = createMockD1();
+  const env = makeEnv(db);
+  const email = "strict-sync@example.com";
+  const jwt = await makeValidJwt(email);
+  const consentRes = await handleWorkerRequest(
+    new Request("https://linq.example/api/consent", {
+      method: "POST",
+      headers: { "Cf-Access-Jwt-Assertion": jwt, "Content-Type": "application/json" },
+      body: JSON.stringify({
+        termsVersion: TERMS_VERSION,
+        termsSha256: await computeSha256Hex(TERMS_TEXT),
+        scrolledToBottom: true,
+        checkboxChecked: true,
+      }),
+    }),
+    env
+  );
+  assert.equal(consentRes.status, 200);
+
+  // 1) 正常完了後は quota_reservations が 0件 になり、user_quotas.used_jpy と SUM(usage_events.cost_jpy) が完全一致
+  let r = await handleWorkerRequest(
+    new Request("https://linq.example/api/chat", {
+      method: "POST",
+      headers: { "Cf-Access-Jwt-Assertion": jwt, "Content-Type": "application/json" },
+      body: JSON.stringify({ text: "テスト1", stage: "build", mode: "normal" }),
+    }),
+    env,
+    null,
+    async () =>
+      new Response(
+        JSON.stringify({
+          candidates: [{ finishReason: "STOP", content: { parts: [{ text: "[STAGE:build]\nOK" }] } }],
+          usageMetadata: { promptTokenCount: 1000, candidatesTokenCount: 500 },
+        }),
+        { status: 200, headers: { "Content-Type": "application/json" } }
+      )
+  );
+  assert.equal(r.status, 200);
+  const d1 = await r.json();
+  const month = d1.quota.month;
+  assert.equal(d1.quota.reservedCredits, 0);
+  const resCountAfterOk = db._raw.prepare("SELECT COUNT(*) AS cnt FROM quota_reservations WHERE email = ?").get(email).cnt;
+  assert.equal(resCountAfterOk, 0, "正常完了後に予約行が残らないこと");
+  const evSumAfterOk = db._raw.prepare("SELECT SUM(cost_jpy) AS s FROM usage_events WHERE email = ? AND month = ?").get(email, month).s;
+  const usedAfterOk = db._raw.prepare("SELECT used_jpy FROM user_quotas WHERE email = ? AND month = ?").get(email, month).used_jpy;
+  assert.ok(Math.abs(usedAfterOk - evSumAfterOk) < 0.0001, `used_jpy(${usedAfterOk}) === SUM(usage_events.cost_jpy)(${evSumAfterOk})`);
+
+  // 2) 上流500エラー時は予約を解放し used_jpy は増えず、502レスポンスに最新 quota を含むこと
+  r = await handleWorkerRequest(
+    new Request("https://linq.example/api/chat", {
+      method: "POST",
+      headers: { "Cf-Access-Jwt-Assertion": jwt, "Content-Type": "application/json" },
+      body: JSON.stringify({ text: "テスト失敗", stage: "build", mode: "normal" }),
+    }),
+    env,
+    null,
+    async () => new Response("upstream error", { status: 500 })
+  );
+  assert.equal(r.status, 502);
+  const dErr = await r.json();
+  assert.ok(dErr.quota, "502 時にも最新 quota を返すこと");
+  assert.equal(dErr.quota.reservedCredits, 0);
+  assert.equal(dErr.quota.remainingCredits, d1.quota.remainingCredits);
+  const usedAfterErr = db._raw.prepare("SELECT used_jpy FROM user_quotas WHERE email = ? AND month = ?").get(email, month).used_jpy;
+  assert.equal(usedAfterErr, usedAfterOk, "上流失敗時に used_jpy が増えないこと");
+  assert.equal(db._raw.prepare("SELECT COUNT(*) AS cnt FROM quota_reservations WHERE email = ?").get(email).cnt, 0);
+
+  // 3) 期限切れ孤児予約は /api/me で自動削除され残高が全額戻ること
+  const pastIso = new Date(Date.now() - 60_000).toISOString();
+  db._raw
+    .prepare("INSERT INTO quota_reservations (id, email, month, reserved_jpy, expires_at, created_at) VALUES (?, ?, ?, ?, ?, ?)")
+    .run("orphan-expired-1", email, month, 300.0, pastIso, pastIso);
+  r = await handleWorkerRequest(
+    new Request("https://linq.example/api/me", { headers: { "Cf-Access-Jwt-Assertion": jwt } }),
+    env
+  );
+  assert.equal(r.status, 200);
+  const meAfterExp = await r.json();
+  assert.equal(meAfterExp.quota.reservedCredits, 0);
+  assert.equal(meAfterExp.quota.remainingCredits, d1.quota.remainingCredits);
+  assert.equal(db._raw.prepare("SELECT COUNT(*) AS cnt FROM quota_reservations WHERE id = 'orphan-expired-1'").get().cnt, 0);
+
+  // 4) 有効期限内の実行中予約は reservedCredits に反映され、上限超過の並列実行を 402 で遮断すること
+  const futureIso = new Date(Date.now() + 120_000).toISOString();
+  const nowIso = new Date().toISOString();
+  db._raw
+    .prepare("INSERT INTO quota_reservations (id, email, month, reserved_jpy, expires_at, created_at) VALUES (?, ?, ?, ?, ?, ?)")
+    .run("active-res-1", email, month, 995.0, futureIso, nowIso);
+  r = await handleWorkerRequest(
+    new Request("https://linq.example/api/me", { headers: { "Cf-Access-Jwt-Assertion": jwt } }),
+    env
+  );
+  assert.equal(r.status, 200);
+  const meActive = await r.json();
+  assert.equal(meActive.quota.reservedCredits, Math.ceil(995.0 / 0.2));
+
+  r = await handleWorkerRequest(
+    new Request("https://linq.example/api/chat", {
+      method: "POST",
+      headers: { "Cf-Access-Jwt-Assertion": jwt, "Content-Type": "application/json" },
+      body: JSON.stringify({ text: "並列実行ブロック", stage: "build", mode: "normal" }),
+    }),
+    env,
+    null,
+    async () => { throw new Error("should be blocked by active reservation"); }
+  );
+  assert.equal(r.status, 402);
+  db._raw.prepare("DELETE FROM quota_reservations WHERE id = 'active-res-1'").run();
+
+  // 5) 旧バージョンの仮予約残留（used_jpy=250.0 だが usage_events 合計は数円）を /api/me で自動補正すること
+  db._raw.prepare("UPDATE user_quotas SET used_jpy = 250.0 WHERE email = ? AND month = ?").run(email, month);
+  r = await handleWorkerRequest(
+    new Request("https://linq.example/api/me", { headers: { "Cf-Access-Jwt-Assertion": jwt } }),
+    env
+  );
+  assert.equal(r.status, 200);
+  const meHealed = await r.json();
+  const usedAfterHeal = db._raw.prepare("SELECT used_jpy FROM user_quotas WHERE email = ? AND month = ?").get(email, month).used_jpy;
+  assert.ok(Math.abs(usedAfterHeal - evSumAfterOk) < 0.0001, `自動補正で used_jpy(${usedAfterHeal}) が実消費合計(${evSumAfterOk})へ戻ること`);
+  assert.equal(meHealed.quota.remainingCredits, d1.quota.remainingCredits);
+});
+
 console.log(`ALL ${passed} CUSTOMER WORKER TESTS PASSED.`);
