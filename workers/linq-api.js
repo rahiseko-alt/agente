@@ -441,7 +441,7 @@ async function callGeminiUpstream(
   if (systemPrompt) {
     body.systemInstruction = { parts: [{ text: String(systemPrompt) }] };
   }
-  const resp = await fetchImpl(url, {
+  let resp = await fetchImpl(url, {
     method: "POST",
     headers: {
       "Content-Type": "application/json",
@@ -449,6 +449,18 @@ async function callGeminiUpstream(
     },
     body: JSON.stringify(body),
   });
+  if (!resp.ok && resp.status === 400 && thinkingLevel && body.generationConfig?.thinkingConfig) {
+    const fallbackConfig = { ...generationConfig };
+    delete fallbackConfig.thinkingConfig;
+    resp = await fetchImpl(url, {
+      method: "POST",
+      headers: {
+        "Content-Type": "application/json",
+        "x-goog-api-key": String(apiKey),
+      },
+      body: JSON.stringify({ ...body, generationConfig: fallbackConfig }),
+    });
+  }
   if (!resp.ok) {
     // 顧客へ内部モデル名や API キーを含む上流エラー詳細をそのまま返さない
     const err = new Error("UPSTREAM_AI_ERROR");
@@ -1060,32 +1072,42 @@ export async function handleWorkerRequest(request, env, ctx, fetchImpl = fetch) 
   const url = new URL(request.url);
   const path = url.pathname;
 
-  if (path === "/api/me" && request.method === "GET") {
-    return handleGetMe(request, env, fetchImpl);
-  }
-  if (path === "/api/profile" && request.method === "GET") {
-    return handleGetProfile(request, env, fetchImpl);
-  }
-  if (path === "/api/profile" && request.method === "PUT") {
-    return handlePutProfile(request, env, fetchImpl);
-  }
-  if (path === "/api/consent" && request.method === "POST") {
-    return handlePostConsent(request, env, fetchImpl);
-  }
-  if (path === "/api/chat" && request.method === "POST") {
-    return handleAiProxy(request, env, "chat", fetchImpl);
-  }
-  if (path === "/api/review" && request.method === "POST") {
-    return handleAiProxy(request, env, "review", fetchImpl);
-  }
-  if (path === "/api/admin/credits" && request.method === "POST") {
-    return handleAdminAddCredits(request, env);
-  }
-  if (path === "/api/admin/chats" && request.method === "GET") {
-    return handleAdminGetChats(request, env, url);
-  }
   if (path.startsWith("/api/")) {
-    return jsonResponse({ error: "NOT_FOUND" }, 404);
+    try {
+      if (path === "/api/me" && request.method === "GET") {
+        return await handleGetMe(request, env, fetchImpl);
+      }
+      if (path === "/api/profile" && request.method === "GET") {
+        return await handleGetProfile(request, env, fetchImpl);
+      }
+      if (path === "/api/profile" && request.method === "PUT") {
+        return await handlePutProfile(request, env, fetchImpl);
+      }
+      if (path === "/api/consent" && request.method === "POST") {
+        return await handlePostConsent(request, env, fetchImpl);
+      }
+      if (path === "/api/chat" && request.method === "POST") {
+        return await handleAiProxy(request, env, "chat", fetchImpl);
+      }
+      if (path === "/api/review" && request.method === "POST") {
+        return await handleAiProxy(request, env, "review", fetchImpl);
+      }
+      if (path === "/api/admin/credits" && request.method === "POST") {
+        return await handleAdminAddCredits(request, env);
+      }
+      if (path === "/api/admin/chats" && request.method === "GET") {
+        return await handleAdminGetChats(request, env, url);
+      }
+      return jsonResponse({ error: "NOT_FOUND" }, 404);
+    } catch {
+      return jsonResponse(
+        {
+          error: "INTERNAL_ERROR",
+          message: "サーバー内部で一時的なエラーが発生しました。少し待ってから再度お試しください。",
+        },
+        500
+      );
+    }
   }
 
   if (env.ASSETS && typeof env.ASSETS.fetch === "function") {

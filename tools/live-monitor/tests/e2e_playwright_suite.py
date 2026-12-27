@@ -1277,10 +1277,19 @@ def main() -> int:
             r9_log_txt = r9_page.locator("#chatLog").inner_text()
             assert "PARTIAL_HTML_SECRET_MARKER" not in r9_log_txt, "Raw truncated HTML leaked into chat bubble!"
 
-            # Verify auto-continuation turns sent history: [] (O(1) non-snowballing)
+            # Verify auto-continuation turns sent history: [] (O(1) non-snowballing) and moved context into systemPrompt
             cont_posts = [p for p in r9_chat_posts if "途切れました" in (p.get("text") or "")]
             assert len(cont_posts) == 1, f"Expected 1 continuation post, got {len(cont_posts)}"
             assert cont_posts[0].get("history") == [], f"Continuation must send empty history [], got {cont_posts[0].get('history')}"
+            assert "PARTIAL_HTML_SECRET_MARKER" not in (cont_posts[0].get("text") or ""), "Raw partial anchor leaked into userText!"
+            assert "PARTIAL_HTML_SECRET_MARKER" in (cont_posts[0].get("systemPrompt") or ""), "Partial anchor must live in systemPrompt!"
+
+            # Verify auto-build POST for data.js contains ZERO Stage-1 self-block triggers in text and carries File Map in systemPrompt
+            data_posts = [p for p in r9_chat_posts if "data.js" in (p.get("text") or "") and "のみを作成" in (p.get("text") or "")]
+            assert len(data_posts) >= 1, "Expected data.js auto-build POST"
+            assert "Stripe" not in (data_posts[0].get("text") or ""), "auto-build text must not contain Stripe!"
+            assert "ネイティブアプリ" not in (data_posts[0].get("text") or ""), "auto-build text must not contain ネイティブアプリ!"
+            assert "<build_context_data>" in (data_posts[0].get("systemPrompt") or ""), "auto-build context must live in systemPrompt!"
 
             # Reload page and verify checkpoint restoration + .resume-build-btn visibility
             r9_page.reload(wait_until="load")
