@@ -1722,4 +1722,133 @@ await test("17. 実消費（usage_events）とメーター（user_quotas / quota
   assert.equal(meHealed.quota.remainingCredits, d1.quota.remainingCredits);
 });
 
+await test("18. auto-build/continuation 第1段自己ブロック根絶・第2段コード遮断維持・thinkingConfig 400 フォールバック・エラー境界", async () => {
+  const db = createMockD1();
+  const env = makeEnv(db);
+  const email = "autobuild-noselfblock@example.com";
+  const jwt = await makeValidJwt(email);
+  const consentRes = await handleWorkerRequest(
+    new Request("https://linq.example/api/consent", {
+      method: "POST",
+      headers: { "Cf-Access-Jwt-Assertion": jwt, "Content-Type": "application/json" },
+      body: JSON.stringify({
+        termsVersion: TERMS_VERSION,
+        termsSha256: await computeSha256Hex(TERMS_TEXT),
+        scrolledToBottom: true,
+        checkboxChecked: true,
+      }),
+    }),
+    env
+  );
+  assert.equal(consentRes.status, 200);
+
+  // 1) 新 auto-build userText + DevMap 解説入り systemPrompt（Stripe決済・ログイン機能・リアルタイム共有等を含む）は第1段ブロックされず上流が呼ばれること
+  let upstreamCalls = 0;
+  let resp = await handleWorkerRequest(
+    new Request("https://linq.example/api/chat", {
+      method: "POST",
+      headers: { "Cf-Access-Jwt-Assertion": jwt, "Content-Type": "application/json" },
+      body: JSON.stringify({
+        text:
+          "次のファイル **app.js** のみを作成してください（1行目は [STAGE:build]）。\n" +
+          "- 出力形式は必ず [FILE:app.js]...[/FILE] の1ファイルだけにしてください（他ファイルは出力しない）。\n" +
+          "- 既存ファイルのID・関数・参照パスと完全に整合させ、LinQ の対応範囲内の標準HTML/CSS/JSで完結させてください。",
+        systemPrompt:
+          "=== 構築作業コンテキスト ===\n<build_context_data>\n" +
+          "- [x] data.js（553行）\n" +
+          "参考: 解説記事内で Stripe決済・会員ログイン・複数人リアルタイム共有 の比較を記載\n" +
+          "</build_context_data>",
+        history: [],
+        stage: "build",
+        mode: "normal",
+      }),
+    }),
+    env,
+    null,
+    async () => {
+      upstreamCalls += 1;
+      return new Response(
+        JSON.stringify({
+          candidates: [{ finishReason: "STOP", content: { parts: [{ text: "[STAGE:build]\n[FILE:app.js]\nconsole.log('ok');\n[/FILE]" }] } }],
+          usageMetadata: { promptTokenCount: 200, candidatesTokenCount: 50 },
+        }),
+        { status: 200, headers: { "Content-Type": "application/json" } }
+      );
+    }
+  );
+  assert.equal(resp.status, 200);
+  const dBuild = await resp.json();
+  assert.equal(upstreamCalls, 1, "auto-build リクエストが第1段で自己ブロックされず上流を呼ぶこと");
+  assert.deepEqual(dBuild.blockedOutOfScope, []);
+  assert.ok(dBuild.text.includes("[FILE:app.js]"));
+
+  // 2) 同じクリーンな auto-build リクエストでも、AI が実際の Stripe コードを出力したら第2段で確実に遮断すること
+  resp = await handleWorkerRequest(
+    new Request("https://linq.example/api/chat", {
+      method: "POST",
+      headers: { "Cf-Access-Jwt-Assertion": jwt, "Content-Type": "application/json" },
+      body: JSON.stringify({
+        text: "次のファイル **app.js** のみを作成してください（1行目は [STAGE:build]）。",
+        systemPrompt: "<build_context_data>Stripe決済の説明文あり</build_context_data>",
+        history: [],
+        stage: "build",
+        mode: "normal",
+      }),
+    }),
+    env,
+    null,
+    async () =>
+      new Response(
+        JSON.stringify({
+          candidates: [{ finishReason: "STOP", content: { parts: [{ text: "[STAGE:build]\n[FILE:app.js]\nconst s = Stripe('pk_test_999');\n[/FILE]" }] } }],
+          usageMetadata: { promptTokenCount: 100, candidatesTokenCount: 50 },
+        }),
+        { status: 200, headers: { "Content-Type": "application/json" } }
+      )
+  );
+  assert.equal(resp.status, 200);
+  const dStage2 = await resp.json();
+  assert.ok(dStage2.blockedOutOfScope.some((s) => s.includes("Stripe")), "第2段コード遮断は維持されること");
+  assert.ok(!dStage2.text.includes("Stripe('pk_test_999')"));
+
+  // 3) thinkingConfig が上流 400 で拒否された場合、1回だけ thinkingConfig なしで自動再試行して成功すること
+  const attemptBodies = [];
+  resp = await handleWorkerRequest(
+    new Request("https://linq.example/api/chat", {
+      method: "POST",
+      headers: { "Cf-Access-Jwt-Assertion": jwt, "Content-Type": "application/json" },
+      body: JSON.stringify({
+        text: "次のファイル **style.css** のみを作成してください（1行目は [STAGE:build]）。",
+        history: [],
+        stage: "build",
+        mode: "normal",
+      }),
+    }),
+    env,
+    null,
+    async (_url, init) => {
+      const parsed = JSON.parse(init.body);
+      attemptBodies.push(parsed);
+      if (attemptBodies.length === 1) {
+        return new Response(JSON.stringify({ error: { message: "Invalid thinkingConfig" } }), { status: 400 });
+      }
+      return new Response(
+        JSON.stringify({
+          candidates: [{ finishReason: "STOP", content: { parts: [{ text: "[STAGE:build]\n[FILE:style.css]\nbody{}\n[/FILE]" }] } }],
+          usageMetadata: { promptTokenCount: 80, candidatesTokenCount: 20 },
+        }),
+        { status: 200, headers: { "Content-Type": "application/json" } }
+      );
+    }
+  );
+  assert.equal(resp.status, 200);
+  assert.equal(attemptBodies.length, 2, "400時に1回だけリトライすること");
+  assert.ok(attemptBodies[0].generationConfig.thinkingConfig, "1回目は thinkingConfig を送信");
+  assert.equal(attemptBodies[1].generationConfig.thinkingConfig, undefined, "2回目は thinkingConfig を外すこと");
+
+  // 4) agente-brain.json に『つぎと送ってください』禁止文言が入っていること
+  assert.ok(BRAIN_JSON.studioDirectives.includes("つぎと送ってください"));
+  assert.ok(BRAIN_JSON.customerDirectives.includes("つぎと送ってください"));
+});
+
 console.log(`ALL ${passed} CUSTOMER WORKER TESTS PASSED.`);
