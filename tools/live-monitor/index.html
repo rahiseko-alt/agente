@@ -1021,6 +1021,39 @@
       gap: 8px;
       flex-wrap: wrap;
     }
+    .customer-mode-group {
+      display: inline-flex;
+      align-items: center;
+      gap: 6px;
+      flex-wrap: wrap;
+    }
+    .customer-mode-label {
+      font-size: 11px;
+      color: #9fb7d8;
+      white-space: nowrap;
+    }
+    .new-chat-btn {
+      border: 1px solid rgba(120, 175, 255, 0.34);
+      background: rgba(15, 28, 52, 0.88);
+      color: #dbeafe;
+      font-size: 11px;
+      font-weight: 700;
+      font-family: inherit;
+      padding: 4px 10px;
+      border-radius: 7px;
+      cursor: pointer;
+      white-space: nowrap;
+      transition: background 0.15s, border-color 0.15s, color 0.15s;
+    }
+    .new-chat-btn:hover:not(:disabled) {
+      background: rgba(56, 189, 248, 0.18);
+      border-color: rgba(125, 211, 252, 0.65);
+      color: #ffffff;
+    }
+    .new-chat-btn:disabled {
+      opacity: 0.45;
+      cursor: not-allowed;
+    }
     .mode-switcher {
       display: inline-flex;
       background: rgba(15, 28, 52, 0.85);
@@ -1157,12 +1190,15 @@
     </div>
     <div class="customer-bar" id="customerBar" aria-label="モード選択と利用クレジット">
       <div class="customer-bar-top">
-        <span style="font-size:11px;color:#9fb7d8;">制作モード</span>
-        <div class="mode-switcher" id="modeSwitcher" role="radiogroup" aria-label="制作モード切替">
-          <button type="button" class="mode-btn active" data-mode="normal" aria-pressed="true">Normal</button>
-          <button type="button" class="mode-btn" data-mode="high" aria-pressed="false">High</button>
-          <button type="button" class="mode-btn" data-mode="ultra" aria-pressed="false">Ultra</button>
+        <div class="customer-mode-group">
+          <span class="customer-mode-label">制作モード</span>
+          <div class="mode-switcher" id="modeSwitcher" role="radiogroup" aria-label="制作モード切替">
+            <button type="button" class="mode-btn active" data-mode="normal" aria-pressed="true">Normal</button>
+            <button type="button" class="mode-btn" data-mode="high" aria-pressed="false">High</button>
+            <button type="button" class="mode-btn" data-mode="ultra" aria-pressed="false">Ultra</button>
+          </div>
         </div>
+        <button type="button" class="new-chat-btn" id="btnNewChat" title="現在の会話をリセットして新しい相談を始める">＋ 新しい相談</button>
       </div>
       <div class="credit-meter">
         <div class="credit-meter-head">

@@ -523,6 +523,39 @@ def main() -> int:
                 f"Expected 503 message in chatLog (posts={len(captured_chat_posts)}, texts={[p.get('text') for p in captured_chat_posts]}): {chat_txt!r}"
             )
             assert "GEMINI_API_KEY" not in chat_txt and "gemini-" not in chat_txt.lower()
+
+            # Verify visible New Chat button on 390px mobile, restore notice text, cancel & accept reset
+            new_chat_btn = c_page.locator("#btnNewChat")
+            assert new_chat_btn.is_visible(), "#btnNewChat must be visible in customer mode"
+            new_chat_box = new_chat_btn.bounding_box()
+            assert new_chat_box is not None and new_chat_box["x"] + new_chat_box["width"] <= 390.5, (
+                f"Mobile #btnNewChat overflowed 390px viewport: {new_chat_box}"
+            )
+            c_page.reload(wait_until="load")
+            c_page.evaluate("() => window.__LINQ_STUDIO__.getReadyPromise()")
+            c_page.wait_for_timeout(200)
+            restored_txt = c_page.locator("#chatLog").inner_text()
+            assert "＋ 新しい相談" in restored_txt and "⚙ 設定" not in restored_txt, (
+                f"Unexpected customer restore hint: {restored_txt!r}"
+            )
+            before_diag = c_page.evaluate("() => window.__LINQ_STUDIO__.getDiagnosticState()")
+            assert before_diag["chatTurnsCount"] > 0
+
+            c_page.once("dialog", lambda d: d.dismiss())
+            c_page.click("#btnNewChat")
+            c_page.wait_for_timeout(150)
+            after_cancel_diag = c_page.evaluate("() => window.__LINQ_STUDIO__.getDiagnosticState()")
+            assert after_cancel_diag["chatTurnsCount"] == before_diag["chatTurnsCount"]
+            assert after_cancel_diag["projectId"] == before_diag["projectId"]
+
+            c_page.once("dialog", lambda d: d.accept())
+            c_page.click("#btnNewChat")
+            c_page.wait_for_function("() => window.__LINQ_STUDIO__.getDiagnosticState().chatTurnsCount === 0", timeout=5000)
+            after_reset_diag = c_page.evaluate("() => window.__LINQ_STUDIO__.getDiagnosticState()")
+            assert after_reset_diag["projectId"] != before_diag["projectId"]
+            assert after_reset_diag["userProfile"]["industry"] == "士業・会計事務所"
+            assert c_page.evaluate("() => localStorage.getItem('linq_session_v2')") is None
+            assert "会話をリセットしました" in c_page.locator("#chatLog").inner_text()
             c_ctx.close()
 
             # C-2: Existing legacy profile loaded from /api/me containing PII MUST block POST /api/chat before transmission

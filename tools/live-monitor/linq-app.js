@@ -1472,7 +1472,9 @@ export function bootLinqStudio() {
         "ai",
         (isBackupImport
           ? `✓ バックアップから案件（ID: ${flowState.projectId}）を完全分離復元しました（旧案件のファイル・承認・未送信添付・Driveトークンはすべて消去済み）。`
-          : "✓ 前回の会話と作業状態（SHA-256照合済み）を復元しました（新しく始める場合は「⚙ 設定 → 会話リセット」）。") +
+          : customerState.active
+            ? "✓ 前回の会話と作業状態を復元しました（新しく始める場合は上部の「＋ 新しい相談」）。"
+            : "✓ 前回の会話と作業状態（SHA-256照合済み）を復元しました（新しく始める場合は「⚙ 設定 → 会話リセット」）。") +
           (serverDowngradedNotice ? `\n${serverDowngradedNotice}` : "")
       );
       return true;
@@ -3875,7 +3877,7 @@ export function bootLinqStudio() {
     addMsg("ai", `${aiModelEl.value.trim() || "モデル"} の設定を保存しました（APIキー：${modeNote} ／ レビュー：${revCfg.modeLabel}）。`);
   });
 
-  document.getElementById("btnResetChat").addEventListener("click", async () => {
+  async function performChatReset() {
     if (isRestoringSession) return;
     const oldPid = flowState.projectId;
     await purgeCurrentProjectContext({ resetServerOldPid: oldPid });
@@ -3886,8 +3888,28 @@ export function bootLinqStudio() {
     setStage("hearing");
     updateMachineBar();
     keyModal.classList.remove("open");
-    addMsg("ai", "会話と案件情報（実行中処理・未送信添付・承認・Driveトークン・生成ファイル）を完全リセットしました。新しい相談をどうぞ。");
-  });
+    if (customerState.active) {
+      addMsg("ai", "会話をリセットしました。新しい相談をどうぞ！", "登録済みの「⚙ 個人設定」はそのまま引き継がれます");
+    } else {
+      addMsg("ai", "会話と案件情報（実行中処理・未送信添付・承認・Driveトークン・生成ファイル）を完全リセットしました。新しい相談をどうぞ。");
+    }
+  }
+
+  document.getElementById("btnResetChat").addEventListener("click", () => performChatReset());
+
+  const btnNewChatEl = document.getElementById("btnNewChat");
+  if (btnNewChatEl) {
+    btnNewChatEl.addEventListener("click", async () => {
+      if (isRestoringSession) return;
+      if (customerState.active && customerState.consentRequired) {
+        openConsentModal();
+        return;
+      }
+      const ok = window.confirm("現在の会話と作業中の内容をリセットして、新しい相談を始めますか？（個人設定はそのまま残ります）");
+      if (!ok) return;
+      await performChatReset();
+    });
+  }
 
   document.getElementById("btnClearKey").addEventListener("click", () => {
     try {
