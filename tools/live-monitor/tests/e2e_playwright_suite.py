@@ -17,6 +17,7 @@ Verifies in an actual browser against monitor_server.py:
 from __future__ import annotations
 
 import json
+import re
 import socket
 import subprocess
 import sys
@@ -159,6 +160,10 @@ def main() -> int:
                 f"[STAGE:requirements][GATE:requirements_ok]\n{valid_req_body}",
             )
             assert page.locator(".req-approve-btn").count() == 1
+            approve_btn_txt = page.locator(".req-approve-btn").inner_text()
+            assert "仕様 v" not in approve_btn_txt and re.search(r"（\d{12}）", approve_btn_txt), (
+                f"Expected 12-digit timestamp label on approval button, got: {approve_btn_txt!r}"
+            )
             diag_pre_click = page.evaluate("() => window.__LINQ_STUDIO__.getDiagnosticState()")
             assert diag_pre_click["requirementsLocked"] is False
 
@@ -167,6 +172,14 @@ def main() -> int:
             page.wait_for_timeout(250)
             diag_locked = page.evaluate("() => window.__LINQ_STUDIO__.getDiagnosticState()")
             assert diag_locked["requirementsLocked"] is True, f"Expected requirementsLocked=True: {diag_locked}"
+            locked_btn_txt = page.locator(".req-approve-btn").inner_text()
+            assert "仕様 v" not in locked_btn_txt and re.search(r"（\d{12} ロック完了）", locked_btn_txt), (
+                f"Unexpected locked button label: {locked_btn_txt!r}"
+            )
+            locked_log_txt = page.locator("#chatLog").inner_text()
+            assert "仕様 v" not in locked_log_txt and re.search(r"（\d{12}", locked_log_txt), (
+                f"Unexpected approval chat log text: {locked_log_txt!r}"
+            )
 
             # Audit C-2: Declarative budget change ("予算は月500円です") MUST revoke requirementsLocked even before API send completes!
             page.fill("#chatInput", "予算は月500円です")
@@ -176,6 +189,7 @@ def main() -> int:
             assert diag_revoked["requirementsLocked"] is False, (
                 f"C-2 failure: '予算は月500円です' did not revoke requirementsLocked! {diag_revoked}"
             )
+            assert "仕様 v" not in page.locator("#chatLog").inner_text()
             print("PASS [E2E-3]: '決まり次第' rejection, 2-phase human click approval, and '予算は月500円です' lock revocation")
 
             # 3b. CR-5: Demo state must never leak into the real project (export / send during demo)
@@ -425,12 +439,19 @@ def main() -> int:
                             body=json.dumps({"error": "AI_SERVICE_UNAVAILABLE"}),
                         )
                     else:
+                        req_stage = body.get("stage")
+                        if req_stage == "explore":
+                            reply_text = "[STAGE:explore]\n既存サービスを比較しました。標準機能のみで進められます。"
+                        elif req_stage == "plan":
+                            reply_text = "[STAGE:plan]\n計画をまとめました。これから最小構成を組み立てます。"
+                        else:
+                            reply_text = "[STAGE:hearing]\nかしこまりました。次に1点だけ教えてください。\n1. A案（おすすめ）\n2. B案\n3. C案"
                         route.fulfill(
                             status=200,
                             content_type="application/json",
                             body=json.dumps(
                                 {
-                                    "text": "[STAGE:hearing]\nかしこまりました。次に1点だけ教えてください。\n1. A案（おすすめ）\n2. B案\n3. C案",
+                                    "text": reply_text,
                                     "quota": {
                                         "month": "2026-12",
                                         "totalCredits": 5000,
@@ -556,6 +577,67 @@ def main() -> int:
             assert after_reset_diag["userProfile"]["industry"] == "士業・会計事務所"
             assert c_page.evaluate("() => localStorage.getItem('linq_session_v2')") is None
             assert "会話をリセットしました" in c_page.locator("#chatLog").inner_text()
+
+            # Verify auto-advance after approval button & standard-only button (without self-revoking lock)
+            auto_req_body = (
+                "使う人・人数・決裁者: 自分ひとり（代表が決裁）\n"
+                "端末・OS: Windows PC\n"
+                "既存ツールと乗り換え・連携可否: Google スプレッドシート（そのまま連携）\n"
+                "AI利用の有無: ブラウザの ChatGPT のみ\n"
+                "導入・権限の制約: ソフト追加不可・ブラウザのみで完結\n"
+                "データ・機密と実物見本の有無: 個人情報なし・ダミーCSVサンプルあり\n"
+                "頻度・処理量と正確さ基準: 毎週5件・計算誤り0件\n"
+                "費用の条件: 無料0円（追加費用なし）\n"
+                "希望時期・進め方: まずMVPで今週中にテスト\n"
+                "安全・禁止事項: 元ファイルの直接上書きや勝手な外部送信・削除は禁止し読み取り専用"
+            )
+            c_page.evaluate(
+                "(txt) => window.__LINQ_STUDIO__.applySimulatedAiTurnForTest(txt)",
+                f"[STAGE:requirements][GATE:requirements_ok]\n{auto_req_body}",
+            )
+            assert c_page.locator(".req-approve-btn").count() == 1
+            c_approve_txt = c_page.locator(".req-approve-btn").inner_text()
+            assert "仕様 v" not in c_approve_txt and re.search(r"（\d{12}）", c_approve_txt)
+
+            posts_before_approve = len(captured_chat_posts)
+            c_page.click(".req-approve-btn")
+            c_page.wait_for_function(
+                f"() => !window.__LINQ_STUDIO__.getDiagnosticState().isSending && true",
+                timeout=5000,
+            )
+            # Wait for auto-sent explore turn to arrive and complete
+            for _ in range(40):
+                if len(captured_chat_posts) >= posts_before_approve + 1:
+                    break
+                c_page.wait_for_timeout(100)
+            c_page.wait_for_function("() => !window.__LINQ_STUDIO__.getDiagnosticState().isSending", timeout=5000)
+            assert len(captured_chat_posts) == posts_before_approve + 1, (
+                f"Expected auto-advance /api/chat after approval click (before={posts_before_approve}, after={len(captured_chat_posts)})"
+            )
+            assert captured_chat_posts[-1].get("stage") == "explore", (
+                f"Expected auto-advance stage='explore', got {captured_chat_posts[-1].get('stage')!r}"
+            )
+            after_approve_diag = c_page.evaluate("() => window.__LINQ_STUDIO__.getDiagnosticState()")
+            assert after_approve_diag["requirementsLocked"] is True, (
+                f"Auto-advance must not self-revoke requirementsLocked: {after_approve_diag}"
+            )
+
+            assert c_page.locator(".std-only-btn").is_visible(), ".std-only-btn must be visible after approval"
+            c_page.click(".std-only-btn")
+            for _ in range(40):
+                if len(captured_chat_posts) >= posts_before_approve + 2:
+                    break
+                c_page.wait_for_timeout(100)
+            c_page.wait_for_function("() => !window.__LINQ_STUDIO__.getDiagnosticState().isSending", timeout=5000)
+            assert len(captured_chat_posts) == posts_before_approve + 2, (
+                f"Expected auto-advance /api/chat after standard-only click (before={posts_before_approve}, after={len(captured_chat_posts)})"
+            )
+            assert captured_chat_posts[-1].get("stage") == "plan", (
+                f"Expected auto-advance stage='plan', got {captured_chat_posts[-1].get('stage')!r}"
+            )
+            after_std_diag = c_page.evaluate("() => window.__LINQ_STUDIO__.getDiagnosticState()")
+            assert after_std_diag["requirementsLocked"] is True
+            assert after_std_diag["explorationVerified"] is True
             c_ctx.close()
 
             # C-2: Existing legacy profile loaded from /api/me containing PII MUST block POST /api/chat before transmission

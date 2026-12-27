@@ -1986,9 +1986,12 @@ export function bootLinqStudio() {
           updateMachineBar();
           saveSessionState();
           setStage("done", `静的・構文検査＋${reviewDisplayLabel}を通過しました（制作物パッケージZIP出力可能・実機受入前）`);
+          const approvedStamp = flowState.requirementsApprovedAt
+            ? formatSpecTimestamp(flowState.requirementsApprovedAt)
+            : formatSpecTimestamp();
           addMsg(
             "ai",
-            `✅ 静的・構文検査（全${entries.length}件全文）＋${reviewDisplayLabel} 通過\n・対象仕様: v${mySpecVersion}（SHA-256: ${mySpecHash}）\n・ファイル群ダイジェスト: ${snapshotDigest}\n・最終ZIP SHA-256: ${finalZipSha256}\n・${formalSyntaxNote || "構文検査: 対象コードファイルなし"}\n\n${cleanReport}\n\n※ ブラウザ上での静的・AI検査のため、最終的な実行動作確認・受入確認は導入先環境で行ってください。`
+            `✅ 静的・構文検査（全${entries.length}件全文）＋${reviewDisplayLabel} 通過\n・対象仕様: ${approvedStamp}（SHA-256: ${mySpecHash}）\n・ファイル群ダイジェスト: ${snapshotDigest}\n・最終ZIP SHA-256: ${finalZipSha256}\n・${formalSyntaxNote || "構文検査: 対象コードファイルなし"}\n\n${cleanReport}\n\n※ ブラウザ上での静的・AI検査のため、最終的な実行動作確認・受入確認は導入先環境で行ってください。`
           );
           appendZipDownloadButton();
           return;
@@ -2345,6 +2348,41 @@ export function bootLinqStudio() {
     if (reasonMsg) addMsg("ai", reasonMsg);
   }
 
+  function canAutoTriggerAi() {
+    if (!brainLoadedOk || isRestoringSession || isSending || flowState.reviewRunning) return false;
+    if (customerState.active) {
+      if (customerState.consentRequired) return false;
+      if (customerState.quota && customerState.quota.exhausted) return false;
+      return true;
+    }
+    if (liveBackendAvailable) return true;
+    return Boolean(getSavedKey().key);
+  }
+
+  async function triggerAutoAdvanceTurn(promptText, statusMsg = "") {
+    if (!canAutoTriggerAi()) return false;
+    const submitEpoch = sessionEpoch;
+    const myReqId = ++activeRequestId;
+    userCancelledRequest = false;
+    isSending = true;
+    updateSendButtonState();
+    updateMachineBar();
+    try {
+      await handleUserText(promptText, [], myReqId, {
+        skipSpecInvalidation: true,
+        statusMessage: statusMsg,
+      });
+      return true;
+    } finally {
+      if (submitEpoch === sessionEpoch && myReqId === activeRequestId) {
+        isSending = false;
+        updateSendButtonState();
+        updateMachineBar();
+        saveSessionState();
+      }
+    }
+  }
+
   function renderStandardOnlyAttestationButton() {
     if (!isRequirementsGateValid() || isCurrentExplorationValid()) return;
     if (document.querySelector(".std-only-btn:not(:disabled)")) return;
@@ -2364,6 +2402,15 @@ export function bootLinqStudio() {
     exBtn.textContent = "✓ 既存標準・既存SaaSのみ採用（新規外部OSSなし）として本人確認";
     exBtn.addEventListener("click", async () => {
       if (exEpoch !== sessionEpoch || exProjectId !== flowState.projectId || exSpecHash !== flowState.requirementsHash) return;
+      if (isSending || flowState.reviewRunning) {
+        activeRequestId += 1;
+        abortAllInFlightRequests();
+        await cancelBackendIfRunning();
+        isSending = false;
+        flowState.reviewRunning = false;
+        updateSendButtonState();
+        updateMachineBar();
+      }
       let expAttest = "";
       let serverStdEvidence = null;
       if (liveBackendAvailable) {
@@ -2425,18 +2472,40 @@ export function bootLinqStudio() {
           };
       exBtn.disabled = true;
       exBtn.textContent = "✓ 標準機能のみ採用（探索対象外確認済み）";
+      setStage("plan");
       updateMachineBar();
       saveSessionState();
-      addMsg("ai", "✓ 外部OSS新規採用なし（標準機能・既存SaaSのみ）の調査証跡を記録しました。計画・構築へ進めます。");
+      addMsg(
+        "ai",
+        customerState.active
+          ? "✓ 標準機能・既存サービスのみで進めることを確認しました。計画と構築へ進みます。"
+          : "✓ 外部OSS新規採用なし（標準機能・既存SaaSのみ）の調査証跡を記録しました。計画・構築へ進めます。"
+      );
+      void triggerAutoAdvanceTurn(
+        "新規の外部OSSは使わず、標準機能・既存サービスのみで進めることを確認しました。このまま計画と構築を進めてください。",
+        "⏳ 計画と構築を進めています…"
+      );
     });
     exWrap.appendChild(exBtn);
     chatLogEl.appendChild(exWrap);
+  }
+
+  function formatSpecTimestamp(date = new Date()) {
+    const d = date instanceof Date ? date : new Date(date);
+    if (Number.isNaN(d.getTime())) return formatSpecTimestamp(new Date());
+    const yyyy = String(d.getFullYear());
+    const mm = String(d.getMonth() + 1).padStart(2, "0");
+    const dd = String(d.getDate()).padStart(2, "0");
+    const hh = String(d.getHours()).padStart(2, "0");
+    const mi = String(d.getMinutes()).padStart(2, "0");
+    return `${yyyy}${mm}${dd}${hh}${mi}`;
   }
 
   async function renderHumanApprovalButton(approvedSnapshotText, checkResult) {
     const btnEpoch = sessionEpoch;
     const btnProjectId = flowState.projectId;
     const btnSpecVersion = flowState.specVersion;
+    const btnSpecStamp = formatSpecTimestamp();
     let serverChallengeToken = "";
 
     if (liveBackendAvailable) {
@@ -2466,7 +2535,7 @@ export function bootLinqStudio() {
     approveBtn.className = "m-btn ready req-approve-btn";
     approveBtn.style.padding = "7px 14px";
     approveBtn.style.fontSize = "12px";
-    approveBtn.textContent = `✅ この要件（仕様 v${btnSpecVersion}）で承認して次へ進む`;
+    approveBtn.textContent = `✅ この要件（${btnSpecStamp}）で承認して次へ進む`;
     approveBtn.addEventListener("click", async () => {
       if (btnEpoch !== sessionEpoch || btnProjectId !== flowState.projectId || btnSpecVersion !== flowState.specVersion) {
         approveBtn.disabled = true;
@@ -2530,15 +2599,21 @@ export function bootLinqStudio() {
       flowState.requirementsHash = fullSha256;
       flowState.approvedSlots = recheck.slots || checkResult.slots;
       approveBtn.disabled = true;
-      approveBtn.textContent = `✓ 要件承認済み（仕様 v${btnSpecVersion} ロック完了）`;
+      approveBtn.textContent = `✓ 要件承認済み（${btnSpecStamp} ロック完了）`;
       setStage("explore");
       updateMachineBar();
       saveSessionState();
       addMsg(
         "ai",
-        `✓ 利用者本人の承認を記録しました（仕様 v${btnSpecVersion} / ${flowState.requirementsApprovedAt} / SHA-256: ${fullSha256.slice(0, 16)}…）。次の工程（外部装備・OSS探索）へ移行しました。`
+        customerState.active
+          ? `✓ 要件の承認を記録しました（${btnSpecStamp}）。次の工程（既存サービス・部品の探索）へ進みます。`
+          : `✓ 利用者本人の承認を記録しました（${btnSpecStamp} / SHA-256: ${fullSha256.slice(0, 16)}…）。次の工程（外部装備・OSS探索）へ移行しました。`
       );
       renderStandardOnlyAttestationButton();
+      void triggerAutoAdvanceTurn(
+        "要件を承認しました。既存サービスの比較と、必要な部品の探索を進めてください。",
+        "⏳ 既存サービス・必要な部品を探索しています…"
+      );
     });
     approveWrap.appendChild(approveBtn);
     chatLogEl.appendChild(approveWrap);
@@ -3059,7 +3134,9 @@ export function bootLinqStudio() {
     }
   }
 
-  async function handleUserText(text, attachments = [], myReqId = ++activeRequestId) {
+  async function handleUserText(text, attachments = [], myReqId = ++activeRequestId, options = {}) {
+    const skipSpecInvalidation = Boolean(options && options.skipSpecInvalidation);
+    const statusMessage = String((options && options.statusMessage) || "").trim();
     clearDemoTimers();
     await brainReady;
     await backendDetectReady;
@@ -3087,13 +3164,15 @@ export function bootLinqStudio() {
     if (isStaleReq()) return;
 
     // C-3 / P0: Compare user message against locked approvedSlots; invalidate old approval on any spec change
-    if (flowState.requirementsLocked) {
-      if (isRequirementChangeMessage(text, currentStage, true, flowState.approvedSlots || flowState.requirementsText)) {
-        invalidateRequirementsLock(`🔄 要件に関する変更・新しい条件指定を検知したため、以前の承認を解除しました（仕様 v${flowState.specVersion} として再承認が必要です）。`);
+    if (!skipSpecInvalidation) {
+      if (flowState.requirementsLocked) {
+        if (isRequirementChangeMessage(text, currentStage, true, flowState.approvedSlots || flowState.requirementsText)) {
+          invalidateRequirementsLock("🔄 要件に関する変更・新しい条件指定を検知したため、以前の承認を解除しました（新しい要件で再承認が必要です）。");
+        }
+      } else if (document.querySelector(".req-approve-btn:not(:disabled)") || isRequirementChangeMessage(text, currentStage, false)) {
+        flowState.specVersion += 1;
+        disableStaleApproveButtons();
       }
-    } else if (document.querySelector(".req-approve-btn:not(:disabled)") || isRequirementChangeMessage(text, currentStage, false)) {
-      flowState.specVersion += 1;
-      disableStaleApproveButtons();
     }
 
     const historyText =
@@ -3136,8 +3215,8 @@ export function bootLinqStudio() {
         addMsg("ai", (secErr && secErr.message) || "🔒 送信前の機密・個人情報検査により送信を安全遮断しました。");
         return;
       }
-      setStage(currentStage, "AIが現在の工程に沿って回答を考えています...");
-      const liveBubble = addMsg("ai", "考え中…");
+      setStage(currentStage, statusMessage || "AIが現在の工程に沿って回答を考えています...");
+      const liveBubble = addMsg("ai", statusMessage || "考え中…");
       const ctrl = new AbortController();
       inFlightControllers.add(ctrl);
       try {
@@ -3198,7 +3277,7 @@ export function bootLinqStudio() {
     }
 
     if (liveBackendAvailable) {
-      const liveBubble = addMsg("ai", "考え中…");
+      const liveBubble = addMsg("ai", statusMessage || "考え中…");
       const ctrl = new AbortController();
       inFlightControllers.add(ctrl);
       try {
@@ -3245,8 +3324,8 @@ export function bootLinqStudio() {
 
     const { provider, baseUrl, model, key } = getSavedKey();
     if (key) {
-      setStage(currentStage, "AIが現在の工程に沿って回答を考えています...");
-      const liveBubble = addMsg("ai", "応答中…");
+      setStage(currentStage, statusMessage || "AIが現在の工程に沿って回答を考えています...");
+      const liveBubble = addMsg("ai", statusMessage || "応答中…");
       let lastPartial = "";
       const isTransientErr = (err) => {
         const msg = String((err && err.message) || err || "");
