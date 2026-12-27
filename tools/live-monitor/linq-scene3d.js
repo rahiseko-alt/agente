@@ -641,28 +641,23 @@ export function initLinqScene3D(container, { onCameraStateChange = null, onUserI
     effectsGroup.add(debugDisc);
 
     const bugNodes = [];
-    [
-      [ 1.72,  0.72, 1.32],
-      [-1.72, -0.62, 1.32],
-      [ 0.00,  1.28, 1.36],
-    ].forEach(([bx, by, bz]) => {
+    for (let bi = 0; bi < 3; bi++) {
       const m = new THREE.Mesh(
-        new THREE.OctahedronGeometry(0.22, 0),
+        new THREE.OctahedronGeometry(0.16, 0),
         new THREE.MeshStandardMaterial({
           color: 0xf43f5e,
           emissive: 0xf43f5e,
-          emissiveIntensity: 2.4,
+          emissiveIntensity: 2.2,
           transparent: true,
           depthWrite: false,
           opacity: 0.0,
         })
       );
-      m.position.set(bx, by, bz);
       m.visible = false;
       m.renderOrder = 15;
       effectsGroup.add(m);
       bugNodes.push(m);
-    });
+    }
 
     const modBoxGeo = new RoundedBoxGeometry(1.42, 1.42, 1.42, 4, 0.14);
     const modWireGeo = new THREE.EdgesGeometry(new THREE.BoxGeometry(1.44, 1.44, 1.44));
@@ -1119,6 +1114,8 @@ export function initLinqScene3D(container, { onCameraStateChange = null, onUserI
     }
 
     const tmpVec = new THREE.Vector3();
+    const bugPosVec = new THREE.Vector3();
+    const bugDirVec = new THREE.Vector3();
     const camRight = new THREE.Vector3();
     const camUp = new THREE.Vector3();
     const effectiveTarget = new THREE.Vector3();
@@ -1242,6 +1239,12 @@ export function initLinqScene3D(container, { onCameraStateChange = null, onUserI
       });
 
       // Outer orbital inspection rings (active in Stage 2 Requirements & Stage 6 Review; clean unobstructed view in Stage 8 Done)
+      const keepModules = partModules.filter((m) => m.keep);
+      const hasKeepParts = keepModules.length > 0;
+      const wantGimbalScale = hasKeepParts ? 1.0 : 0.62;
+      gimbalA.scale.setScalar(damp(gimbalA.scale.x, wantGimbalScale, 6.0, dt));
+      gimbalB.scale.setScalar(damp(gimbalB.scale.x, wantGimbalScale, 6.0, dt));
+
       const wantGimbal = idx === 5 ? 0.92 : idx === 1 ? 0.45 : 0.0;
       gimbalMatA.opacity = damp(gimbalMatA.opacity, wantGimbal, 6.0, dt);
       gimbalMatB.opacity = damp(gimbalMatB.opacity, wantGimbal * 0.82, 6.0, dt);
@@ -1253,22 +1256,47 @@ export function initLinqScene3D(container, { onCameraStateChange = null, onUserI
       gimbalB.rotation.x = Math.PI * 0.56 + Math.cos(t * 0.8) * 0.18;
       gimbalB.rotation.z = -Math.sin(t * 0.65) * 0.24;
 
-      const scanY = Math.sin(t * 2.1) * 1.42;
+      const wantDiscScale = hasKeepParts ? 1.0 : 0.56;
+      debugDisc.scale.setScalar(damp(debugDisc.scale.x, wantDiscScale, 6.5, dt));
+      const scanAmp = hasKeepParts ? 1.35 : 0.92;
+      const scanY = Math.sin(t * 2.1) * scanAmp;
       debugDiscMat.opacity = damp(debugDiscMat.opacity, isDebug ? 0.75 : 0.0, 6.5, dt);
       debugDisc.visible = debugDiscMat.opacity > 0.015;
       debugDisc.position.y = scanY;
+
+      const coreBugIndices = [7, 4, 10];
       bugNodes.forEach((bn, bi) => {
-        if (!isDebug) {
+        if (!isDebug || (hasKeepParts && bi >= keepModules.length)) {
           bn.material.opacity = damp(bn.material.opacity, 0.0, 8.0, dt);
           bn.visible = bn.material.opacity > 0.015;
           return;
         }
+        if (hasKeepParts) {
+          const mod = keepModules[bi];
+          const offX = bi === 1 ? -0.56 : 0.56;
+          const offY = bi === 0 ? 0.56 : -0.56;
+          bugPosVec.set(offX, offY, 0.74).applyAxisAngle(yAxis, mod.group.rotation.y).add(mod.group.position);
+          bn.position.copy(bugPosVec);
+        } else {
+          const sc = coreSubCubes[coreBugIndices[bi] % coreSubCubes.length];
+          bugPosVec.copy(sc.group.position);
+          bugDirVec.copy(bugPosVec).normalize();
+          bugPosVec.addScaledVector(bugDirVec, 0.26);
+          bugPosVec
+            .multiplyScalar(coreGroup.scale.x)
+            .applyAxisAngle(yAxis, coreGroup.rotation.y)
+            .add(coreGroup.position);
+          bn.position.copy(bugPosVec);
+        }
         const cycle = (stSec * 0.42 + bi * 0.31) % 1.0;
-        const isRed = cycle < 0.46;
+        const nearScan = Math.abs(scanY - bn.position.y) < 0.25;
+        const isRed = !nearScan && cycle < 0.46;
         bn.material.color.setHex(isRed ? 0xf43f5e : 0x34d399);
         bn.material.emissive.setHex(isRed ? 0xf43f5e : 0x34d399);
-        bn.material.opacity = isRed ? 0.98 : Math.max(0.15, 0.92 - (cycle - 0.46) * 1.4);
-        bn.scale.setScalar(isRed ? 1.05 + Math.sin(t * 12.0) * 0.18 : 0.78);
+        bn.material.opacity = nearScan ? 1.0 : (isRed ? 0.98 : Math.max(0.2, 0.92 - (cycle - 0.46) * 1.3));
+        const baseScale = hasKeepParts ? 1.0 : 0.82;
+        bn.scale.setScalar(baseScale * (nearScan ? 1.24 : (isRed ? 1.05 + Math.sin(t * 12.0) * 0.14 : 0.8)));
+        bn.rotation.y = t * 2.2 + bi;
         bn.visible = bn.material.opacity > 0.015;
       });
 

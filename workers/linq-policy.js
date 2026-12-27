@@ -60,6 +60,13 @@ export const DEFAULT_USD_TO_JPY = 150.0;
 export const ALLOWED_MODES = Object.freeze(["normal", "high", "ultra"]);
 export const MAX_INPUT_CHARS = 60_000;
 export const MAX_OUTPUT_TOKENS = 4096;
+export const MAX_OUTPUT_TOKENS_BUILD = 16384;
+export const BUILD_OUTPUT_STAGES = new Set(["plan", "build", "debug"]);
+
+export function resolveMaxOutputTokens(stageRaw) {
+  const stage = String(stageRaw || "hearing").toLowerCase();
+  return BUILD_OUTPUT_STAGES.has(stage) ? MAX_OUTPUT_TOKENS_BUILD : MAX_OUTPUT_TOKENS;
+}
 
 /** 難しい工程（設計・実装・独立レビュー・デバッグ） */
 export const HARD_STAGES = new Set(["plan", "build", "review", "debug"]);
@@ -120,7 +127,7 @@ export function estimateDynamicReserveJpy(
 ) {
   const rate = MODEL_TIER_RATES_USD[tier] || MODEL_TIER_RATES_USD.neon;
   const worstInTok = Math.max(500, Math.ceil(Math.max(0, Number(totalInputChars) || 0) / 1.2));
-  const worstOutTok = Math.max(256, Math.min(MAX_OUTPUT_TOKENS, Number(maxOutputTokens) || MAX_OUTPUT_TOKENS));
+  const worstOutTok = Math.max(256, Math.min(MAX_OUTPUT_TOKENS_BUILD, Number(maxOutputTokens) || MAX_OUTPUT_TOKENS));
   const usd = (worstInTok / 1_000_000) * rate.inputPerM + (worstOutTok / 1_000_000) * rate.outputPerM;
   const jpy = Math.max(0.2, usd * usdToJpy);
   return Math.ceil(jpy * 100) / 100;

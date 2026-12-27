@@ -3263,6 +3263,12 @@ export function bootLinqStudio() {
         chatHistory.push({ role: "user", text: historyText });
         chatHistory.push({ role: "ai", text: parsed.cleanText });
         await applyParsedAiTurn(parsed, true, liveBubble, myEpoch);
+        if (data && data.truncated) {
+          addMsg(
+            "ai",
+            "⚠ 出力が文字数上限に達したため途中で途切れました。「続きを出力して」または「1ファイル（index.html）にまとめて出力して」と送ってください。"
+          );
+        }
         return;
       } catch (err) {
         if (isStaleReq()) return;

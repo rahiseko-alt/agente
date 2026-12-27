@@ -18,6 +18,8 @@ import {
   TERMS_VERSION,
   computeSha256Hex,
   detectOutOfScopeInRequest,
+  estimateDynamicReserveJpy,
+  resolveMaxOutputTokens,
   resolveModelRoute,
   sanitizeUserProfile,
 } from "../linq-policy.js";
@@ -1398,6 +1400,95 @@ await test("14. 会話履歴ロール正規化（ai->model）・10往復/25往�
       assert.ok(!promptStr.includes(modelWord), `${fieldName} にモデル名 ${modelWord} が含まれないこと`);
     }
   }
+});
+
+await test("15. 工程別 maxOutputTokens（plan/build/debug=16384）・予約額スケール・MAX_TOKENS途切れ検知・単体HTML優先ルール", async () => {
+  // 1) resolveMaxOutputTokens
+  for (const st of ["hearing", "requirements", "explore", "review", "done"]) {
+    assert.equal(resolveMaxOutputTokens(st), 4096, `${st} は 4096`);
+  }
+  for (const st of ["plan", "build", "debug"]) {
+    assert.equal(resolveMaxOutputTokens(st), 16384, `${st} は 16384`);
+  }
+
+  // 2) estimateDynamicReserveJpy が 16384 で頭打ち（4096）されないこと
+  const r4k = estimateDynamicReserveJpy("neon", 5000, 4096);
+  const r16k = estimateDynamicReserveJpy("neon", 5000, 16384);
+  assert.ok(r16k > r4k, `16384予約額 (${r16k}) が 4096予約額 (${r4k}) より大きいこと`);
+
+  // 3) POST /api/chat の upstream maxOutputTokens と finishReason -> truncated 返却
+  const db = createMockD1();
+  const env = makeEnv(db);
+  const jwt = await makeValidJwt("tokens-test@example.com");
+  const consentRes = await handleWorkerRequest(
+    new Request("https://linq.example/api/consent", {
+      method: "POST",
+      headers: { "Cf-Access-Jwt-Assertion": jwt, "Content-Type": "application/json" },
+      body: JSON.stringify({
+        termsVersion: TERMS_VERSION,
+        termsSha256: await computeSha256Hex(TERMS_TEXT),
+        scrolledToBottom: true,
+        checkboxChecked: true,
+      }),
+    }),
+    env
+  );
+  assert.equal(consentRes.status, 200);
+
+  const capturedMaxTokens = [];
+  const finishQueue = ["MAX_TOKENS", "STOP"];
+  const mockFetch = async (url, init) => {
+    const payload = JSON.parse(init.body);
+    capturedMaxTokens.push(payload?.generationConfig?.maxOutputTokens);
+    const finishReason = finishQueue.shift() || "STOP";
+    return new Response(
+      JSON.stringify({
+        candidates: [
+          {
+            finishReason,
+            content: { parts: [{ text: "[STAGE:build]\nテスト応答" }] },
+          },
+        ],
+        usageMetadata: { promptTokenCount: 200, candidatesTokenCount: 150 },
+      }),
+      { status: 200, headers: { "Content-Type": "application/json" } }
+    );
+  };
+
+  let resp = await handleWorkerRequest(
+    new Request("https://linq.example/api/chat", {
+      method: "POST",
+      headers: { "Cf-Access-Jwt-Assertion": jwt, "Content-Type": "application/json" },
+      body: JSON.stringify({ text: "作って", stage: "build", mode: "normal" }),
+    }),
+    env,
+    null,
+    mockFetch
+  );
+  assert.equal(resp.status, 200);
+  const dBuild = await resp.json();
+  assert.equal(capturedMaxTokens[0], 16384, "build 工程は 16384 を送信すること");
+  assert.equal(dBuild.truncated, true, "finishReason=MAX_TOKENS は truncated: true を返すこと");
+
+  resp = await handleWorkerRequest(
+    new Request("https://linq.example/api/chat", {
+      method: "POST",
+      headers: { "Cf-Access-Jwt-Assertion": jwt, "Content-Type": "application/json" },
+      body: JSON.stringify({ text: "確認", stage: "hearing", mode: "normal" }),
+    }),
+    env,
+    null,
+    mockFetch
+  );
+  assert.equal(resp.status, 200);
+  const dHear = await resp.json();
+  assert.equal(capturedMaxTokens[1], 4096, "hearing 工程は 4096 を送信すること");
+  assert.equal(dHear.truncated, false, "finishReason=STOP は truncated: false を返すこと");
+
+  // 4) agente-brain.json の顧客・スタジオ双方に単体 index.html 優先指示が含まれること
+  assert.ok(BRAIN_JSON.studioDirectives.includes("単体HTML優先"));
+  assert.ok(BRAIN_JSON.customerDirectives.includes("単体HTML優先"));
+  assert.ok(BRAIN_JSON.customerDirectives.includes("index.html"));
 });
 
 console.log(`ALL ${passed} CUSTOMER WORKER TESTS PASSED.`);

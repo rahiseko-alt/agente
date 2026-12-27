@@ -24,6 +24,7 @@ import {
   estimateDynamicReserveJpy,
   formatOutOfScopeNotice,
   jpyFromCredits,
+  resolveMaxOutputTokens,
   resolveModelRoute,
   sanitizeUserProfile,
   scanAiFileBlocksForOutOfScope,
@@ -358,13 +359,13 @@ function escapeLikePattern(str) {
   return String(str || "").replace(/[\\%_]/g, (ch) => `\\${ch}`);
 }
 
-async function callGeminiUpstream(modelId, systemPrompt, contents, apiKey, fetchImpl) {
+async function callGeminiUpstream(modelId, systemPrompt, contents, apiKey, fetchImpl, maxOutputTokens = MAX_OUTPUT_TOKENS) {
   const url = `https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(modelId)}:generateContent`;
   const body = {
     contents,
     generationConfig: {
       temperature: 0.3,
-      maxOutputTokens: MAX_OUTPUT_TOKENS,
+      maxOutputTokens,
     },
   };
   if (systemPrompt) {
@@ -386,10 +387,13 @@ async function callGeminiUpstream(modelId, systemPrompt, contents, apiKey, fetch
   }
   const data = await resp.json();
   const cand = data?.candidates?.[0];
+  const finishReason = String(cand?.finishReason || "");
   const text = (cand?.content?.parts || []).map((p) => p?.text || "").join("");
   const usage = data?.usageMetadata || {};
   return {
     text,
+    finishReason,
+    truncated: finishReason.toUpperCase() === "MAX_TOKENS",
     inputTokens: Number(usage.promptTokenCount || 0),
     outputTokens: Number(usage.candidatesTokenCount || 0),
   };
@@ -685,8 +689,9 @@ async function handleAiProxy(request, env, endpointName, fetchImpl) {
 
   const stage = endpointName === "review" ? "review" : String(body?.stage || "hearing");
   const route = resolveModelRoute(body?.mode, stage, env);
+  const stageMaxOutputTokens = resolveMaxOutputTokens(stage);
   const usdToJpy = Number(env.USD_TO_JPY || DEFAULT_USD_TO_JPY);
-  const dynamicReserveJpy = estimateDynamicReserveJpy(route.tier, totalInputChars, MAX_OUTPUT_TOKENS, usdToJpy);
+  const dynamicReserveJpy = estimateDynamicReserveJpy(route.tier, totalInputChars, stageMaxOutputTokens, usdToJpy);
 
   // 原子的クレジット予約（実費が予約額を超えない動的上限で予約し、並列送信でも上限突破を許さない）
   const nowIso = new Date().toISOString();
@@ -716,7 +721,14 @@ async function handleAiProxy(request, env, endpointName, fetchImpl) {
         ? [{ role: "user", parts: [{ text: userText }] }]
         : buildGeminiContents(normalizedHistory, userText, attachments);
 
-    const upstream = await callGeminiUpstream(route.modelId, systemPrompt, contents, env.GEMINI_API_KEY, fetchImpl);
+    const upstream = await callGeminiUpstream(
+      route.modelId,
+      systemPrompt,
+      contents,
+      env.GEMINI_API_KEY,
+      fetchImpl,
+      stageMaxOutputTokens
+    );
     const actualRawJpy = calculateCostJpy(
       route.tier,
       upstream.inputTokens,
@@ -782,6 +794,7 @@ async function handleAiProxy(request, env, endpointName, fetchImpl) {
       text: finalText,
       quota: toCustomerQuotaView(updatedQuota, month),
       blockedOutOfScope: blockedNames,
+      truncated: Boolean(upstream.truncated),
     });
   } catch (err) {
     if (!settled) {
