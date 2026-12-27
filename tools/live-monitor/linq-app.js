@@ -13,6 +13,15 @@ import {
   EMPTY_MODELS_CONFIG,
   createProjectId,
   createCleanFlowState,
+  createCleanBuildPlan,
+  parseManifestTag,
+  extractUnclosedFileBlock,
+  mergePartialFileChunk,
+  sanitizeChatHistoryText,
+  buildFileMapSummary,
+  buildProgressChecklist,
+  getRemainingManifestFiles,
+  extractTargetFilesFromReview,
   sha256Hex,
   computeFilesDigestSha256,
   validateRequirementsCandidate,
@@ -899,8 +908,8 @@ export function bootLinqStudio() {
       .replace(/={3,}/g, (m) => "＝".repeat(m.length))
       .replace(/</g, "＜")
       .replace(/>/g, "＞")
-      .replace(/\[\s*(\/?\s*(?:STAGE|GATE|FILE|SEARCH|PARTS|REVIEW))([^\]]*)\]/gi, "［$1$2］")
-      .replace(/\[\s*(\/?\s*(?:STAGE|GATE|FILE|SEARCH|PARTS|REVIEW))\b/gi, "［$1");
+      .replace(/\[\s*(\/?\s*(?:STAGE|GATE|FILE|SEARCH|PARTS|REVIEW|MANIFEST))([^\]]*)\]/gi, "［$1$2］")
+      .replace(/\[\s*(\/?\s*(?:STAGE|GATE|FILE|SEARCH|PARTS|REVIEW|MANIFEST))\b/gi, "［$1");
   }
 
   function buildUserProfilePromptBlock(profile) {
@@ -952,11 +961,16 @@ export function bootLinqStudio() {
       }
     }
 
+    const fileMapBlock =
+      (stageKey === "build" || stageKey === "debug") && generatedFiles.size > 0
+        ? `\n\n=== 現在の生成済みファイル一覧（File Map） ===\n${buildFileMapSummary(generatedFiles).slice(0, 2500)}`
+        : "";
+
     if (customerState.active) {
       if (!loadedCustomerCore || !loadedCustomerDirectives) {
         throw new Error("顧客モード用プロンプトが読み込まれていないため安全停止しました。");
       }
-      return loadedCustomerCore + userProfileBlock + approvedReqBlock + verifiedExplorationBlock + loadedCustomerDirectives;
+      return loadedCustomerCore + userProfileBlock + approvedReqBlock + verifiedExplorationBlock + fileMapBlock + loadedCustomerDirectives;
     }
 
     const stageSkill = (loadedStageSkills && loadedStageSkills[stageKey])
@@ -969,7 +983,7 @@ export function bootLinqStudio() {
       `${flowState.requirementsText || ""}\n${contextText || ""}`
     );
 
-    return loadedBrainCore + userProfileBlock + stageSkill + approvedReqBlock + verifiedExplorationBlock + lessonsBlock + loadedStudioDirectives;
+    return loadedBrainCore + userProfileBlock + stageSkill + approvedReqBlock + verifiedExplorationBlock + fileMapBlock + lessonsBlock + loadedStudioDirectives;
   }
 
   // =========================================================================
@@ -1298,6 +1312,20 @@ export function bootLinqStudio() {
           ? String(flowState.lastReviewReport || "")
           : String(flowState.lastReviewReport || "").slice(0, 4000),
         lastReviewStatus: flowState.lastReviewStatus === "running" ? "idle" : flowState.lastReviewStatus,
+        buildPlan: {
+          manifest: Array.isArray(flowState.buildPlan?.manifest) ? [...flowState.buildPlan.manifest] : [],
+          status: flowState.buildPlan?.status === "building" ? "paused" : String(flowState.buildPlan?.status || "idle"),
+          currentFile: String(flowState.buildPlan?.currentFile || ""),
+          partialFile: flowState.buildPlan?.partialFile
+            ? {
+                path: String(flowState.buildPlan.partialFile.path || ""),
+                content: String(flowState.buildPlan.partialFile.content || ""),
+                chunks: Math.max(0, Number(flowState.buildPlan.partialFile.chunks) || 0),
+              }
+            : null,
+          lastError: String(flowState.buildPlan?.lastError || "").slice(0, 500),
+          updatedAt: String(flowState.buildPlan?.updatedAt || ""),
+        },
         reqAttestation: serverGateAttestations.reqAttestation || "",
         expAttestation: serverGateAttestations.expAttestation || "",
         usage: {
@@ -1477,6 +1505,9 @@ export function bootLinqStudio() {
             : "✓ 前回の会話と作業状態（SHA-256照合済み）を復元しました（新しく始める場合は「⚙ 設定 → 会話リセット」）。") +
           (serverDowngradedNotice ? `\n${serverDowngradedNotice}` : "")
       );
+      if (arePreBuildGatesSatisfied() && hasPendingBuildWork()) {
+        renderResumeBuildButton("前回の作成が途中で一時停止しています。下のボタンから続きを再開できます。");
+      }
       return true;
     } catch (_) {
       return false;
@@ -2007,9 +2038,14 @@ export function bootLinqStudio() {
         addMsg("ai", `⚠ ${reviewDisplayLabel} 指摘あり（自動修復 ${autoFixDepth + 1}/2）\n${cleanReport}`);
 
         if (autoFixDepth < 2 && !userCancelledReview) {
+          const targetPaths = extractTargetFilesFromReview(cleanReport, generatedFiles);
+          const targetedMap = buildFileMapSummary(generatedFiles, {
+            includeFullPaths: targetPaths,
+            maxFullCharsPerFile: 14000,
+          });
           const fixPrompt =
-            `品質チェックから以下の指摘が出ました。現在の全ファイル内容を確認し、指摘箇所をすべて修正した完全なファイルを [FILE:相対パス]...[/FILE] で出力してください（1行目は [STAGE:debug]）。\n\n` +
-            `=== 指摘内容 ===\n${cleanReport}\n\n=== 現在のファイル群 ===\n${bundle}`;
+            `品質チェックから以下の指摘が出ました。まず全体構成（File Map）を確認し、**修正が必要なファイルのみ**完全な内容を [FILE:相対パス]...[/FILE] で出力してください（変更不要なファイルは出力しないでください。1行目は [STAGE:debug]）。\n\n` +
+            `=== 指摘内容 ===\n${cleanReport}\n\n=== 修正候補（優先） ===\n${targetPaths.map((p) => `- ${p}`).join("\n")}\n\n=== ファイル地図・対象ファイル全文 ===\n${targetedMap}`;
           let fixReply = "";
           if (customerState.active) {
             if (customerState.consentRequired) {
@@ -2060,7 +2096,10 @@ export function bootLinqStudio() {
             const { provider, baseUrl, model, key } = getSavedKey();
             if (key) {
               updateMachineBar();
-              fixReply = await callDirectBrowserAI(fixPrompt, provider, model, key, baseUrl, []);
+              fixReply = await callDirectBrowserAI(fixPrompt, provider, model, key, baseUrl, [], null, {
+                historyOverride: [],
+                stageOverride: "debug",
+              });
             }
           }
           if (fixReply) {
@@ -2081,6 +2120,27 @@ export function bootLinqStudio() {
               flowState.reviewedSpecHash = "";
               flowState.reviewedSpecVersion = 0;
               updateMachineBar();
+            }
+            if (parsed.unclosedFile) {
+              generatedFiles.delete(parsed.unclosedFile.path);
+              flowState.buildPlan = {
+                ...(flowState.buildPlan || createCleanBuildPlan()),
+                status: "paused",
+                currentFile: parsed.unclosedFile.path,
+                partialFile: {
+                  path: parsed.unclosedFile.path,
+                  content: parsed.unclosedFile.content,
+                  chunks: 0,
+                },
+                lastError: "自動修復の出力が途中で途切れました",
+                updatedAt: new Date().toISOString(),
+              };
+              await refreshFilesDigest();
+              saveSessionState();
+              renderResumeBuildButton(`自動修復中に ${parsed.unclosedFile.path} が途中で一時停止しました。下のボタンから続きを再開できます。`);
+              return;
+            }
+            if (parsed.files.length > 0) {
               addMsg("ai", `🔧 自動修復を適用しました（${parsed.files.map((f) => f.path).join(", ")}）。再レビューを実行します...`);
               await runIndependentReview(autoFixDepth + 1, true);
               return;
@@ -2165,14 +2225,23 @@ export function bootLinqStudio() {
       searchQuery = qm[1].trim();
       text = text.replace(qm[0], "").trim();
     }
+    const manifestParsed = parseManifestTag(text);
+    const manifest = manifestParsed.manifest;
+    text = manifestParsed.cleanedText;
+
     text = text.replace(/\[FILE:([^\]]+)\]\s*\n?([\s\S]*?)\n?\[\/FILE\]/ig, (_, rawPath, body) => {
       const p = sanitizeFilePath(rawPath);
       if (!p) return "⛔ 危険なファイルパスを遮断しました";
       files.push({ path: p, content: String(body || "").trimEnd() + "\n" });
       return `📄 生成ファイル候補: ${p}`;
     });
+
+    const unclosedParsed = extractUnclosedFileBlock(text);
+    const unclosedFile = unclosedParsed.unclosedFile;
+    text = unclosedParsed.cleanedText;
+
     const { parts, text: cleaned } = extractBalancedPartsTag(text);
-    return { stage, searchQuery, parts, gateReqOk, files, cleanText: cleaned };
+    return { stage, searchQuery, parts, gateReqOk, manifest, files, unclosedFile, cleanText: cleaned };
   }
 
   async function searchRealGitHubOSS(query, signal = null) {
@@ -2324,6 +2393,13 @@ export function bootLinqStudio() {
         b.textContent = "（旧版の仕様のため無効）";
       }
     });
+    document.querySelectorAll(".resume-build-btn").forEach((b) => {
+      if (!b.disabled) {
+        b.disabled = true;
+        b.classList.remove("ready");
+        b.textContent = "（旧版の作業のため無効）";
+      }
+    });
   }
 
   function invalidateRequirementsLock(reasonMsg = "") {
@@ -2341,6 +2417,7 @@ export function bootLinqStudio() {
     flowState.reviewedZipSha256 = "";
     flowState.reviewedSpecHash = "";
     flowState.reviewedSpecVersion = 0;
+    flowState.buildPlan = createCleanBuildPlan();
     serverGateAttestations = { reqAttestation: "", expAttestation: "" };
     disableStaleApproveButtons();
     updateMachineBar();
@@ -2619,8 +2696,444 @@ export function bootLinqStudio() {
     chatLogEl.appendChild(approveWrap);
   }
 
-  async function applyParsedAiTurn(parsed, allowAutoReview = false, existingBubble = null, expectedEpoch = sessionEpoch) {
+  const MAX_AUTO_BUILD_STEPS = 12;
+  const MAX_PARTIAL_CHUNKS_PER_FILE = 3;
+  const RESUME_INTENT_RE = /^(?:続き|つづき|再開|続きから|続きを(?:出力|作って|進めて)|再開して)[。！!？?\s]*$/i;
+
+  function hasPendingBuildWork() {
+    const plan = flowState.buildPlan;
+    if (!plan) return false;
+    if (plan.partialFile && plan.partialFile.path) return true;
+    return getRemainingManifestFiles(plan, generatedFiles).length > 0;
+  }
+
+  function buildNextManifestFilePrompt(targetFile, buildPlan, filesMap) {
+    const checklist = buildProgressChecklist(buildPlan, filesMap);
+    const fileMap = buildFileMapSummary(filesMap);
+    return (
+      `次のファイル **${targetFile}** のみを作成してください（1行目は [STAGE:build]）。\n` +
+      `- 出力形式は必ず [FILE:${targetFile}]...[/FILE] の1ファイルだけにしてください（他ファイルは出力しない）。\n` +
+      `- 既存ファイルのID・関数・参照パスと完全に整合させてください。\n` +
+      `- 対象外機能（Stripe決済・認証・外部DB・ネイティブアプリ・常時稼働サーバー等）のコードは含めないでください。\n\n` +
+      `=== 進捗チェックリスト ===\n${checklist}\n\n` +
+      `=== 生成済みファイル構成（File Map） ===\n${fileMap}`
+    );
+  }
+
+  function buildPartialContinuationPrompt(partialFile, buildPlan, filesMap) {
+    const checklist = buildProgressChecklist(buildPlan, filesMap);
+    const tailLines = String(partialFile.content || "").split(/\r?\n/).slice(-25).join("\n");
+    return (
+      `**${partialFile.path}** の出力が途中で途切れました。先頭から書き直さず、**途切れた直後の続きから最後まで**を [FILE:${partialFile.path}]...[/FILE] の中に入れて出力してください（1行目は [STAGE:build]）。\n` +
+      `- 最後の閉じタグ（[/FILE]）まで必ず出し切ってください。\n` +
+      `- 重複を避けるため、アンカー末尾の続き（必要なら直前の1〜2行だけ重ねてOK）から続けてください。\n\n` +
+      `=== 進捗チェックリスト ===\n${checklist}\n\n` +
+      `=== ${partialFile.path} の直前末尾（アンカー・先頭は省略） ===\n${tailLines}`
+    );
+  }
+
+  function renderResumeBuildButton(reasonText = "") {
+    document.querySelectorAll(".resume-build-btn").forEach((b) => {
+      if (!b.disabled) {
+        b.disabled = true;
+        b.classList.remove("ready");
+        b.textContent = "（再実行済み）";
+      }
+    });
+    if (!arePreBuildGatesSatisfied() || !hasPendingBuildWork()) return;
+    const plan = flowState.buildPlan || createCleanBuildPlan();
+    const remaining = getRemainingManifestFiles(plan, generatedFiles);
+    const label = plan.partialFile && plan.partialFile.path
+      ? `▶ 続きから再開（${plan.partialFile.path} の途中から・残り${Math.max(1, remaining.length)}ファイル）`
+      : `▶ 続きから再開（残り${remaining.length}ファイル: ${remaining[0]} から）`;
+    if (reasonText) {
+      addMsg("ai", reasonText);
+    }
+    const btnEpoch = sessionEpoch;
+    const btnPid = flowState.projectId;
+    const btnSpecHash = flowState.requirementsHash;
+    const wrap = document.createElement("div");
+    wrap.style.marginTop = "4px";
+    const btn = document.createElement("button");
+    btn.type = "button";
+    btn.className = "m-btn ready resume-build-btn";
+    btn.style.padding = "8px 14px";
+    btn.style.fontSize = "12px";
+    btn.textContent = label;
+    btn.addEventListener("click", () => {
+      if (btnEpoch !== sessionEpoch || btnPid !== flowState.projectId || btnSpecHash !== flowState.requirementsHash) {
+        btn.disabled = true;
+        btn.classList.remove("ready");
+        btn.textContent = "（旧版の作業のため無効）";
+        return;
+      }
+      void resumeBuildPlan();
+    });
+    wrap.appendChild(btn);
+    chatLogEl.appendChild(wrap);
+  }
+
+  async function sendSilentAutoBuildTurn(promptText, stageKey, statusText, myReqId, myEpoch) {
+    const isStale = () => myEpoch !== sessionEpoch || myReqId !== activeRequestId || userCancelledRequest;
+    if (isStale()) return { ok: false, aborted: true, text: "", truncated: false, error: "ABORTED" };
+
+    setStage(stageKey, statusText);
+    const ctrl = new AbortController();
+    inFlightControllers.add(ctrl);
+    try {
+      if (customerState.active) {
+        if (customerState.consentRequired) {
+          openConsentModal();
+          return { ok: false, aborted: false, text: "", truncated: false, error: "利用規約への同意が必要です。" };
+        }
+        if (customerState.quota && customerState.quota.exhausted) {
+          return { ok: false, aborted: false, text: "", truncated: false, error: "今月の利用枠に達しました。来月のリセット後、または追加クレジットの付与後に再開できます。" };
+        }
+        assertUserProfileSafeForOutbound();
+        const sysPrompt = getFullSystemPrompt(stageKey, promptText);
+        assertOutboundPromptSafe(`${sysPrompt}\n${promptText}`);
+        const res = await fetch("/api/chat", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          signal: ctrl.signal,
+          body: JSON.stringify({
+            sessionId: flowState.projectId,
+            text: promptText,
+            history: [],
+            stage: stageKey,
+            mode: customerState.mode,
+            systemPrompt: sysPrompt,
+          }),
+        });
+        const data = await res.json().catch(() => ({}));
+        if (isStale()) return { ok: false, aborted: true, text: "", truncated: false, error: "ABORTED" };
+        if (data && data.quota) renderCreditMeter(data.quota);
+        if (res.status === 403 && data.error === "CONSENT_REQUIRED") {
+          customerState.consentRequired = true;
+          if (data.termsVersion) customerState.termsVersion = String(data.termsVersion);
+          if (data.termsSha256) customerState.termsSha256 = String(data.termsSha256);
+          if (data.termsText) customerState.termsText = String(data.termsText);
+          openConsentModal();
+          return { ok: false, aborted: false, text: "", truncated: false, error: "利用規約への同意が必要です。" };
+        }
+        if (!res.ok) {
+          return {
+            ok: false,
+            aborted: false,
+            text: "",
+            truncated: false,
+            error: formatCustomerApiError(res.status, data, "一時的な通信エラーが発生しました。"),
+          };
+        }
+        return {
+          ok: true,
+          aborted: false,
+          text: String(data.text || ""),
+          truncated: Boolean(data.truncated),
+          error: "",
+        };
+      }
+
+      if (liveBackendAvailable) {
+        assertOutboundPromptSafe(promptText);
+        await syncServerProjectGate("sync");
+        if (isStale()) return { ok: false, aborted: true, text: "", truncated: false, error: "ABORTED" };
+        const res = await fetch("/api/chat", {
+          method: "POST",
+          headers: getAuthHeaders(),
+          signal: ctrl.signal,
+          body: JSON.stringify({
+            message: promptText,
+            history: [],
+            project_id: flowState.projectId,
+            stage: stageKey,
+            requirements_locked: isRequirementsGateValid(),
+            exploration_verified: isCurrentExplorationValid(),
+            allow_write: arePreBuildGatesSatisfied(),
+          }),
+        });
+        const data = await res.json().catch(() => ({}));
+        if (isStale()) return { ok: false, aborted: true, text: "", truncated: false, error: "ABORTED" };
+        if (!res.ok) return { ok: false, aborted: false, text: "", truncated: false, error: data.reply || data.error || `HTTP ${res.status}` };
+        if (data.cancelled) return { ok: false, aborted: true, text: "", truncated: false, error: "ABORTED" };
+        return { ok: true, aborted: false, text: String(data.reply || ""), truncated: Boolean(data.truncated), error: "" };
+      }
+
+      const { provider, baseUrl, model, key } = getSavedKey();
+      if (!key) {
+        return { ok: false, aborted: false, text: "", truncated: false, error: "AI接続設定が未完了です。" };
+      }
+      const reply = await callDirectBrowserAI(promptText, provider, model, key, baseUrl, [], null, {
+        historyOverride: [],
+        stageOverride: stageKey,
+      });
+      if (isStale()) return { ok: false, aborted: true, text: "", truncated: false, error: "ABORTED" };
+      return { ok: true, aborted: false, text: String(reply || ""), truncated: false, error: "" };
+    } catch (err) {
+      if (isStale() || (err && err.name === "AbortError")) {
+        return { ok: false, aborted: true, text: "", truncated: false, error: "ABORTED" };
+      }
+      return { ok: false, aborted: false, text: "", truncated: false, error: (err && err.message) || "通信エラー" };
+    } finally {
+      inFlightControllers.delete(ctrl);
+    }
+  }
+
+  async function runBuildContinuationLoop(myReqId, myEpoch, allowAutoReview = true) {
+    if (!arePreBuildGatesSatisfied()) return;
+    if (!flowState.buildPlan) flowState.buildPlan = createCleanBuildPlan();
+    const isStale = () => myEpoch !== sessionEpoch || myReqId !== activeRequestId || userCancelledRequest;
+
+    const pauseWithResume = (reasonText, errMsg = "") => {
+      flowState.buildPlan.status = "paused";
+      flowState.buildPlan.lastError = String(errMsg || reasonText || "").slice(0, 500);
+      flowState.buildPlan.updatedAt = new Date().toISOString();
+      updateMachineBar();
+      saveSessionState();
+      renderResumeBuildButton(reasonText);
+    };
+
+    let progressBubble = null;
+    const ensureBubble = (text) => {
+      if (!progressBubble) {
+        progressBubble = addMsg("ai", text);
+      } else {
+        progressBubble.textContent = text;
+        chatLogEl.scrollTop = chatLogEl.scrollHeight;
+      }
+    };
+
+    let stallRetries = 0;
+    for (let step = 0; step < MAX_AUTO_BUILD_STEPS; step += 1) {
+      if (isStale()) {
+        if (myEpoch === sessionEpoch) {
+          pauseWithResume("⏹ 作成を一時停止しました。完成済みファイルは保存されています。下のボタンから続きを再開できます。", "手動停止");
+        }
+        return;
+      }
+
+      const plan = flowState.buildPlan;
+      const remaining = getRemainingManifestFiles(plan, generatedFiles);
+      const totalPlanned = Math.max(plan.manifest.length, generatedFiles.size + remaining.length);
+
+      // Priority 1: Continue truncated partial file
+      if (plan.partialFile && plan.partialFile.path) {
+        const pf = plan.partialFile;
+        if ((pf.chunks || 0) >= MAX_PARTIAL_CHUNKS_PER_FILE) {
+          pauseWithResume(
+            `⚠ ${pf.path} が長いため自動継続の上限（${MAX_PARTIAL_CHUNKS_PER_FILE}回）で一時停止しました。途中まで保存済みです。下のボタンからさらに続きを再開できます。`,
+            "チャンク上限"
+          );
+          return;
+        }
+        plan.status = "building";
+        plan.currentFile = pf.path;
+        plan.updatedAt = new Date().toISOString();
+        saveSessionState();
+
+        const statusTxt = `⏳ 続きを自動生成中: ${pf.path}（継続 ${(pf.chunks || 0) + 1}/${MAX_PARTIAL_CHUNKS_PER_FILE}）…`;
+        ensureBubble(statusTxt);
+        const promptTxt = buildPartialContinuationPrompt(pf, plan, generatedFiles);
+        const res = await sendSilentAutoBuildTurn(promptTxt, "build", statusTxt, myReqId, myEpoch);
+        if (isStale() || res.aborted) {
+          if (myEpoch === sessionEpoch) {
+            pauseWithResume("⏹ 作成を一時停止しました。途中経過は保存済みです。下のボタンから続きを再開できます。", "手動停止");
+          }
+          return;
+        }
+        if (!res.ok) {
+          pauseWithResume(
+            `⚠ ${pf.path} の続き取得中にエラーが発生したため一時停止しました（${res.error}）。完成済みファイルと途中経過は保存済みです。下のボタンから再開できます。`,
+            res.error
+          );
+          return;
+        }
+
+        const pCont = parseAiDirectives(res.text);
+        const closedMatch = pCont.files.find((f) => f.path === pf.path) || (pCont.files.length === 1 && !pCont.unclosedFile ? pCont.files[0] : null);
+        if (closedMatch && !res.truncated) {
+          const stitched = mergePartialFileChunk(pf.content, closedMatch.content);
+          generatedFiles.set(pf.path, stitched.trimEnd() + "\n");
+          plan.partialFile = null;
+          plan.currentFile = "";
+          plan.lastError = "";
+          stallRetries = 0;
+          await refreshFilesDigest();
+          if (myEpoch !== sessionEpoch) return;
+          flowState.reviewPassed = false;
+          flowState.reviewedDigest = "";
+          flowState.reviewedZipSha256 = "";
+          flowState.reviewedSpecHash = "";
+          flowState.reviewedSpecVersion = 0;
+          flowState.lastReviewStatus = "idle";
+          saveSessionState();
+          ensureBubble(`✓ ${pf.path} の結合・保存が完了しました（計${generatedFiles.size}/${totalPlanned}ファイル）`);
+          continue;
+        }
+
+        const rawContinuationBody = pCont.unclosedFile
+          ? pCont.unclosedFile.content
+          : closedMatch
+            ? closedMatch.content
+            : res.text;
+        const trimmedCont = String(rawContinuationBody || "").trim();
+        if (!trimmedCont) {
+          if (stallRetries < 1) {
+            stallRetries += 1;
+            continue;
+          }
+          pauseWithResume(
+            `⚠ ${pf.path} の続きが取得できなかったため一時停止しました。途中経過は保存済みです。下のボタンから再開できます。`,
+            "空応答"
+          );
+          return;
+        }
+        pf.content = mergePartialFileChunk(pf.content, rawContinuationBody);
+        pf.chunks = (pf.chunks || 0) + 1;
+        plan.updatedAt = new Date().toISOString();
+        stallRetries = 0;
+        saveSessionState();
+        ensureBubble(`⏳ ${pf.path} の途中までを結合・保存しました（残りも自動継続します）…`);
+        continue;
+      }
+
+      // Priority 2: Generate next missing file from manifest
+      if (remaining.length === 0) {
+        plan.status = "done";
+        plan.currentFile = "";
+        plan.lastError = "";
+        plan.updatedAt = new Date().toISOString();
+        saveSessionState();
+        updateMachineBar();
+        if (generatedFiles.size > 0) {
+          ensureBubble(`🛠 全${generatedFiles.size}ファイルの生成が完了しました。品質・安全性チェックを開始します…`);
+          if (allowAutoReview) {
+            await runIndependentReview(0);
+          }
+        }
+        return;
+      }
+
+      const nextPath = remaining[0];
+      const stepNum = generatedFiles.size + 1;
+      plan.status = "building";
+      plan.currentFile = nextPath;
+      plan.updatedAt = new Date().toISOString();
+      saveSessionState();
+
+      const statusTxt = `⏳ ファイル生成中（${stepNum}/${totalPlanned}）: ${nextPath} …`;
+      ensureBubble(statusTxt);
+      const promptTxt = buildNextManifestFilePrompt(nextPath, plan, generatedFiles);
+      const res = await sendSilentAutoBuildTurn(promptTxt, "build", statusTxt, myReqId, myEpoch);
+      if (isStale() || res.aborted) {
+        if (myEpoch === sessionEpoch) {
+          pauseWithResume(`⏹ ${nextPath} の生成を一時停止しました（完成済み ${generatedFiles.size} 件は保存済み）。下のボタンから再開できます。`, "手動停止");
+        }
+        return;
+      }
+      if (!res.ok) {
+        pauseWithResume(
+          `⚠ ${nextPath} の生成中に一時エラーが発生しました（${res.error}）。完成済み ${generatedFiles.size} 件は安全に保存されています。下のボタンから続きを再開できます。`,
+          res.error
+        );
+        return;
+      }
+
+      const parsedNext = parseAiDirectives(res.text);
+      if (parsedNext.files.length > 0) {
+        parsedNext.files.forEach((f) => generatedFiles.set(f.path, f.content));
+        await refreshFilesDigest();
+        if (myEpoch !== sessionEpoch) return;
+        flowState.reviewPassed = false;
+        flowState.reviewedDigest = "";
+        flowState.reviewedZipSha256 = "";
+        flowState.reviewedSpecHash = "";
+        flowState.reviewedSpecVersion = 0;
+        flowState.lastReviewStatus = "idle";
+      }
+      if (parsedNext.unclosedFile) {
+        plan.partialFile = {
+          path: parsedNext.unclosedFile.path,
+          content: parsedNext.unclosedFile.content,
+          chunks: 1,
+        };
+        plan.currentFile = parsedNext.unclosedFile.path;
+        plan.updatedAt = new Date().toISOString();
+        stallRetries = 0;
+        saveSessionState();
+        ensureBubble(`⏳ ${parsedNext.unclosedFile.path} が途中で区切られたため保存し、続きを自動取得します…`);
+        continue;
+      }
+      if (parsedNext.files.length === 0) {
+        if (stallRetries < 1) {
+          stallRetries += 1;
+          continue;
+        }
+        pauseWithResume(
+          `⚠ ${nextPath} のファイル出力を確認できなかったため一時停止しました。完成済み ${generatedFiles.size} 件は保存済みです。下のボタンから再開できます。`,
+          "ファイル出力なし"
+        );
+        return;
+      }
+      stallRetries = 0;
+      plan.currentFile = "";
+      plan.lastError = "";
+      plan.updatedAt = new Date().toISOString();
+      saveSessionState();
+      ensureBubble(`✓ ${parsedNext.files.map((f) => f.path).join(", ")} を保存しました（${generatedFiles.size}/${totalPlanned}ファイル）`);
+    }
+
+    if (hasPendingBuildWork()) {
+      pauseWithResume(
+        `⚠ 連続生成の安全上限（${MAX_AUTO_BUILD_STEPS}ステップ）に達したため一時停止しました。完成済みファイルは保存済みです。下のボタンから続きを再開できます。`,
+        "ステップ上限"
+      );
+    }
+  }
+
+  async function resumeBuildPlan() {
+    if (isRestoringSession || isSending || flowState.reviewRunning) return;
+    if (!arePreBuildGatesSatisfied() || !hasPendingBuildWork()) return;
+    if (customerState.active && customerState.consentRequired) {
+      openConsentModal();
+      return;
+    }
+    if (customerState.active && customerState.quota && customerState.quota.exhausted) {
+      addMsg("ai", "今月の利用枠に達しました。来月のリセット後、または追加クレジットの付与後に再開できます。");
+      return;
+    }
+    if (flowState.buildPlan && flowState.buildPlan.partialFile) {
+      flowState.buildPlan.partialFile.chunks = 0;
+    }
+    document.querySelectorAll(".resume-build-btn").forEach((b) => {
+      if (!b.disabled) {
+        b.disabled = true;
+        b.classList.remove("ready");
+        b.textContent = "（再開中…）";
+      }
+    });
+    const submitEpoch = sessionEpoch;
+    const myReqId = ++activeRequestId;
+    userCancelledRequest = false;
+    isSending = true;
+    updateSendButtonState();
+    updateMachineBar();
+    try {
+      await runBuildContinuationLoop(myReqId, submitEpoch, true);
+    } finally {
+      if (submitEpoch === sessionEpoch && myReqId === activeRequestId) {
+        isSending = false;
+        updateSendButtonState();
+        updateMachineBar();
+        saveSessionState();
+      }
+    }
+  }
+
+  async function applyParsedAiTurn(parsed, allowAutoReview = false, existingBubble = null, expectedEpoch = sessionEpoch, opts = {}) {
     if (expectedEpoch !== sessionEpoch) return;
+    const truncated = Boolean(opts && opts.truncated);
+    const myReqId = opts && opts.myReqId !== undefined ? opts.myReqId : activeRequestId;
 
     const preTurnGatesSatisfied = arePreBuildGatesSatisfied();
 
@@ -2645,8 +3158,16 @@ export function bootLinqStudio() {
 
     let acceptedFiles = [];
     let fileGateBlockedReason = "";
+    if (!flowState.buildPlan) flowState.buildPlan = createCleanBuildPlan();
+    const gatesNowOk = preTurnGatesSatisfied && arePreBuildGatesSatisfied();
+
+    if (parsed.manifest && parsed.manifest.length > 0 && gatesNowOk) {
+      flowState.buildPlan.manifest = [...parsed.manifest];
+      flowState.buildPlan.updatedAt = new Date().toISOString();
+    }
+
     if (parsed.files && parsed.files.length > 0) {
-      if (!preTurnGatesSatisfied || !arePreBuildGatesSatisfied()) {
+      if (!gatesNowOk) {
         fileGateBlockedReason = !isRequirementsGateValid()
           ? "最新仕様の利用者本人承認が未完了のため、出力された [FILE:...] を受け入れず遮断しました。"
           : "事前に実在OSS・外部装備の探索証跡（GitHub実検索または標準機能のみ確認）が完了していないため、同一ターン内の [FILE:...] を遮断しました。";
@@ -2661,6 +3182,25 @@ export function bootLinqStudio() {
         flowState.reviewedSpecHash = "";
         flowState.reviewedSpecVersion = 0;
         flowState.lastReviewStatus = "idle";
+      }
+    }
+
+    if (parsed.unclosedFile) {
+      if (!gatesNowOk) {
+        if (!fileGateBlockedReason) {
+          fileGateBlockedReason = !isRequirementsGateValid()
+            ? "最新仕様の利用者本人承認が未完了のため、途中出力された [FILE:...] を受け入れず遮断しました。"
+            : "事前に実在OSS・外部装備の探索証跡が完了していないため、途中出力された [FILE:...] を遮断しました。";
+        }
+      } else {
+        flowState.buildPlan.partialFile = {
+          path: parsed.unclosedFile.path,
+          content: parsed.unclosedFile.content,
+          chunks: 1,
+        };
+        flowState.buildPlan.status = "paused";
+        flowState.buildPlan.currentFile = parsed.unclosedFile.path;
+        flowState.buildPlan.updatedAt = new Date().toISOString();
       }
     }
 
@@ -2722,6 +3262,29 @@ export function bootLinqStudio() {
     } else if (blockedReason) {
       addMsg("ai", `🔒 機械出口ゲート: ${blockedReason}`);
     }
+
+    const pendingBuild = gatesNowOk && hasPendingBuildWork();
+    if (pendingBuild) {
+      saveSessionState();
+      if (allowAutoReview && (acceptedFiles.length > 0 || parsed.unclosedFile || allowedStage === "build")) {
+        await runBuildContinuationLoop(myReqId, expectedEpoch, true);
+        return;
+      }
+      if (parsed.manifest && parsed.manifest.length > 0 && allowedStage === "plan") {
+        flowState.buildPlan.status = "paused";
+        saveSessionState();
+        renderResumeBuildButton(`📋 生成予定ファイル（${parsed.manifest.length}件）を計画しました。準備ができたら下のボタンから1ファイルずつ作成を開始できます。`);
+      }
+      return;
+    }
+
+    if (truncated && !parsed.unclosedFile) {
+      addMsg(
+        "ai",
+        "⚠ 出力が文字数上限に達したため途中で途切れました。「続きを出力して」と送ってください（大きなツールは複数ファイルに分けて1つずつ生成します）。"
+      );
+    }
+
     if (allowAutoReview && acceptedFiles.length > 0 && (allowedStage === "build" || allowedStage === "review" || allowedStage === "debug")) {
       await runIndependentReview(0);
     }
@@ -2790,7 +3353,8 @@ export function bootLinqStudio() {
 
     let items = [];
     for (const t of chatHistory) {
-      const text = String((t && t.text) || "").trim().slice(0, MAX_SINGLE_MSG_CHARS).trim();
+      const sanitized = sanitizeChatHistoryText((t && t.text) || "");
+      const text = sanitized.slice(0, MAX_SINGLE_MSG_CHARS).trim();
       if (!text) continue;
       items.push({
         role: t && t.role === "user" ? "user" : "assistant",
@@ -2820,12 +3384,13 @@ export function bootLinqStudio() {
       .replace(/\[STAGE:[a-z]+\]/ig, "")
       .replace(/\[GATE:[a-z_]+\]/ig, "")
       .replace(/\[SEARCH:[^\]]*\]/ig, "")
+      .replace(/\[MANIFEST:\s*\[[\s\S]*?\]\s*\]/ig, "")
       .replace(/\[PARTS:[\s\S]*$/i, "")
       .replace(/\[FILE:([^\]]+)\][\s\S]*$/i, "📄 ファイルを生成中: $1 ...")
       .trim();
   }
 
-  async function callDirectBrowserAI(text, provider, model, apiKey, baseUrl, attachments = [], onStream = null) {
+  async function callDirectBrowserAI(text, provider, model, apiKey, baseUrl, attachments = [], onStream = null, opts = {}) {
     await brainReady;
     const defaults = (sharedModels && sharedModels.defaults) || {};
     const prefixes = (sharedModels && sharedModels.keyPrefixes) || EMPTY_MODELS_CONFIG.keyPrefixes;
@@ -2843,8 +3408,9 @@ export function bootLinqStudio() {
     assertOutboundPromptSafe(combinedText);
     assertUserProfileSafeForOutbound();
 
-    const sysPrompt = getFullSystemPrompt(currentStage, combinedText);
-    const recent = getCompactHistory();
+    const effectiveStage = (opts && opts.stageOverride) ? String(opts.stageOverride) : currentStage;
+    const sysPrompt = getFullSystemPrompt(effectiveStage, combinedText);
+    const recent = (opts && Array.isArray(opts.historyOverride)) ? opts.historyOverride : getCompactHistory();
     // 第8回監査 B-5: inspect the FINAL assembled outbound payload (system prompt + recent history + this turn)
     assertOutboundPromptSafe([String(sysPrompt || ""), ...recent.map((t) => String(t.text || "")), combinedText].join("\n"));
     const binaryCount = attachments.filter((f) => f.kind === "binary").length;
@@ -3163,6 +3729,21 @@ export function bootLinqStudio() {
     }
     if (isStaleReq()) return;
 
+    // ADR-0012: Resume pending build directly on short resume commands without resetting gates
+    if (
+      !skipSpecInvalidation &&
+      attachments.length === 0 &&
+      arePreBuildGatesSatisfied() &&
+      hasPendingBuildWork() &&
+      RESUME_INTENT_RE.test(String(text || "").trim())
+    ) {
+      if (flowState.buildPlan && flowState.buildPlan.partialFile) {
+        flowState.buildPlan.partialFile.chunks = 0;
+      }
+      await runBuildContinuationLoop(myReqId, myEpoch, true);
+      return;
+    }
+
     // C-3 / P0: Compare user message against locked approvedSlots; invalidate old approval on any spec change
     if (!skipSpecInvalidation) {
       if (flowState.requirementsLocked) {
@@ -3261,14 +3842,11 @@ export function bootLinqStudio() {
         }
         const parsed = parseAiDirectives(data.text || "（応答を取得できませんでした）");
         chatHistory.push({ role: "user", text: historyText });
-        chatHistory.push({ role: "ai", text: parsed.cleanText });
-        await applyParsedAiTurn(parsed, true, liveBubble, myEpoch);
-        if (data && data.truncated) {
-          addMsg(
-            "ai",
-            "⚠ 出力が文字数上限に達したため途中で途切れました。「続きを出力して」または「1ファイル（index.html）にまとめて出力して」と送ってください。"
-          );
-        }
+        chatHistory.push({ role: "ai", text: sanitizeChatHistoryText(parsed.cleanText) });
+        await applyParsedAiTurn(parsed, true, liveBubble, myEpoch, {
+          truncated: Boolean(data && data.truncated),
+          myReqId,
+        });
         return;
       } catch (err) {
         if (isStaleReq()) return;
@@ -3314,8 +3892,11 @@ export function bootLinqStudio() {
         }
         const parsed = parseAiDirectives(data.reply || data.error || "（応答を取得できませんでした）");
         chatHistory.push({ role: "user", text: historyText });
-        chatHistory.push({ role: "ai", text: parsed.cleanText });
-        await applyParsedAiTurn(parsed, Boolean(getSavedKey().key), liveBubble, myEpoch);
+        chatHistory.push({ role: "ai", text: sanitizeChatHistoryText(parsed.cleanText) });
+        await applyParsedAiTurn(parsed, Boolean(getSavedKey().key), liveBubble, myEpoch, {
+          truncated: Boolean(data && data.truncated),
+          myReqId,
+        });
         return;
       } catch (err) {
         if (isStaleReq()) return;
@@ -3350,8 +3931,8 @@ export function bootLinqStudio() {
           if (isStaleReq()) return;
           const parsed = parseAiDirectives(rawReply);
           chatHistory.push({ role: "user", text: historyText });
-          chatHistory.push({ role: "ai", text: parsed.cleanText });
-          await applyParsedAiTurn(parsed, true, liveBubble, myEpoch);
+          chatHistory.push({ role: "ai", text: sanitizeChatHistoryText(parsed.cleanText) });
+          await applyParsedAiTurn(parsed, true, liveBubble, myEpoch, { myReqId });
           return;
         } catch (err) {
           if (isStaleReq()) return;
@@ -4343,6 +4924,14 @@ export function bootLinqStudio() {
       pendingAttachmentsCount: pendingFiles.length,
       hasDriveToken: Boolean(driveAccessToken),
       chatTurnsCount: chatHistory.length,
+      buildPlan: {
+        manifest: Array.isArray(flowState.buildPlan?.manifest) ? [...flowState.buildPlan.manifest] : [],
+        status: String(flowState.buildPlan?.status || "idle"),
+        currentFile: String(flowState.buildPlan?.currentFile || ""),
+        hasPartialFile: Boolean(flowState.buildPlan?.partialFile && flowState.buildPlan.partialFile.path),
+        partialFilePath: flowState.buildPlan?.partialFile ? String(flowState.buildPlan.partialFile.path || "") : "",
+        remainingFiles: getRemainingManifestFiles(flowState.buildPlan, generatedFiles),
+      },
     }),
     getSystemPromptPreviewForTest: (stageKey = currentStage) => getFullSystemPrompt(stageKey, ""),
     getCameraState: () => scene3d.getCameraState(),
@@ -4350,10 +4939,10 @@ export function bootLinqStudio() {
     resetUserCamera: () => scene3d.resetUserCamera(),
     exportBackupSnapshot: () => buildSessionSnapshot({ fullExport: true }),
     importBackupJson: (jsonText) => importSessionBackupJson(jsonText),
-    applySimulatedAiTurnForTest: async (rawDirectiveReply) => {
+    applySimulatedAiTurnForTest: async (rawDirectiveReply, opts = {}) => {
       const parsed = parseAiDirectives(rawDirectiveReply);
-      chatHistory.push({ role: "ai", text: parsed.cleanText });
-      await applyParsedAiTurn(parsed, false, null, sessionEpoch);
+      chatHistory.push({ role: "ai", text: sanitizeChatHistoryText(parsed.cleanText) });
+      await applyParsedAiTurn(parsed, false, null, sessionEpoch, opts);
     },
     seedDirtyStateForIsolationTest: ({ pid, fileEntry, pendingAttachment, fakeDriveToken, reviewRunningFlag }) => {
       if (pid) flowState.projectId = pid;

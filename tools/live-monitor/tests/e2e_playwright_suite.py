@@ -1074,6 +1074,248 @@ def main() -> int:
             )
             print("PASS [E2E-8]: admin.html Bearer auth, XSS immunity, L-2 403/pager/meta/link guards, and M-4 390px header non-overlap")
 
+            # 9. ADR-0012 E2E: Modular [MANIFEST] 1-file-per-turn + mid-file auto-continuation + 502 pause + reload + one-click resume -> review -> ZIP unlock
+            r9_ctx = browser.new_context(viewport={"width": 1280, "height": 860})
+            r9_page = r9_ctx.new_page()
+            r9_page.on(
+                "console",
+                lambda msg: console_errors.append(f"adr0012 {msg.type}: {msg.text}")
+                if msg.type == "error" and "status of 502" not in msg.text
+                else None,
+            )
+            r9_page.on("pageerror", lambda err: page_errors.append(f"adr0012: {err}"))
+
+            r9_chat_posts: list[dict] = []
+            r9_review_posts: list[dict] = []
+            r9_state = {"data_js_failed_once": False}
+
+            def handle_r9_api(route):
+                url = route.request.url
+                method = route.request.method
+                if url.endswith("/api/me") and method == "GET":
+                    route.fulfill(
+                        status=200,
+                        content_type="application/json",
+                        body=json.dumps(
+                            {
+                                "authenticated": True,
+                                "email": "resume@example.com",
+                                "customerMode": True,
+                                "termsVersion": "2026-12-16.v2",
+                                "termsSha256": "0" * 64,
+                                "termsText": "テスト規約",
+                                "consentRequired": False,
+                                "quota": {
+                                    "month": "2026-12",
+                                    "totalCredits": 5000,
+                                    "usedCredits": 0,
+                                    "remainingCredits": 5000,
+                                    "usedPercent": 0,
+                                    "remainingPercent": 100,
+                                    "exhausted": False,
+                                },
+                                "modes": ["normal", "high", "ultra"],
+                                "profile": {},
+                            }
+                        ),
+                    )
+                    return
+                if url.endswith("/api/chat") and method == "POST":
+                    body = json.loads(route.request.post_data or "{}")
+                    r9_chat_posts.append(body)
+                    user_txt = body.get("text") or ""
+                    # Step A: exploration auto-advance
+                    if "探索を進めてください" in user_txt:
+                        route.fulfill(
+                            status=200,
+                            content_type="application/json",
+                            body=json.dumps(
+                                {
+                                    "text": "[STAGE:explore]\n標準HTML/CSS/JSのみで対応可能です。",
+                                    "truncated": False,
+                                    "blockedOutOfScope": [],
+                                }
+                            ),
+                        )
+                        return
+                    # Step B: plan/build auto-advance declares MANIFEST + README.md + truncated unclosed index.html
+                    if "計画と構築を進めてください" in user_txt:
+                        route.fulfill(
+                            status=200,
+                            content_type="application/json",
+                            body=json.dumps(
+                                {
+                                    "text": (
+                                        "[STAGE:build]\n"
+                                        '[MANIFEST:["README.md","index.html","data.js"]]\n'
+                                        "分割構成で作成を開始します。\n"
+                                        "[FILE:README.md]\n# DevMap Demo\n使い方\n[/FILE]\n"
+                                        "[FILE:index.html]\n<!DOCTYPE html>\n<html lang=\"ja\">\n<head><title>DevMap</title></head>\n<body>\n<div id=\"app\">PARTIAL_HTML_SECRET_MARKER"
+                                    ),
+                                    "truncated": True,
+                                    "blockedOutOfScope": [],
+                                }
+                            ),
+                        )
+                        return
+                    # Step C: auto-continuation for truncated index.html
+                    if "途切れました" in user_txt and "index.html" in user_txt:
+                        route.fulfill(
+                            status=200,
+                            content_type="application/json",
+                            body=json.dumps(
+                                {
+                                    "text": (
+                                        "[STAGE:build]\n"
+                                        "[FILE:index.html]\n"
+                                        "PARTIAL_HTML_SECRET_MARKER</div>\n<script src=\"data.js\"></script>\n</body>\n</html>\n[/FILE]"
+                                    ),
+                                    "truncated": False,
+                                    "blockedOutOfScope": [],
+                                }
+                            ),
+                        )
+                        return
+                    # Step D: next file data.js (502 once, then succeeds on resume)
+                    if "data.js" in user_txt and "のみを作成" in user_txt:
+                        if not r9_state["data_js_failed_once"]:
+                            r9_state["data_js_failed_once"] = True
+                            route.fulfill(
+                                status=502,
+                                content_type="application/json",
+                                body=json.dumps({"error": "AI_UPSTREAM_FAILED", "message": "一時的な通信エラーです"}),
+                            )
+                            return
+                        route.fulfill(
+                            status=200,
+                            content_type="application/json",
+                            body=json.dumps(
+                                {
+                                    "text": "[STAGE:build]\n[FILE:data.js]\nconst DEV_DATA = [{ id: 1, title: 'ok' }];\n[/FILE]",
+                                    "truncated": False,
+                                    "blockedOutOfScope": [],
+                                }
+                            ),
+                        )
+                        return
+                    route.fulfill(
+                        status=200,
+                        content_type="application/json",
+                        body=json.dumps({"text": "[STAGE:build]\nOK", "truncated": False, "blockedOutOfScope": []}),
+                    )
+                    return
+                if url.endswith("/api/review") and method == "POST":
+                    body = json.loads(route.request.post_data or "{}")
+                    r9_review_posts.append(body)
+                    route.fulfill(
+                        status=200,
+                        content_type="application/json",
+                        body=json.dumps(
+                            {
+                                "text": (
+                                    "[REVIEW:PASS]\n"
+                                    "- 機密・個人情報保護: 違反0件（全3ファイルに秘密情報・個人情報の直書きなし）\n"
+                                    "- 非破壊・権限安全: 違反0件（静的表示のみで破壊操作や外部送信なし）\n"
+                                    "- ライセンス・版数固定: 違反0件（標準HTML/JSのみで外部ライブラリ同梱なし）\n"
+                                    "- 構文・実行整合性: 違反0件（README.md / index.html / data.js の構文と参照一致）"
+                                )
+                            }
+                        ),
+                    )
+                    return
+                route.continue_()
+
+            r9_page.route("**/api/*", handle_r9_api)
+            r9_page.goto(f"{base_url}?mode=customer", wait_until="load")
+            r9_page.evaluate("() => window.__LINQ_STUDIO__.getReadyPromise()")
+
+            # Seed approved requirements via UI button + standard-only attestation to kick off auto-build loop
+            r9_req_body = (
+                "使う人・人数・決裁者: 自分ひとり（代表が決裁）\n"
+                "端末・OS: Windows PC\n"
+                "既存ツールと乗り換え・連携可否: Google スプレッドシート（そのまま連携）\n"
+                "AI利用の有無: ブラウザの ChatGPT のみ\n"
+                "導入・権限の制約: ソフト追加不可・ブラウザのみで完結\n"
+                "データ・機密と実物見本の有無: 個人情報なし・ダミーCSVサンプルあり\n"
+                "頻度・処理量と正確さ基準: 毎週5件・計算誤り0件\n"
+                "費用の条件: 無料0円（追加費用なし）\n"
+                "希望時期・進め方: まずMVPで今週中にテスト\n"
+                "安全・禁止事項: 元ファイルの直接上書きや勝手な外部送信・削除は禁止し読み取り専用"
+            )
+            r9_page.evaluate(
+                "(txt) => window.__LINQ_STUDIO__.applySimulatedAiTurnForTest(txt)",
+                f"[STAGE:requirements][GATE:requirements_ok]\n{r9_req_body}",
+            )
+            r9_page.click(".req-approve-btn")
+            for _ in range(50):
+                if len(r9_chat_posts) >= 1 and r9_page.locator(".std-only-btn").count() >= 1:
+                    break
+                r9_page.wait_for_timeout(100)
+            r9_page.wait_for_function("() => !window.__LINQ_STUDIO__.getDiagnosticState().isSending", timeout=5000)
+
+            r9_page.click(".std-only-btn")
+            # Wait for: plan/build -> auto-continue index.html -> data.js 502 pause
+            for _ in range(80):
+                st = r9_page.evaluate("() => window.__LINQ_STUDIO__.getDiagnosticState()")
+                if (
+                    st["filesCount"] == 2
+                    and st["buildPlan"]["status"] == "paused"
+                    and st["buildPlan"]["remainingFiles"] == ["data.js"]
+                    and not st["isSending"]
+                ):
+                    break
+                r9_page.wait_for_timeout(100)
+
+            paused_diag = r9_page.evaluate("() => window.__LINQ_STUDIO__.getDiagnosticState()")
+            assert paused_diag["fileNames"] == ["README.md", "index.html"], f"Expected 2 saved files, got {paused_diag}"
+            assert paused_diag["buildPlan"]["status"] == "paused", f"Expected paused status, got {paused_diag['buildPlan']}"
+            assert paused_diag["buildPlan"]["remainingFiles"] == ["data.js"]
+            assert paused_diag["buildPlan"]["hasPartialFile"] is False
+            assert len(r9_review_posts) == 0, "Review MUST be deferred until all manifest files are complete"
+
+            # Verify raw partial HTML was NOT dumped raw into chatLog
+            r9_log_txt = r9_page.locator("#chatLog").inner_text()
+            assert "PARTIAL_HTML_SECRET_MARKER" not in r9_log_txt, "Raw truncated HTML leaked into chat bubble!"
+
+            # Verify auto-continuation turns sent history: [] (O(1) non-snowballing)
+            cont_posts = [p for p in r9_chat_posts if "途切れました" in (p.get("text") or "")]
+            assert len(cont_posts) == 1, f"Expected 1 continuation post, got {len(cont_posts)}"
+            assert cont_posts[0].get("history") == [], f"Continuation must send empty history [], got {cont_posts[0].get('history')}"
+
+            # Reload page and verify checkpoint restoration + .resume-build-btn visibility
+            r9_page.reload(wait_until="load")
+            r9_page.evaluate("() => window.__LINQ_STUDIO__.getReadyPromise()")
+            r9_page.wait_for_function(
+                "() => !window.__LINQ_STUDIO__.getDiagnosticState().isRestoringSession && document.querySelectorAll('.resume-build-btn:not(:disabled)').length >= 1",
+                timeout=6000,
+            )
+            reloaded_diag = r9_page.evaluate("() => window.__LINQ_STUDIO__.getDiagnosticState()")
+            assert reloaded_diag["fileNames"] == ["README.md", "index.html"]
+            assert reloaded_diag["buildPlan"]["status"] == "paused"
+            assert reloaded_diag["buildPlan"]["remainingFiles"] == ["data.js"]
+
+            # Click one-click resume button -> should generate ONLY data.js -> trigger review -> unlock ZIP
+            posts_before_resume = len(r9_chat_posts)
+            r9_page.click(".resume-build-btn:not(:disabled)")
+            for _ in range(80):
+                st = r9_page.evaluate("() => window.__LINQ_STUDIO__.getDiagnosticState()")
+                if st["filesCount"] == 3 and st["reviewPassed"] is True and not st["isSending"] and not st["reviewRunning"]:
+                    break
+                r9_page.wait_for_timeout(100)
+
+            done_diag = r9_page.evaluate("() => window.__LINQ_STUDIO__.getDiagnosticState()")
+            assert done_diag["fileNames"] == ["README.md", "data.js", "index.html"], f"Expected all 3 files, got {done_diag}"
+            assert done_diag["buildPlan"]["status"] == "done"
+            assert done_diag["buildPlan"]["remainingFiles"] == []
+            assert done_diag["reviewPassed"] is True
+            assert len(r9_chat_posts) == posts_before_resume + 1, (
+                f"Resume must generate ONLY remaining data.js (before={posts_before_resume}, after={len(r9_chat_posts)})"
+            )
+            assert len(r9_review_posts) == 1, f"Expected exactly 1 review after all 3 files done, got {len(r9_review_posts)}"
+            assert r9_page.locator("#btnDownloadZip").is_enabled(), "#btnDownloadZip must be enabled after review passes"
+            r9_ctx.close()
+            print("PASS [E2E-9]: ADR-0012 modular manifest 1-file-per-turn, O(1) auto-continuation stitching, 502 pause, reload restore, and one-click resume -> ZIP unlock")
+
             browser.close()
 
         assert not console_errors, f"Browser console errors detected: {console_errors}"
