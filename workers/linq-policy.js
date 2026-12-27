@@ -224,9 +224,10 @@ export const OUT_OF_SCOPE_RULES = Object.freeze([
     id: "payment",
     officialName: "オンライン決済機能（Stripe / PayPal / Square 等の決済 API 連携・PCI DSS 対応）",
     codePatterns: [
-      /\b(?:stripe|@stripe\/stripe-js|paypal-checkout|@paypal\/|square-web-payments|payjp)\b/i,
-      /https?:\/\/(?:js\.stripe\.com|api\.stripe\.com|api-m\.paypal\.com|connect\.squareup\.com)/i,
-      /\b(?:createCheckoutSession|confirmCardPayment|Stripe\s*\()/i,
+      /(?:from\s+["']|require\s*\(\s*["']|import\s+["'])(?:stripe|@stripe\/stripe-js|@paypal\/[^"']*|paypal-checkout|square|payjp)["']/i,
+      /["'](?:@stripe\/stripe-js|paypal-checkout|@paypal\/[a-z0-9-]+|square-web-payments)["']/i,
+      /https?:\/\/(?:js\.stripe\.com|api\.stripe\.com|checkout\.stripe\.com|api-m\.paypal\.com|www\.paypal\.com\/sdk\/js|connect\.squareup\.com|js\.pay\.jp)/i,
+      /\b(?:createCheckoutSession|confirmCardPayment|loadStripe\s*\(|new\s+Stripe\s*\(|Stripe\s*\(|Payjp\s*\(|paypal\.Buttons\s*\()/i,
     ],
     requestPatterns: [
       /\b(?:stripe|paypal|square|payjp|sbpayment|pci\s*dss)\b/i,
@@ -237,8 +238,11 @@ export const OUT_OF_SCOPE_RULES = Object.freeze([
     id: "auth",
     officialName: "認証基盤・会員登録・ログイン機能（OAuth 2.0 / OpenID Connect / パスワード認証・セッション管理）",
     codePatterns: [
-      /\b(?:supabase\.auth|firebase\/auth|getAuth\s*\(|signInWithEmailAndPassword|passport\.authenticate|next-auth|@auth0\/|clerk-js)\b/i,
-      /\/oauth2?\/(?:authorize|token)\b/i,
+      /\b(?:supabase\.auth|firebase\/auth|signInWithEmailAndPassword|passport\.authenticate)\b|\bgetAuth\s*\(/i,
+      /(?:from\s+["']|require\s*\(\s*["']|import\s+["'])(?:next-auth|@auth0\/[^"']*|@clerk\/[^"']*|clerk-js|passport)["']/i,
+      /["'](?:next-auth|@auth0\/[a-z0-9-]+|@clerk\/[a-z0-9-]+|clerk-js)["']/i,
+      /https?:\/\/[^\s"'`]+\/oauth2?\/(?:authorize|token)\b/i,
+      /(?:action|href|fetch)\s*[=(]\s*["'][^"']*\/oauth2?\/(?:authorize|token)\b/i,
     ],
     requestPatterns: [
       /\b(?:oauth\s*2\.?0?|openid\s*connect|oidc|auth0|cognito|keycloak)\b/i,
@@ -249,7 +253,9 @@ export const OUT_OF_SCOPE_RULES = Object.freeze([
     id: "backend_db",
     officialName: "バックエンドデータベースによる複数人データ共有・リアルタイム同期（PostgreSQL / MySQL / Supabase / Firebase 等）",
     codePatterns: [
-      /\b(?:@supabase\/supabase-js|firebase\/firestore|firebase\/database|initializeApp\s*\(|getFirestore\s*\(|pg\.Pool|mysql2|mongoose|@prisma\/client)\b/i,
+      /\b(?:firebase\/firestore|firebase\/database|pg\.Pool)\b|\b(?:initializeApp|getFirestore)\s*\(/i,
+      /(?:from\s+["']|require\s*\(\s*["']|import\s+["'])(?:pg|mysql2|mongoose|mongodb|@supabase\/supabase-js|firebase\/firestore|firebase\/database|@prisma\/client)["']/i,
+      /["'](?:@supabase\/supabase-js|@prisma\/client|mysql2|mongoose|mongodb)["']/i,
       /https?:\/\/[a-z0-9-]+\.supabase\.co\b/i,
     ],
     requestPatterns: [
@@ -261,7 +267,10 @@ export const OUT_OF_SCOPE_RULES = Object.freeze([
     id: "native_store",
     officialName: "ネイティブモバイルアプリの審査・配布（Apple App Store / Google Play 向け iOS / Android アプリ）",
     codePatterns: [
-      /\b(?:react-native|@capacitor\/core|flutter\/material|UIKit|SwiftUI|android\.app\.Activity)\b/,
+      /(?:from\s+["']|require\s*\(\s*["']|import\s+["'])(?:react-native|@capacitor\/core)["']/i,
+      /["'](?:react-native|@capacitor\/core)["']/i,
+      /\bimport\s+(?:['"]package:flutter\/material\.dart['"]|UIKit|SwiftUI|android\.app\.Activity)\b/,
+      /\b(?:extends\s+Activity|class\s+\w+\s*:\s*(?:UIViewController|View)\b)/,
     ],
     requestPatterns: [
       /(?:App\s*Store|Google\s*Play|iOSアプリ|Androidアプリ|ネイティブアプリ|ストア公開|ストア審査)/i,
@@ -271,7 +280,9 @@ export const OUT_OF_SCOPE_RULES = Object.freeze([
     id: "infra_dns",
     officialName: "常時稼働バックエンドサーバー構築および独自ドメインの DNS 設定",
     codePatterns: [
-      /\b(?:express\s*\(\)|fastify\s*\(\)|uvicorn\.run|gunicorn|django\.core|flask\.Flask)\b/,
+      /\b(?:uvicorn\.run|django\.core|flask\.Flask)\b|\b(?:express|fastify)\s*\(\s*\)/,
+      /(?:from\s+["']|require\s*\(\s*["']|import\s+["'])(?:express|fastify)["']/i,
+      /\b(?:from\s+flask\s+import\s+Flask|gunicorn\s+[a-z0-9_.:-]+)\b/i,
     ],
     requestPatterns: [
       /(?:独自ドメイン.*DNS|DNSレコード設定|常時稼働.*バックエンドサーバー|VPS構築|AWS\s*EC2)/i,
@@ -279,6 +290,7 @@ export const OUT_OF_SCOPE_RULES = Object.freeze([
   },
 ]);
 
+const NON_EXECUTABLE_DOC_EXT_RE = /\.(?:md|markdown|txt|csv|tsv)$/i;
 const NEGATION_TAIL_RE = /(?:は|を)?(?:不要|なし|無し|いらない|使わない|入れない|やめる|対応外|含まない|除外)/;
 
 export function detectOutOfScopeInRequest(text) {
@@ -318,7 +330,7 @@ export function detectOutOfScopeInCode(codeText) {
 
 /**
  * AI 応答内の [FILE:path]...[/FILE] ブロック（および途中切れの未閉じ [FILE:path]... 末尾）を検査し、
- * 対象外コードがあれば決定的に検出する。
+ * 対象外コードがあれば決定的に検出する（非実行ドキュメントファイルは除外）。
  */
 export function scanAiFileBlocksForOutOfScope(aiText) {
   const src = String(aiText || "");
@@ -329,6 +341,7 @@ export function scanAiFileBlocksForOutOfScope(aiText) {
   while ((m = fileRe.exec(src)) !== null) {
     lastClosedEnd = m.index + m[0].length;
     const filePath = String(m[1] || "").trim();
+    if (NON_EXECUTABLE_DOC_EXT_RE.test(filePath)) continue;
     const body = String(m[2] || "");
     const hits = detectOutOfScopeInCode(body);
     if (hits.length > 0) {
@@ -342,14 +355,16 @@ export function scanAiFileBlocksForOutOfScope(aiText) {
   const unclosedMatch = tail.match(/\[FILE:([^\]]+)\]([\s\S]*)$/i);
   if (unclosedMatch) {
     const filePath = String(unclosedMatch[1] || "").trim();
-    const body = String(unclosedMatch[2] || "");
-    const hits = detectOutOfScopeInCode(body);
-    if (hits.length > 0) {
-      violations.push({
-        filePath,
-        rules: hits.map((h) => ({ id: h.id, officialName: h.officialName })),
-        unclosed: true,
-      });
+    if (!NON_EXECUTABLE_DOC_EXT_RE.test(filePath)) {
+      const body = String(unclosedMatch[2] || "");
+      const hits = detectOutOfScopeInCode(body);
+      if (hits.length > 0) {
+        violations.push({
+          filePath,
+          rules: hits.map((h) => ({ id: h.id, officialName: h.officialName })),
+          unclosed: true,
+        });
+      }
     }
   }
   return violations;

@@ -736,15 +736,17 @@ async function handleAiProxy(request, env, endpointName, fetchImpl) {
     );
   }
 
-  // 第1段：ユーザー要求・添付テキスト・登録済み個人設定に対象外機能が含まれていれば API 呼び出し前（クレジット消費0）で正式名称ブロック
+  // 第1段：ユーザー要求・添付テキスト・個人設定の制約メモ（constraints_memo）に対象外機能が含まれていれば API 呼び出し前（クレジット消費0）で正式名称ブロック
   if (endpointName === "chat") {
     const { profile: userProfile } = await getUserProfile(env.DB, auth.email);
+    const profileConstraint =
+      typeof userProfile?.constraints_memo === "string" ? userProfile.constraints_memo.trim() : "";
     const scopeSegments = [
       userText,
       ...attachments
         .map((a) => (a && typeof a.text === "string" ? a.text.slice(0, 15_000) : ""))
         .filter((v) => v.trim().length > 0),
-      ...Object.values(userProfile || {}).filter((v) => typeof v === "string" && v.trim().length > 0),
+      ...(profileConstraint ? [profileConstraint] : []),
     ];
     const violationMap = new Map();
     for (const seg of scopeSegments) {
@@ -755,7 +757,7 @@ async function handleAiProxy(request, env, endpointName, fetchImpl) {
     const reqViolations = [...violationMap.values()];
     if (reqViolations.length > 0) {
       const notice = formatOutOfScopeNotice(reqViolations);
-      const blockedReply = `[STAGE:hearing]\n${notice}`;
+      const blockedReply = notice;
       const reqStage = String(body?.stage || "hearing").toLowerCase().slice(0, 32);
       const reqMode = ALLOWED_MODES.includes(String(body?.mode || "").toLowerCase())
         ? String(body.mode).toLowerCase()

@@ -180,8 +180,17 @@ export function bootLinqStudio() {
     }
   }
 
+  const isLocalHost =
+    window.location.hostname === "127.0.0.1" || window.location.hostname === "localhost";
+  const forceCustomerPreview = new URLSearchParams(window.location.search).get("mode") === "customer";
+  const isHostedCustomerApp =
+    window.location.protocol.startsWith("http") && (!isLocalHost || forceCustomerPreview);
+
   const customerState = {
-    active: false,
+    active: isHostedCustomerApp,
+    sessionStatus: isHostedCustomerApp ? "loading" : "idle",
+    sessionError: "",
+    sessionHttpStatus: 0,
     email: "",
     mode: (() => {
       try {
@@ -199,6 +208,9 @@ export function bootLinqStudio() {
     termsText: "",
     scrolledToBottom: false,
   };
+  if (isHostedCustomerApp && document.body) {
+    document.body.classList.add("customer-mode");
+  }
 
   // DOM Elements
   const modeSwitcherEl = document.getElementById("modeSwitcher");
@@ -405,12 +417,12 @@ export function bootLinqStudio() {
 
   async function refreshCustomerQuota() {
     if (!customerState.active) return;
-    try {
-      const r = await fetch("/api/me", { method: "GET", headers: { Accept: "application/json" } });
-      if (!r.ok) return;
-      const d = await r.json().catch(() => null);
-      if (d && d.quota) renderCreditMeter(d.quota);
-    } catch (_) {}
+    const res = await fetchCustomerApi("/api/me", {
+      method: "GET",
+      headers: { Accept: "application/json" },
+    });
+    if (!res.ok) return;
+    if (res.data && res.data.quota) renderCreditMeter(res.data.quota);
   }
 
   function applyCustomerModeButtons() {
@@ -489,7 +501,7 @@ export function bootLinqStudio() {
       btnConsentAcceptEl.disabled = true;
       btnConsentAcceptEl.textContent = "同意を記録中…";
       try {
-        const res = await fetch("/api/consent", {
+        const res = await fetchCustomerApi("/api/consent", {
           method: "POST",
           headers: { "Content-Type": "application/json" },
           body: JSON.stringify({
@@ -499,14 +511,21 @@ export function bootLinqStudio() {
             checkboxChecked: true,
           }),
         });
-        if (!res.ok) throw new Error(`HTTP ${res.status}`);
+        if (res.authExpired) {
+          if (consentModalEl) consentModalEl.classList.remove("open");
+          btnConsentAcceptEl.disabled = false;
+          btnConsentAcceptEl.textContent = "同意して LinQ を始める";
+          renderCustomerRecoveryNotice("auth_expired", res.error);
+          return;
+        }
+        if (!res.ok) throw new Error(res.error || `HTTP ${res.status}`);
         customerState.consentRequired = false;
         if (consentModalEl) consentModalEl.classList.remove("open");
         addMsg("ai", "利用規約へのご同意ありがとうございます。作りたいツール・サイト・かんたんな PWA について、普段の言葉で教えてください。");
-      } catch (_) {
+      } catch (err) {
         btnConsentAcceptEl.disabled = false;
         btnConsentAcceptEl.textContent = "同意して LinQ を始める";
-        addMsg("ai", "同意の記録に失敗しました。通信環境をご確認のうえ、もう一度お試しください。");
+        addMsg("ai", `同意の記録に失敗しました（${(err && err.message) || "通信エラー"}）。通信環境をご確認のうえ、もう一度お試しください。`);
       }
     });
   }
@@ -565,6 +584,238 @@ export function bootLinqStudio() {
     }
     return baseMsg;
   }
+
+  function isCustomerAuthErrorCode(codeRaw) {
+    const code = String(codeRaw || "").trim().toUpperCase();
+    return (
+      code === "AUTH_REQUIRED" ||
+      code.startsWith("JWT_") ||
+      code.startsWith("INVALID_JWT_") ||
+      code === "UNSUPPORTED_JWT_ALG"
+    );
+  }
+
+  function markCustomerAuthExpired(status = 401, message = "") {
+    customerState.sessionStatus = "auth_expired";
+    customerState.sessionHttpStatus = status || 401;
+    customerState.sessionError =
+      message ||
+      "ログインの有効期限が切れました。下のボタンで再ログインしてください（作成済みファイル・会話は安全に保存されています）。";
+    if (creditMeterTextEl) {
+      creditMeterTextEl.textContent = "ログイン期限切れ（再読込で再ログイン）";
+    }
+  }
+
+  async function fetchCustomerApi(url, options = {}, fallbackMessage = "") {
+    try {
+      const res = await fetch(url, {
+        credentials: "same-origin",
+        redirect: "manual",
+        ...options,
+      });
+      if (
+        res.type === "opaqueredirect" ||
+        res.status === 302 ||
+        res.status === 303 ||
+        res.status === 307 ||
+        res.status === 308 ||
+        res.status === 401
+      ) {
+        markCustomerAuthExpired(res.status || 401);
+        return {
+          ok: false,
+          authExpired: true,
+          consentRequired: false,
+          aborted: false,
+          networkError: false,
+          status: res.status || 401,
+          data: { error: "AUTH_REQUIRED" },
+          error: customerState.sessionError,
+        };
+      }
+
+      const contentType = String(res.headers.get("content-type") || "").toLowerCase();
+      let data = null;
+      if (contentType.includes("application/json")) {
+        data = await res.json().catch(() => null);
+      } else if (res.ok) {
+        markCustomerAuthExpired(res.status || 401);
+        return {
+          ok: false,
+          authExpired: true,
+          consentRequired: false,
+          aborted: false,
+          networkError: false,
+          status: res.status || 401,
+          data: { error: "AUTH_REQUIRED" },
+          error: customerState.sessionError,
+        };
+      } else {
+        data = await res.json().catch(() => ({}));
+      }
+
+      if (res.ok && (!data || typeof data !== "object" || Array.isArray(data))) {
+        markCustomerAuthExpired(res.status || 401);
+        return {
+          ok: false,
+          authExpired: true,
+          consentRequired: false,
+          aborted: false,
+          networkError: false,
+          status: res.status || 401,
+          data: { error: "AUTH_REQUIRED" },
+          error: customerState.sessionError,
+        };
+      }
+
+      const safeData = data && typeof data === "object" && !Array.isArray(data) ? data : {};
+      if (safeData.quota) renderCreditMeter(safeData.quota);
+
+      if (res.status === 403 && safeData.error === "CONSENT_REQUIRED") {
+        customerState.consentRequired = true;
+        if (safeData.termsVersion) customerState.termsVersion = String(safeData.termsVersion);
+        if (safeData.termsSha256) customerState.termsSha256 = String(safeData.termsSha256);
+        if (safeData.termsText) customerState.termsText = String(safeData.termsText);
+        openConsentModal();
+        return {
+          ok: false,
+          authExpired: false,
+          consentRequired: true,
+          aborted: false,
+          networkError: false,
+          status: 403,
+          data: safeData,
+          error: "利用規約への同意が必要です。",
+        };
+      }
+
+      if (isCustomerAuthErrorCode(safeData.error)) {
+        markCustomerAuthExpired(res.status || 401);
+        return {
+          ok: false,
+          authExpired: true,
+          consentRequired: false,
+          aborted: false,
+          networkError: false,
+          status: res.status || 401,
+          data: safeData,
+          error: customerState.sessionError,
+        };
+      }
+
+      if (!res.ok) {
+        return {
+          ok: false,
+          authExpired: false,
+          consentRequired: false,
+          aborted: false,
+          networkError: false,
+          status: res.status,
+          data: safeData,
+          error: formatCustomerApiError(
+            res.status,
+            safeData,
+            fallbackMessage || "一時的な通信エラーが発生しました。少し待ってからもう一度お試しください。"
+          ),
+        };
+      }
+
+      return {
+        ok: true,
+        authExpired: false,
+        consentRequired: false,
+        aborted: false,
+        networkError: false,
+        status: res.status,
+        data: safeData,
+        error: "",
+      };
+    } catch (err) {
+      if (err && err.name === "AbortError") {
+        return {
+          ok: false,
+          authExpired: false,
+          consentRequired: false,
+          aborted: true,
+          networkError: false,
+          status: 0,
+          data: {},
+          error: "ABORTED",
+        };
+      }
+      return {
+        ok: false,
+        authExpired: false,
+        consentRequired: false,
+        aborted: false,
+        networkError: true,
+        status: 0,
+        data: {},
+        error: "サーバーと一時的に接続できませんでした。通信環境をご確認のうえもう一度お試しください。",
+      };
+    }
+  }
+
+  function renderCustomerRecoveryNotice(kind = "error", detail = "") {
+    document.querySelectorAll(".customer-recovery-btn").forEach((b) => {
+      if (!b.disabled) {
+        b.disabled = true;
+        b.classList.remove("ready");
+      }
+    });
+    const wrap = document.createElement("div");
+    wrap.style.marginTop = "4px";
+    const btn = document.createElement("button");
+    btn.type = "button";
+    btn.style.padding = "8px 14px";
+    btn.style.fontSize = "12px";
+
+    if (kind === "auth_expired") {
+      addMsg(
+        "ai",
+        "🔒 ログインの有効期限が切れました。作成済みファイルと会話はこのブラウザに安全に保存されています。下のボタンから再ログインすると続きから再開できます。"
+      );
+      btn.className = "m-btn ready customer-recovery-btn customer-relogin-btn";
+      btn.textContent = "🔄 再ログインして続きを再開";
+      btn.addEventListener("click", () => {
+        saveSessionState();
+        window.location.reload();
+      });
+    } else {
+      const msg = String(detail || "通信を確認できませんでした。").trim();
+      addMsg(
+        "ai",
+        `⚠ サーバーとの接続確認に失敗しました（${msg}）。作成済みファイルと会話は保存されています。少し待ってから下のボタンで再接続してください。`
+      );
+      btn.className = "m-btn ready customer-recovery-btn customer-retry-session-btn";
+      btn.textContent = "🔄 サーバーへ再接続する";
+      btn.addEventListener("click", async () => {
+        btn.disabled = true;
+        btn.textContent = "再接続中…";
+        const data = await initCustomerSession({ force: true, silent: false });
+        if (data && customerState.sessionStatus === "ready") {
+          btn.classList.remove("ready");
+          btn.textContent = "✓ 再接続済み";
+          addMsg("ai", "✓ サーバーへ再接続しました。");
+          if (
+            arePreBuildGatesSatisfied() &&
+            hasPendingBuildWork() &&
+            !document.querySelector(".resume-build-btn:not(:disabled)")
+          ) {
+            renderResumeBuildButton("下のボタンから作成の続きを再開できます。");
+          }
+        } else if (customerState.sessionStatus === "auth_expired") {
+          renderCustomerRecoveryNotice("auth_expired", customerState.sessionError);
+        } else {
+          btn.disabled = false;
+          btn.textContent = "🔄 サーバーへ再接続する";
+        }
+      });
+    }
+    wrap.appendChild(btn);
+    chatLogEl.appendChild(wrap);
+  }
+
 
   function countFilledProfileFields(profile) {
     const p = normalizeUserProfile(profile);
@@ -641,19 +892,36 @@ export function bootLinqStudio() {
     }
   }
 
-  const isLocalHost =
-    window.location.hostname === "127.0.0.1" || window.location.hostname === "localhost";
-  const forceCustomerPreview = new URLSearchParams(window.location.search).get("mode") === "customer";
+  let activeCustomerSessionPromise = null;
 
-  const customerSessionReady = (async () => {
-    if (!window.location.protocol.startsWith("http")) return null;
-    if (isLocalHost && !forceCustomerPreview) return null;
-    try {
-      const r = await fetch("/api/me", { method: "GET", headers: { Accept: "application/json" } });
-      if (!r.ok) return null;
-      const data = await r.json();
-      if (data && data.authenticated && data.customerMode) {
-        customerState.active = true;
+  async function initCustomerSession({ force = false, silent = false } = {}) {
+    if (!isHostedCustomerApp) return null;
+    if (activeCustomerSessionPromise && !force) return activeCustomerSessionPromise;
+    if (activeCustomerSessionPromise) return activeCustomerSessionPromise;
+
+    const run = (async () => {
+      customerState.active = true;
+      if (!silent) {
+        customerState.sessionStatus = "loading";
+        customerState.sessionError = "";
+      }
+      let res = await fetchCustomerApi("/api/me", {
+        method: "GET",
+        headers: { Accept: "application/json" },
+      });
+      if (!res.ok && !res.authExpired && (res.networkError || res.status >= 500)) {
+        await new Promise((resolve) => setTimeout(resolve, 600));
+        res = await fetchCustomerApi("/api/me", {
+          method: "GET",
+          headers: { Accept: "application/json" },
+        });
+      }
+
+      if (res.ok && res.data && res.data.authenticated && res.data.customerMode) {
+        const data = res.data;
+        customerState.sessionStatus = "ready";
+        customerState.sessionError = "";
+        customerState.sessionHttpStatus = 200;
         customerState.email = String(data.email || "");
         customerState.consentRequired = Boolean(data.consentRequired);
         customerState.termsVersion = String(data.termsVersion || "");
@@ -668,9 +936,47 @@ export function bootLinqStudio() {
         updateMachineBar();
         return data;
       }
-    } catch (_) {}
-    return null;
-  })();
+
+      // 失敗しても customerState.active は絶対に false へ降格させない（Fail-Closed）
+      document.body.classList.add("customer-mode");
+      applyCustomerModeButtons();
+      if (res.authExpired) {
+        markCustomerAuthExpired(res.status || 401, res.error);
+      } else {
+        customerState.sessionStatus = "error";
+        customerState.sessionHttpStatus = Number(res.status || 0);
+        customerState.sessionError =
+          res.error ||
+          "サーバーとの接続確認に失敗しました。少し待ってから再度お試しください。";
+        if (creditMeterTextEl) {
+          creditMeterTextEl.textContent = "接続確認エラー（再接続してください）";
+        }
+      }
+      updateMachineBar();
+      return null;
+    })();
+
+    activeCustomerSessionPromise = run;
+    try {
+      return await run;
+    } finally {
+      if (activeCustomerSessionPromise === run) activeCustomerSessionPromise = null;
+    }
+  }
+
+  async function ensureCustomerSessionReady() {
+    if (!customerState.active) return { ok: true, authExpired: false, error: "" };
+    if (customerState.sessionStatus === "ready") return { ok: true, authExpired: false, error: "" };
+    await initCustomerSession({ force: true, silent: true });
+    if (customerState.sessionStatus === "ready") return { ok: true, authExpired: false, error: "" };
+    return {
+      ok: false,
+      authExpired: customerState.sessionStatus === "auth_expired",
+      error: customerState.sessionError || "サーバーとの接続確認に失敗しました。",
+    };
+  }
+
+  const customerSessionReady = initCustomerSession({ force: true, silent: false });
 
   function closeProfileModal() {
     if (!profileModalEl) return;
@@ -679,11 +985,18 @@ export function bootLinqStudio() {
 
   async function openProfileModal() {
     if (!profileModalEl) return;
-    await customerSessionReady;
-    if (customerState.active && customerState.consentRequired) {
-      closeProfileModal();
-      openConsentModal();
-      return;
+    if (customerState.active) {
+      const ready = await ensureCustomerSessionReady();
+      if (!ready.ok) {
+        closeProfileModal();
+        renderCustomerRecoveryNotice(ready.authExpired ? "auth_expired" : "error", ready.error);
+        return;
+      }
+      if (customerState.consentRequired) {
+        closeProfileModal();
+        openConsentModal();
+        return;
+      }
     }
     const current = normalizeUserProfile(customerState.profile);
     for (const spec of PROFILE_FIELD_SPECS) {
@@ -712,12 +1025,20 @@ export function bootLinqStudio() {
     }
     setProfileStatus("入力内容の安全性を確認しています…", "");
     try {
-      await customerSessionReady;
-      if (customerState.active && customerState.consentRequired) {
-        closeProfileModal();
-        openConsentModal();
-        setProfileStatus("利用規約への同意が必要です。表示された規約をご確認のうえ同意してください。", "err");
-        return;
+      if (customerState.active) {
+        const ready = await ensureCustomerSessionReady();
+        if (!ready.ok) {
+          closeProfileModal();
+          renderCustomerRecoveryNotice(ready.authExpired ? "auth_expired" : "error", ready.error);
+          setProfileStatus(ready.error, "err");
+          return;
+        }
+        if (customerState.consentRequired) {
+          closeProfileModal();
+          openConsentModal();
+          setProfileStatus("利用規約への同意が必要です。表示された規約をご確認のうえ同意してください。", "err");
+          return;
+        }
       }
       await brainReady;
 
@@ -742,32 +1063,30 @@ export function bootLinqStudio() {
       setProfileStatus("保存しています…", "");
 
       if (customerState.active) {
-        const res = await fetch("/api/profile", {
-          method: "PUT",
-          headers: { "Content-Type": "application/json" },
-          body: JSON.stringify(nextProfile),
-        });
-        const data = await res.json().catch(() => ({}));
-        if (res.status === 403 && data && data.error === "CONSENT_REQUIRED") {
-          customerState.consentRequired = true;
-          if (data.termsVersion) customerState.termsVersion = String(data.termsVersion);
-          if (data.termsSha256) customerState.termsSha256 = String(data.termsSha256);
-          if (data.termsText) customerState.termsText = String(data.termsText);
+        const apiRes = await fetchCustomerApi(
+          "/api/profile",
+          {
+            method: "PUT",
+            headers: { "Content-Type": "application/json" },
+            body: JSON.stringify(nextProfile),
+          },
+          "個人設定の保存に失敗しました。通信環境をご確認のうえもう一度お試しください。"
+        );
+        if (apiRes.consentRequired) {
           closeProfileModal();
-          openConsentModal();
           setProfileStatus("利用規約が更新されました。規約へ同意のうえ再度保存してください。", "err");
           return;
         }
-        if (!res.ok) {
-          throw new Error(
-            formatCustomerApiError(
-              res.status,
-              data,
-              "個人設定の保存に失敗しました。通信環境をご確認のうえもう一度お試しください。"
-            )
-          );
+        if (apiRes.authExpired) {
+          closeProfileModal();
+          renderCustomerRecoveryNotice("auth_expired", apiRes.error);
+          setProfileStatus(apiRes.error, "err");
+          return;
         }
-        customerState.profile = normalizeUserProfile(data.profile || nextProfile);
+        if (!apiRes.ok) {
+          throw new Error(apiRes.error);
+        }
+        customerState.profile = normalizeUserProfile(apiRes.data.profile || nextProfile);
         for (const spec of PROFILE_FIELD_SPECS) {
           const el = profileFieldEls[spec.key];
           if (el) el.value = customerState.profile[spec.key] || "";
@@ -904,7 +1223,7 @@ export function bootLinqStudio() {
       refreshProfileButtonState();
       updateMachineBar();
       if (customerState.active) {
-        if (!customerState.consentRequired) {
+        if (customerState.sessionStatus === "ready" && !customerState.consentRequired) {
           addMsg(
             "ai",
             "こんにちは！作りたいツール・Webサイト・かんたんな PWA について、普段の言葉で教えてください。",
@@ -1721,6 +2040,12 @@ export function bootLinqStudio() {
 
   async function callStatelessAI(systemPrompt, userPrompt, revCfg, signal) {
     if (customerState.active) {
+      const ready = await ensureCustomerSessionReady();
+      if (!ready.ok) {
+        if (ready.authExpired) renderCustomerRecoveryNotice("auth_expired", ready.error);
+        else renderCustomerRecoveryNotice("error", ready.error);
+        throw new Error(ready.error);
+      }
       if (customerState.consentRequired) {
         openConsentModal();
         throw new Error("利用規約への同意が必要です。");
@@ -1729,40 +2054,38 @@ export function bootLinqStudio() {
         throw new Error("今月の利用枠に達しました。来月のリセット後、または追加クレジットの付与後に再開できます。");
       }
       assertOutboundPromptSafe(`${systemPrompt || ""}\n${userPrompt || ""}`);
-      const r = await fetch("/api/review", {
-        method: "POST",
-        signal,
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({
-          sessionId: flowState.projectId,
-          systemPrompt: String(systemPrompt || ""),
-          userPrompt: String(userPrompt || ""),
-          mode: customerState.mode,
-        }),
-      });
-      const d = await r.json().catch(() => ({}));
-      if (d && d.quota) renderCreditMeter(d.quota);
-      if (r.status === 403 && d.error === "CONSENT_REQUIRED") {
-        customerState.consentRequired = true;
-        if (d.termsVersion) customerState.termsVersion = String(d.termsVersion);
-        if (d.termsSha256) customerState.termsSha256 = String(d.termsSha256);
-        if (d.termsText) customerState.termsText = String(d.termsText);
-        openConsentModal();
+      const apiRes = await fetchCustomerApi(
+        "/api/review",
+        {
+          method: "POST",
+          signal,
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({
+            sessionId: flowState.projectId,
+            systemPrompt: String(systemPrompt || ""),
+            userPrompt: String(userPrompt || ""),
+            mode: customerState.mode,
+          }),
+        },
+        "品質チェックの実行中に一時的なエラーが発生しました。少し待ってからもう一度お試しください。"
+      );
+      if (apiRes.aborted) {
+        throw Object.assign(new Error("ABORTED"), { name: "AbortError" });
+      }
+      if (apiRes.authExpired) {
+        renderCustomerRecoveryNotice("auth_expired", apiRes.error);
+        throw new Error(apiRes.error);
+      }
+      if (apiRes.consentRequired) {
         throw new Error("利用規約への再同意が必要です。");
       }
-      if (r.status === 402 || d.error === "QUOTA_EXHAUSTED") {
-        throw new Error(formatCustomerApiError(r.status, d));
+      if (apiRes.status === 402 || (apiRes.data && apiRes.data.error === "QUOTA_EXHAUSTED")) {
+        throw new Error(apiRes.error);
       }
-      if (!r.ok) {
-        throw new Error(
-          formatCustomerApiError(
-            r.status,
-            d,
-            "品質チェックの実行中に一時的なエラーが発生しました。少し待ってからもう一度お試しください。"
-          )
-        );
+      if (!apiRes.ok) {
+        throw new Error(apiRes.error);
       }
-      return String(d.text || "").trim();
+      return String((apiRes.data && apiRes.data.text) || "").trim();
     }
 
     const { provider, baseUrl, model, key } = revCfg;
@@ -2074,6 +2397,12 @@ export function bootLinqStudio() {
           const fixPrompt = `${fixUserText}${fixContextBlock}`;
           let fixReply = "";
           if (customerState.active) {
+            const ready = await ensureCustomerSessionReady();
+            if (!ready.ok) {
+              if (ready.authExpired) renderCustomerRecoveryNotice("auth_expired", ready.error);
+              else renderCustomerRecoveryNotice("error", ready.error);
+              throw new Error(ready.error);
+            }
             if (customerState.consentRequired) {
               openConsentModal();
               throw new Error("利用規約への同意が必要です。");
@@ -2087,39 +2416,37 @@ export function bootLinqStudio() {
             const fixSysPrompt = (baseFixSysPrompt + fixContextBlock.slice(0, maxCtxChars)).slice(0, 19800);
             assertOutboundPromptSafe(`${fixSysPrompt}\n${fixUserText}`);
             updateMachineBar();
-            const rFix = await fetch("/api/chat", {
-              method: "POST",
-              headers: { "Content-Type": "application/json" },
-              signal: myReviewCtrl.signal,
-              body: JSON.stringify({
-                sessionId: flowState.projectId,
-                text: fixUserText,
-                history: [],
-                stage: "debug",
-                mode: customerState.mode,
-                systemPrompt: fixSysPrompt,
-              }),
-            });
-            const dFix = await rFix.json().catch(() => ({}));
-            if (dFix && dFix.quota) renderCreditMeter(dFix.quota);
-            if (rFix.status === 403 && dFix && dFix.error === "CONSENT_REQUIRED") {
-              customerState.consentRequired = true;
-              if (dFix.termsVersion) customerState.termsVersion = String(dFix.termsVersion);
-              if (dFix.termsSha256) customerState.termsSha256 = String(dFix.termsSha256);
-              if (dFix.termsText) customerState.termsText = String(dFix.termsText);
-              openConsentModal();
+            const fixApiRes = await fetchCustomerApi(
+              "/api/chat",
+              {
+                method: "POST",
+                headers: { "Content-Type": "application/json" },
+                signal: myReviewCtrl.signal,
+                body: JSON.stringify({
+                  sessionId: flowState.projectId,
+                  text: fixUserText,
+                  history: [],
+                  stage: "debug",
+                  mode: customerState.mode,
+                  systemPrompt: fixSysPrompt,
+                }),
+              },
+              "自動修復の通信に失敗しました。少し待ってからもう一度お試しください。"
+            );
+            if (fixApiRes.aborted) {
+              throw Object.assign(new Error("ABORTED"), { name: "AbortError" });
+            }
+            if (fixApiRes.authExpired) {
+              renderCustomerRecoveryNotice("auth_expired", fixApiRes.error);
+              throw new Error(fixApiRes.error);
+            }
+            if (fixApiRes.consentRequired) {
               throw new Error("利用規約への再同意が必要です。");
             }
-            if (!rFix.ok) {
-              throw new Error(
-                formatCustomerApiError(
-                  rFix.status,
-                  dFix,
-                  "自動修復の通信に失敗しました。少し待ってからもう一度お試しください。"
-                )
-              );
+            if (!fixApiRes.ok) {
+              throw new Error(fixApiRes.error);
             }
-            fixReply = String(dFix.text || "");
+            fixReply = String((fixApiRes.data && fixApiRes.data.text) || "");
           } else {
             const { provider, baseUrl, model, key } = getSavedKey();
             if (key) {
@@ -2186,7 +2513,7 @@ export function bootLinqStudio() {
         flowState.lastReviewStatus = userCancelledReview ? "idle" : "fail";
         saveSessionState();
         addMsg("ai", userCancelledReview ? "⏹ 独立レビューを停止しました（合格状態は未確定です）。" : `⛔ 独立レビュー実行エラー（合格無効）: ${err.message}`);
-        if (customerState.active) void refreshCustomerQuota();
+        if (customerState.active && customerState.sessionStatus === "ready") void refreshCustomerQuota();
       } finally {
         if (reviewAbortController === myReviewCtrl) reviewAbortController = null;
       }
@@ -2824,6 +3151,19 @@ export function bootLinqStudio() {
     inFlightControllers.add(ctrl);
     try {
       if (customerState.active) {
+        const ready = await ensureCustomerSessionReady();
+        if (isStale()) return { ok: false, aborted: true, text: "", truncated: false, error: "ABORTED" };
+        if (!ready.ok) {
+          return {
+            ok: false,
+            aborted: false,
+            authExpired: ready.authExpired,
+            sessionError: !ready.authExpired,
+            text: "",
+            truncated: false,
+            error: ready.error,
+          };
+        }
         if (customerState.consentRequired) {
           openConsentModal();
           return { ok: false, aborted: false, text: "", truncated: false, error: "利用規約への同意が必要です。" };
@@ -2836,39 +3176,47 @@ export function bootLinqStudio() {
         const maxCtxChars = Math.max(0, 19800 - baseSysPrompt.length);
         const sysPrompt = (baseSysPrompt + contextBlock.slice(0, maxCtxChars)).slice(0, 19800);
         assertOutboundPromptSafe(`${sysPrompt}\n${userText}`);
-        const res = await fetch("/api/chat", {
-          method: "POST",
-          headers: { "Content-Type": "application/json" },
-          signal: ctrl.signal,
-          body: JSON.stringify({
-            sessionId: flowState.projectId,
-            text: userText,
-            history: [],
-            stage: stageKey,
-            mode: customerState.mode,
-            systemPrompt: sysPrompt,
-          }),
-        });
-        const data = await res.json().catch(() => ({}));
-        if (isStale()) return { ok: false, aborted: true, text: "", truncated: false, error: "ABORTED" };
-        if (data && data.quota) renderCreditMeter(data.quota);
-        if (res.status === 403 && data.error === "CONSENT_REQUIRED") {
-          customerState.consentRequired = true;
-          if (data.termsVersion) customerState.termsVersion = String(data.termsVersion);
-          if (data.termsSha256) customerState.termsSha256 = String(data.termsSha256);
-          if (data.termsText) customerState.termsText = String(data.termsText);
-          openConsentModal();
+        const apiRes = await fetchCustomerApi(
+          "/api/chat",
+          {
+            method: "POST",
+            headers: { "Content-Type": "application/json" },
+            signal: ctrl.signal,
+            body: JSON.stringify({
+              sessionId: flowState.projectId,
+              text: userText,
+              history: [],
+              stage: stageKey,
+              mode: customerState.mode,
+              systemPrompt: sysPrompt,
+            }),
+          },
+          "一時的な通信エラーが発生しました。"
+        );
+        if (isStale() || apiRes.aborted) return { ok: false, aborted: true, text: "", truncated: false, error: "ABORTED" };
+        if (apiRes.authExpired) {
+          return {
+            ok: false,
+            aborted: false,
+            authExpired: true,
+            text: "",
+            truncated: false,
+            error: apiRes.error,
+          };
+        }
+        if (apiRes.consentRequired) {
           return { ok: false, aborted: false, text: "", truncated: false, error: "利用規約への同意が必要です。" };
         }
-        if (!res.ok) {
+        if (!apiRes.ok) {
           return {
             ok: false,
             aborted: false,
             text: "",
             truncated: false,
-            error: formatCustomerApiError(res.status, data, "一時的な通信エラーが発生しました。"),
+            error: apiRes.error,
           };
         }
+        const data = apiRes.data || {};
         if (Array.isArray(data.blockedOutOfScope) && data.blockedOutOfScope.length > 0) {
           return {
             ok: false,
@@ -2924,7 +3272,7 @@ export function bootLinqStudio() {
       if (isStale()) return { ok: false, aborted: true, text: "", truncated: false, error: "ABORTED" };
       return { ok: true, aborted: false, text: String(reply || ""), truncated: false, error: "" };
     } catch (err) {
-      if (customerState.active) void refreshCustomerQuota();
+      if (customerState.active && customerState.sessionStatus === "ready") void refreshCustomerQuota();
       if (isStale() || (err && err.name === "AbortError")) {
         return { ok: false, aborted: true, text: "", truncated: false, error: "ABORTED" };
       }
@@ -3001,6 +3349,11 @@ export function bootLinqStudio() {
             `⚠ ${pf.path} の続き取得中にエラーが発生したため一時停止しました（${res.error}）。完成済みファイルと途中経過は保存済みです。下のボタンから再開できます。`,
             res.error
           );
+          if (res.authExpired) {
+            renderCustomerRecoveryNotice("auth_expired", res.error);
+          } else if (res.sessionError) {
+            renderCustomerRecoveryNotice("error", res.error);
+          }
           return;
         }
 
@@ -3091,6 +3444,11 @@ export function bootLinqStudio() {
           `⚠ ${nextPath} の生成中に一時エラーが発生しました（${res.error}）。完成済み ${generatedFiles.size} 件は安全に保存されています。下のボタンから続きを再開できます。`,
           res.error
         );
+        if (res.authExpired) {
+          renderCustomerRecoveryNotice("auth_expired", res.error);
+        } else if (res.sessionError) {
+          renderCustomerRecoveryNotice("error", res.error);
+        }
         return;
       }
 
@@ -3149,13 +3507,20 @@ export function bootLinqStudio() {
   async function resumeBuildPlan() {
     if (isRestoringSession || isSending || flowState.reviewRunning) return;
     if (!arePreBuildGatesSatisfied() || !hasPendingBuildWork()) return;
-    if (customerState.active && customerState.consentRequired) {
-      openConsentModal();
-      return;
-    }
-    if (customerState.active && customerState.quota && customerState.quota.exhausted) {
-      addMsg("ai", "今月の利用枠に達しました。来月のリセット後、または追加クレジットの付与後に再開できます。");
-      return;
+    if (customerState.active) {
+      const ready = await ensureCustomerSessionReady();
+      if (!ready.ok) {
+        renderCustomerRecoveryNotice(ready.authExpired ? "auth_expired" : "error", ready.error);
+        return;
+      }
+      if (customerState.consentRequired) {
+        openConsentModal();
+        return;
+      }
+      if (customerState.quota && customerState.quota.exhausted) {
+        addMsg("ai", "今月の利用枠に達しました。来月のリセット後、または追加クレジットの付与後に再開できます。");
+        return;
+      }
     }
     if (flowState.buildPlan && flowState.buildPlan.partialFile) {
       flowState.buildPlan.partialFile.chunks = 0;
@@ -3188,6 +3553,7 @@ export function bootLinqStudio() {
   async function applyParsedAiTurn(parsed, allowAutoReview = false, existingBubble = null, expectedEpoch = sessionEpoch, opts = {}) {
     if (expectedEpoch !== sessionEpoch) return;
     const truncated = Boolean(opts && opts.truncated);
+    const isOutOfScopeBlock = Boolean(opts && opts.blockedOutOfScope);
     const myReqId = opts && opts.myReqId !== undefined ? opts.myReqId : activeRequestId;
 
     const preTurnGatesSatisfied = arePreBuildGatesSatisfied();
@@ -3201,13 +3567,15 @@ export function bootLinqStudio() {
       if (expectedEpoch !== sessionEpoch) return;
     }
 
-    if (flowState.requirementsLocked && (parsed.stage === "hearing" || (parsed.stage === "requirements" && !parsed.gateReqOk))) {
-      invalidateRequirementsLock("🔄 ヒアリング・要件定義への差し戻しを検知したため、旧承認を解除しました（最新仕様の確定後に再承認が必要です）。");
-    } else if (parsed.gateReqOk && flowState.requirementsLocked) {
-      const proposalHash = await sha256Hex(String(parsed.cleanText || "").trim());
-      if (expectedEpoch !== sessionEpoch) return;
-      if (proposalHash !== flowState.requirementsHash) {
-        invalidateRequirementsLock("🔄 仕様の更新提案を検知したため、旧承認を解除しました（最新仕様での再承認が必要です）。");
+    if (!isOutOfScopeBlock) {
+      if (flowState.requirementsLocked && (parsed.stage === "hearing" || (parsed.stage === "requirements" && !parsed.gateReqOk))) {
+        invalidateRequirementsLock("🔄 ヒアリング・要件定義への差し戻しを検知したため、旧承認を解除しました（最新仕様の確定後に再承認が必要です）。");
+      } else if (parsed.gateReqOk && flowState.requirementsLocked) {
+        const proposalHash = await sha256Hex(String(parsed.cleanText || "").trim());
+        if (expectedEpoch !== sessionEpoch) return;
+        if (proposalHash !== flowState.requirementsHash) {
+          invalidateRequirementsLock("🔄 仕様の更新提案を検知したため、旧承認を解除しました（最新仕様での再承認が必要です）。");
+        }
       }
     }
 
@@ -3818,6 +4186,11 @@ export function bootLinqStudio() {
         .join("");
 
     if (customerState.active) {
+      const ready = await ensureCustomerSessionReady();
+      if (!ready.ok) {
+        renderCustomerRecoveryNotice(ready.authExpired ? "auth_expired" : "error", ready.error);
+        return;
+      }
       if (customerState.consentRequired) {
         openConsentModal();
         addMsg("ai", "ご利用を始める前に、表示された利用規約への同意をお願いします。");
@@ -3856,51 +4229,54 @@ export function bootLinqStudio() {
       const ctrl = new AbortController();
       inFlightControllers.add(ctrl);
       try {
-        const res = await fetch("/api/chat", {
-          method: "POST",
-          headers: { "Content-Type": "application/json" },
-          signal: ctrl.signal,
-          body: JSON.stringify({
-            sessionId: flowState.projectId,
-            text: customerUserText,
-            history: compactHistory,
-            stage: currentStage,
-            mode: customerState.mode,
-            systemPrompt: sysPrompt,
-            attachments: mappedAtts,
-          }),
-        });
-        const data = await res.json().catch(() => ({}));
-        if (isStaleReq()) return;
-        if (data && data.quota) renderCreditMeter(data.quota);
-        if (res.status === 403 && data.error === "CONSENT_REQUIRED") {
-          customerState.consentRequired = true;
-          if (data.termsVersion) customerState.termsVersion = String(data.termsVersion);
-          if (data.termsSha256) customerState.termsSha256 = String(data.termsSha256);
-          if (data.termsText) customerState.termsText = String(data.termsText);
-          openConsentModal();
+        const apiRes = await fetchCustomerApi(
+          "/api/chat",
+          {
+            method: "POST",
+            headers: { "Content-Type": "application/json" },
+            signal: ctrl.signal,
+            body: JSON.stringify({
+              sessionId: flowState.projectId,
+              text: customerUserText,
+              history: compactHistory,
+              stage: currentStage,
+              mode: customerState.mode,
+              systemPrompt: sysPrompt,
+              attachments: mappedAtts,
+            }),
+          },
+          "一時的な通信エラーが発生しました。少し待ってからもう一度お試しください。"
+        );
+        if (isStaleReq() || apiRes.aborted) {
+          if (!isStaleReq()) liveBubble.textContent = "（応答を停止しました）";
+          return;
+        }
+        if (apiRes.authExpired) {
+          setStage(currentStage);
+          liveBubble.textContent = apiRes.error;
+          renderCustomerRecoveryNotice("auth_expired", apiRes.error);
+          return;
+        }
+        if (apiRes.consentRequired) {
           liveBubble.textContent = "利用規約が更新されました。同意のうえ再度お試しください。";
           return;
         }
-        if (res.status === 402 || data.error === "QUOTA_EXHAUSTED") {
-          liveBubble.textContent = formatCustomerApiError(res.status, data);
+        if (apiRes.status === 402 || (apiRes.data && apiRes.data.error === "QUOTA_EXHAUSTED")) {
+          liveBubble.textContent = apiRes.error;
           return;
         }
-        if (!res.ok) {
-          throw new Error(
-            formatCustomerApiError(
-              res.status,
-              data,
-              "一時的な通信エラーが発生しました。少し待ってからもう一度お試しください。"
-            )
-          );
+        if (!apiRes.ok) {
+          throw new Error(apiRes.error);
         }
+        const data = apiRes.data || {};
         const parsed = parseAiDirectives(data.text || "（応答を取得できませんでした）");
+        const isOutOfScopeBlock = Array.isArray(data.blockedOutOfScope) && data.blockedOutOfScope.length > 0;
         chatHistory.push({ role: "user", text: historyText });
         chatHistory.push({ role: "ai", text: sanitizeChatHistoryText(parsed.cleanText) });
-        await applyParsedAiTurn(parsed, true, liveBubble, myEpoch, {
+        await applyParsedAiTurn(parsed, !isOutOfScopeBlock, liveBubble, myEpoch, {
           truncated: Boolean(data && data.truncated),
           myReqId,
+          blockedOutOfScope: isOutOfScopeBlock,
         });
         return;
       } catch (err) {
@@ -3909,7 +4285,9 @@ export function bootLinqStudio() {
         liveBubble.textContent = userCancelledRequest || (err && err.name === "AbortError")
           ? "（応答を停止しました）"
           : `エラー: ${err.message}`;
-        void refreshCustomerQuota();
+        if (customerState.sessionStatus === "ready") {
+          void refreshCustomerQuota();
+        }
         return;
       } finally {
         inFlightControllers.delete(ctrl);
@@ -4959,6 +5337,8 @@ export function bootLinqStudio() {
       brainLoadedOk,
       liveBackendAvailable,
       customerMode: customerState.active,
+      customerSessionStatus: customerState.sessionStatus,
+      customerSessionError: customerState.sessionError,
       userProfile: normalizeUserProfile(customerState.profile),
       isSending,
       isRestoringSession,
@@ -5032,6 +5412,11 @@ export function bootLinqStudio() {
           "こんにちは。作りたい仕組みや困りごとを教えてください。\n既存SaaS・公式MCP・安全な実績OSSをリンクし、最小のツナギと機械検証ゲートで8工程を順に進めます。"
         );
       }
+    }
+    if (customerState.active && customerState.sessionStatus === "auth_expired") {
+      renderCustomerRecoveryNotice("auth_expired", customerState.sessionError);
+    } else if (customerState.active && customerState.sessionStatus === "error") {
+      renderCustomerRecoveryNotice("error", customerState.sessionError);
     }
   });
 }
