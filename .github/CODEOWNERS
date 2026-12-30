@@ -1,0 +1,13 @@
+/AGENTS.md @rahiseko-alt
+/CLAUDE.md @rahiseko-alt
+/TEMPLATE_VERSION @rahiseko-alt
+/.agents/ @rahiseko-alt
+/.claude/ @rahiseko-alt
+/.codex/ @rahiseko-alt
+/.githooks/ @rahiseko-alt
+/scripts/hooks/ @rahiseko-alt
+/scripts/sync_template.py @rahiseko-alt
+/scripts/check_setup.py @rahiseko-alt
+/scripts/setup_github_protection.py @rahiseko-alt
+/docs/security/ @rahiseko-alt
+/.github/ @rahiseko-alt

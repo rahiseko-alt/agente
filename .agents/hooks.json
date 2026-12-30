@@ -1,0 +1,23 @@
+{
+  "multi-ai-guard": {
+    "SessionStart": [
+      {
+        "type": "command",
+        "command": "python3 ../scripts/hooks/guard.py --agent antigravity --event session_start",
+        "timeout": 10
+      }
+    ],
+    "PreToolUse": [
+      {
+        "matcher": "replace_file_content|write_to_file|run_command|save_skill|update_skill|delete_skill",
+        "hooks": [
+          {
+            "type": "command",
+            "command": "python3 ../scripts/hooks/guard.py --agent antigravity --event pre_tool_use",
+            "timeout": 10
+          }
+        ]
+      }
+    ]
+  }
+}

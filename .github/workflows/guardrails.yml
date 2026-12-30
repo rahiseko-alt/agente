@@ -130,7 +130,7 @@ jobs:
 
           root = Path(".")
           exclude_dirs = {".git", "node_modules"}
-          exclude_files = {".github/workflows/guardrails.yml"}
+          exclude_files = {".github/workflows/guardrails.yml", ".github/CODEOWNERS", "scripts/hooks/guard.py", "tests/test_multi_ai_guard.py"}
           allowed_env_names = {".env.example", ".env.sample", ".env.template"}
 
           shared_cfg = json.loads(Path("docs/security/shared-config.json").read_text(encoding="utf-8"))["secrets"]
@@ -1333,6 +1333,7 @@ jobs:
           python3 tools/live-monitor/tests/backend_security_suite.py
           python3 tools/live-monitor/tests/workspace_rollback_suite.py
           node workers/tests/worker_customer_suite.mjs
+          python3 -m unittest tests/test_multi_ai_guard.py -v
 
       - name: 16. 実ブラウザ Playwright E2E ＆ 依存パッケージ継続脆弱性検査（E-03 / E-05）
         run: |

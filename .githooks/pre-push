@@ -1,0 +1,37 @@
+#!/usr/bin/env python3
+"""Cross-platform Git pre-push hook protecting main/master from direct pushes.
+
+Enabled automatically by guard.py on SessionStart (or `python3 scripts/check_setup.py --fix`).
+Explicit human override for template maintenance only:
+    ALLOW_MAIN_PUSH=1 git push origin main
+"""
+
+from __future__ import annotations
+
+import os
+import sys
+
+PROTECTED_REFS = {"refs/heads/main", "refs/heads/master"}
+
+
+def main() -> int:
+    if os.environ.get("ALLOW_MAIN_PUSH") == "1":
+        return 0
+
+    for raw_line in sys.stdin:
+        parts = raw_line.strip().split()
+        if len(parts) < 4:
+            continue
+        _local_ref, _local_sha, remote_ref, _remote_sha = parts[:4]
+        if remote_ref in PROTECTED_REFS:
+            sys.stderr.write(
+                "\n[pre-push] main / master への直接 push をブロックしました。\n"
+                "  → 作業ブランチを切って PR 経由で反映してください。\n"
+                "  → 本人が意図的に直接反映する場合のみ: ALLOW_MAIN_PUSH=1 git push ...\n\n"
+            )
+            return 1
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())
