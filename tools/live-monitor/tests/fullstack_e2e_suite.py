@@ -596,8 +596,18 @@ def main():
             assert after6["requirementsLocked"] is True, f"requirementsLocked wiped! {after6}"
             assert after6["explorationVerified"] is True, f"explorationVerified wiped! {after6}"
             assert after6["filesCount"] == 4, f"saved files wiped! {after6}"
+
+            # ST-43 regression: Stage 1 block containing a change keyword ("追加") must NOT wipe lock/exploration/files
+            page6.fill("#chatInput", "ここにStripeでクレジットカード決済機能を追加してください")
+            page6.click(".send-btn")
+            page6.wait_for_function("() => !window.__LINQ_STUDIO__.getDiagnosticState().isSending", timeout=10000)
+            page6.wait_for_timeout(400)
+            after6b = page6.evaluate("() => window.__LINQ_STUDIO__.getDiagnosticState()")
+            assert after6b["requirementsLocked"] is True, f"ST-43 requirementsLocked wiped! {after6b}"
+            assert after6b["explorationVerified"] is True, f"ST-43 explorationVerified wiped! {after6b}"
+            assert after6b["filesCount"] == 4, f"ST-43 saved files wiped! {after6b}"
             ctx6.close()
-            print("PASS [FS-6]: Stage 1 block preserves requirements lock, exploration evidence, and saved files")
+            print("PASS [FS-6]: Stage 1 block (incl. '追加' keyword) preserves requirements lock, exploration evidence, and saved files")
 
             # ------------------------------------------------------------------
             # FS-7: Version mismatch notice (no auto-reload), 401 draft save/restore, 1x 503 AI_RATE_LIMITED retry

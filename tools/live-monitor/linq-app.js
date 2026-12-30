@@ -42,6 +42,7 @@ import {
   validateAndBuildRestoredSession,
   selectRelevantLessons,
   buildStandardZipBytes,
+  computeCanonicalBrainHash,
 } from "./linq-core.js";
 
 import {
@@ -142,7 +143,7 @@ export function bootLinqStudio() {
   let sharedRequirementSlots = null;
 
   // Customer Self-Serve Mode State (ADR-0010)
-  const CLIENT_APP_VERSION = "2026-12-30.p0";
+  const CLIENT_APP_VERSION = "2026-12-30.p1";
   const CUSTOMER_MODE_KEY = "linq_customer_mode_v1";
   const USER_PROFILE_KEY = "linq_user_profile_v1";
   const PENDING_DRAFT_KEY = "linq_pending_draft_v1";
@@ -1228,6 +1229,10 @@ export function bootLinqStudio() {
       ) {
         throw new Error("必須フィールド（corePrompt / stageSkills / studioDirectives / sourceHash）が欠落または破損しています");
       }
+      const computedBrainHash = await computeCanonicalBrainHash(brain);
+      if (computedBrainHash.toLowerCase() !== brain.sourceHash.toLowerCase()) {
+        throw new Error("agente-brain.json の本文ハッシュが sourceHash と一致しません（改ざんまたは不整合の疑い）");
+      }
       const sc = brain.sharedConfig;
       if (
         !sc ||
@@ -2081,7 +2086,7 @@ export function bootLinqStudio() {
     }
   }
 
-  async function callStatelessAI(systemPrompt, userPrompt, revCfg, signal) {
+  async function callStatelessAI(systemPrompt, userPrompt, revCfg, signal, opts = {}) {
     if (customerState.active) {
       const ready = await ensureCustomerSessionReady();
       if (!ready.ok) {
@@ -2128,7 +2133,12 @@ export function bootLinqStudio() {
       if (!apiRes.ok) {
         throw new Error(apiRes.error);
       }
-      return String((apiRes.data && apiRes.data.text) || "").trim();
+      const text = String((apiRes.data && apiRes.data.text) || "").trim();
+      const finishReason = String((apiRes.data && apiRes.data.finishReason) || "");
+      const truncated = Boolean(
+        (apiRes.data && apiRes.data.truncated) || finishReason.toUpperCase() === "MAX_TOKENS"
+      );
+      return opts.withMeta ? { text, truncated, finishReason } : text;
     }
 
     const { provider, baseUrl, model, key } = revCfg;
@@ -2216,7 +2226,7 @@ export function bootLinqStudio() {
       outText = parts.map((p) => p.text || "").join("").trim();
     }
     recordProjectUsage(provider, model, inChars, outText.length, apiUsage, 0);
-    return outText;
+    return opts.withMeta ? { text: outText, truncated: false, finishReason: "" } : outText;
   }
 
   async function runIndependentReview(autoFixDepth = 0, isRecursiveAutoFix = false) {
@@ -2355,12 +2365,15 @@ export function bootLinqStudio() {
       const myReviewCtrl = new AbortController();
       reviewAbortController = myReviewCtrl;
       try {
-        const reply = await callStatelessAI(
+        const reviewResp = await callStatelessAI(
           reviewerSystem,
           `承認済み要件（仕様v${mySpecVersion} / SHA-256: ${mySpecHash}）:\n${flowState.requirementsText}\n\n以下の最終納品対象ファイル群（全${entries.length}件・全文）を独立レビューしてください。\n\n${bundle}`,
           revCfg,
-          myReviewCtrl.signal
+          myReviewCtrl.signal,
+          { withMeta: true }
         );
+        const reply = typeof reviewResp === "object" && reviewResp ? String(reviewResp.text || "") : String(reviewResp || "");
+        const reviewTruncated = Boolean(typeof reviewResp === "object" && reviewResp && reviewResp.truncated);
         if (myEpoch !== sessionEpoch || myProjectId !== flowState.projectId) return;
         if (!isSpecUnchanged()) {
           flowState.reviewPassed = false;
@@ -2374,7 +2387,13 @@ export function bootLinqStudio() {
           return;
         }
 
-        const verdict = evaluateReviewVerdict(reply);
+        const verdict = reviewTruncated
+          ? {
+              passed: false,
+              cleanReport: reply,
+              reason: "レビュー出力が文字数上限（MAX_TOKENS）で途中終了したため、安全側（不合格）として判定しました。",
+            }
+          : evaluateReviewVerdict(reply);
         const passed = verdict.passed;
         const cleanReport = verdict.cleanReport || reply;
         flowState.lastReviewReport = verdict.reason ? `【判定ガード】${verdict.reason}\n\n${cleanReport}` : cleanReport;
@@ -4224,7 +4243,8 @@ export function bootLinqStudio() {
     }
 
     // C-3 / P0: Compare user message against locked approvedSlots; invalidate old approval on any spec change
-    if (!skipSpecInvalidation) {
+    // In customer mode, defer invalidation until /api/chat confirms the turn was not rejected (out-of-scope / 401 / 402 / network error).
+    if (!skipSpecInvalidation && !customerState.active) {
       if (flowState.requirementsLocked) {
         if (isRequirementChangeMessage(text, currentStage, true, flowState.approvedSlots || flowState.requirementsText)) {
           invalidateRequirementsLock("🔄 要件に関する変更・新しい条件指定を検知したため、以前の承認を解除しました（新しい要件で再承認が必要です）。");
@@ -4329,6 +4349,16 @@ export function bootLinqStudio() {
         const data = apiRes.data || {};
         const parsed = parseAiDirectives(data.text || "（応答を取得できませんでした）");
         const isOutOfScopeBlock = Array.isArray(data.blockedOutOfScope) && data.blockedOutOfScope.length > 0;
+        if (!skipSpecInvalidation && !isOutOfScopeBlock) {
+          if (flowState.requirementsLocked) {
+            if (isRequirementChangeMessage(text, currentStage, true, flowState.approvedSlots || flowState.requirementsText)) {
+              invalidateRequirementsLock("🔄 要件に関する変更・新しい条件指定を検知したため、以前の承認を解除しました（新しい要件で再承認が必要です）。");
+            }
+          } else if (document.querySelector(".req-approve-btn:not(:disabled)") || isRequirementChangeMessage(text, currentStage, false)) {
+            flowState.specVersion += 1;
+            disableStaleApproveButtons();
+          }
+        }
         chatHistory.push({ role: "user", text: historyText });
         chatHistory.push({ role: "ai", text: sanitizeChatHistoryText(parsed.cleanText) });
         await applyParsedAiTurn(parsed, !isOutOfScopeBlock, liveBubble, myEpoch, {
@@ -5169,6 +5199,8 @@ export function bootLinqStudio() {
     }
   });
 
+  let lastSendStartedAt = 0;
+
   chatForm.addEventListener("submit", async (ev) => {
     ev.preventDefault();
     if (isRestoringSession || (attachmentLoadingCount > 0 && !isSending && !flowState.reviewRunning)) {
@@ -5176,6 +5208,9 @@ export function bootLinqStudio() {
     }
     // B-1: Unified Stop across chat, streaming, independent review, auto-fix, OSS search, and local CLI!
     if (isSending || flowState.reviewRunning) {
+      if (isSending && !flowState.reviewRunning && Date.now() - lastSendStartedAt < 400) {
+        return;
+      }
       activeRequestId += 1;
       abortAllInFlightRequests();
       await cancelBackendIfRunning();
@@ -5196,6 +5231,7 @@ export function bootLinqStudio() {
     const submitEpoch = sessionEpoch;
     const myReqId = ++activeRequestId;
     userCancelledRequest = false;
+    lastSendStartedAt = Date.now();
     isSending = true;
     updateSendButtonState();
     updateMachineBar();

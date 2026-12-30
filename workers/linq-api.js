@@ -384,6 +384,8 @@ function maskDiagnosticDetail(raw) {
     .replace(/([?&]key=)[^&\s"']+/gi, "$1[REDACTED]")
     .replace(/Bearer\s+[A-Za-z0-9._\-]+/gi, "Bearer [REDACTED]")
     .replace(/gemini-[a-z0-9.\-]+/gi, "[MODEL]")
+    .replace(/\b(?:GEMINI_API_KEY|ADMIN_API_TOKEN|CLOUDFLARE_API_TOKEN|CF_ACCESS_AUD)\b/gi, "[REDACTED_ENV]")
+    .replace(/\b(?:Hydrogen|Neon|Carbon)\b/gi, "[TIER]")
     .replace(/\s+/g, " ")
     .trim()
     .slice(0, DIAGNOSTIC_LOG_MAX_DETAIL_CHARS);
@@ -909,16 +911,25 @@ async function handleAiProxy(request, env, endpointName, fetchImpl, requestId = 
     return jsonResponse({ error: "EMPTY_INPUT", requestId: rid }, 400, rid);
   }
 
+  const MAX_RAW_HISTORY_CHARS = 75_000;
   const systemPrompt = String(body?.systemPrompt || "").slice(0, 20_000);
-  const attachments = Array.isArray(body?.attachments) ? body.attachments.slice(0, 6) : [];
+  const rawHistoryChars = Array.isArray(body?.history)
+    ? body.history.reduce((acc, h) => acc + String((h && (h.text ?? h.content)) || "").length, 0)
+    : 0;
+  const allAttachments = Array.isArray(body?.attachments) ? body.attachments : [];
+  const rawAttChars = allAttachments.reduce(
+    (acc, a) =>
+      acc +
+      (a && typeof a.text === "string" ? a.text.length : 0) +
+      (a && typeof a.base64 === "string" ? a.base64.length : 0),
+    0
+  );
+  const attachments = allAttachments.slice(0, 6);
   const normalizedHistory = normalizeHistoryForGemini(body?.history);
-  const attTextConcat = attachments
-    .map((a) => (a && typeof a.text === "string" ? a.text.slice(0, 15_000) : ""))
-    .join("\n");
   const historyChars = normalizedHistory.reduce((acc, h) => acc + h.text.length, 0);
-  const totalInputChars = systemPrompt.length + userText.length + attTextConcat.length + historyChars;
+  const totalInputChars = systemPrompt.length + userText.length + rawAttChars + historyChars;
 
-  if (totalInputChars > MAX_INPUT_CHARS) {
+  if (totalInputChars > MAX_INPUT_CHARS || rawHistoryChars > MAX_RAW_HISTORY_CHARS) {
     await recordDiagnosticLog(env.DB, {
       requestId: rid,
       email: auth.email,
@@ -928,7 +939,7 @@ async function handleAiProxy(request, env, endpointName, fetchImpl, requestId = 
       stage: endpointName === "review" ? "review" : body?.stage || "hearing",
       httpStatus: 413,
       errorCode: "INPUT_TOO_LARGE",
-      errorDetail: `chars=${totalInputChars}`,
+      errorDetail: `chars=${totalInputChars},rawHistory=${rawHistoryChars}`,
       elapsedMs: Date.now() - startedAt,
     });
     return jsonResponse(
@@ -1214,7 +1225,7 @@ async function handleAdminAddCredits(request, env) {
   }
 
   const email = String(body?.email || "").trim().toLowerCase();
-  const addCredits = Number(body?.addCredits);
+  const addCredits = typeof body?.addCredits === "number" ? body.addCredits : NaN;
   const idempotencyKey = String(body?.idempotencyKey || "").trim();
   const month = String(body?.month || getCurrentJstMonth()).trim();
   const note = String(body?.note || "").slice(0, 200);

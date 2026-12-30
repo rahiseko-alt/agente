@@ -1105,17 +1105,20 @@ export function ensureDeliverableReadme(filesMap) {
 }
 
 const WINDOWS_RESERVED_NAME_RE = /^(?:CON|PRN|AUX|NUL|COM[1-9]|LPT[1-9])(?:\.|$)/i;
+const FORBIDDEN_PATH_SEGMENTS = new Set(["__proto__", "constructor", "prototype", ".git", ".npmrc", ".ssh"]);
+const SENSITIVE_DOTFILE_RE = /^\.env(?:\.|$)/i;
 
 export function sanitizeFilePath(rawPath) {
   const raw = String(rawPath ?? "").replace(/\\/g, "/").trim();
   if (!raw || raw.includes("\0")) return "";
-  if (/^[A-Za-z]:/.test(raw) || raw.startsWith("//")) return "";
-  const segs = raw.replace(/^\/+/, "").split("/");
+  if (/^[A-Za-z]:/.test(raw) || raw.startsWith("/")) return "";
+  const segs = raw.split("/");
   const clean = [];
   for (const s of segs) {
     if (!s || s === ".") continue;
     if (s === "..") return "";
     if (WINDOWS_RESERVED_NAME_RE.test(s) || /[.\s]$/.test(s)) return "";
+    if (FORBIDDEN_PATH_SEGMENTS.has(s.toLowerCase()) || SENSITIVE_DOTFILE_RE.test(s)) return "";
     clean.push(s);
   }
   return clean.join("/");
@@ -1265,6 +1268,19 @@ export function runMechanicalStaticChecks(filesMap, sharedSecrets) {
         const jsSyntaxErr = checkJavaScriptSyntax(sm[1]);
         if (jsSyntaxErr) {
           issues.push(`${path}: インライン <script> のJavaScript構文エラー (${jsSyntaxErr})`);
+        }
+      }
+      const scriptSrcRe = /<script\b[^>]*\bsrc\s*=\s*["']([^"']+)["']/ig;
+      const baseDir = path.includes("/") ? path.slice(0, path.lastIndexOf("/") + 1) : "";
+      let ssm;
+      while ((ssm = scriptSrcRe.exec(text)) !== null) {
+        const rawSrc = String(ssm[1] || "").trim();
+        if (!rawSrc || /^(?:https?:|\/\/|data:|blob:|mailto:|#)/i.test(rawSrc)) continue;
+        const cleanSrc = rawSrc.split(/[?#]/)[0].trim();
+        if (!cleanSrc) continue;
+        const resolved = cleanSrc.startsWith("/") ? "" : sanitizeFilePath(baseDir + cleanSrc);
+        if (!resolved || !filesMap.has(resolved)) {
+          issues.push(`${path}: 参照先ローカルスクリプト "${rawSrc}" が成果物ファイル群に存在しません`);
         }
       }
     }
@@ -2146,4 +2162,42 @@ export function buildStandardZipBytes(entries) {
   for (const p of centralParts) { out.set(p, pos); pos += p.length; }
   out.set(eocd, pos);
   return out;
+}
+
+function canonicalJsonStringify(val) {
+  if (val === null || val === undefined) return "null";
+  if (typeof val === "boolean") return val ? "true" : "false";
+  if (typeof val === "number") return Number.isFinite(val) ? String(val) : "null";
+  if (typeof val === "string") return JSON.stringify(val);
+  if (Array.isArray(val)) {
+    return "[" + val.map((item) => canonicalJsonStringify(item)).join(", ") + "]";
+  }
+  if (typeof val === "object") {
+    const keys = Object.keys(val)
+      .filter((k) => val[k] !== undefined)
+      .sort((a, b) => (a < b ? -1 : a > b ? 1 : 0));
+    return (
+      "{" +
+      keys.map((k) => `${JSON.stringify(k)}: ${canonicalJsonStringify(val[k])}`).join(", ") +
+      "}"
+    );
+  }
+  return "null";
+}
+
+export async function computeCanonicalBrainHash(brainObj) {
+  const src = brainObj && typeof brainObj === "object" ? brainObj : {};
+  const subset = {
+    loadedFiles: src.loadedFiles === undefined ? null : src.loadedFiles,
+    skills: src.skills === undefined ? null : src.skills,
+    corePrompt: src.corePrompt === undefined ? null : src.corePrompt,
+    customerCorePrompt: src.customerCorePrompt === undefined ? null : src.customerCorePrompt,
+    stageSkills: src.stageSkills === undefined ? null : src.stageSkills,
+    studioDirectives: src.studioDirectives === undefined ? null : src.studioDirectives,
+    customerDirectives: src.customerDirectives === undefined ? null : src.customerDirectives,
+    activeLessons: src.activeLessons === undefined ? null : src.activeLessons,
+    brainPrompt: src.brainPrompt === undefined ? null : src.brainPrompt,
+    sharedConfig: src.sharedConfig === undefined ? null : src.sharedConfig,
+  };
+  return sha256Hex(canonicalJsonStringify(subset));
 }
