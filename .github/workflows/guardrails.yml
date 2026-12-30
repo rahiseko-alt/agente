@@ -130,7 +130,7 @@ jobs:
 
           root = Path(".")
           exclude_dirs = {".git", "node_modules"}
-          exclude_files = {".github/workflows/guardrails.yml", ".github/CODEOWNERS", "scripts/hooks/guard.py", "tests/test_multi_ai_guard.py"}
+          exclude_files = {".github/workflows/guardrails.yml"}
           allowed_env_names = {".env.example", ".env.sample", ".env.template"}
 
           shared_cfg = json.loads(Path("docs/security/shared-config.json").read_text(encoding="utf-8"))["secrets"]
@@ -197,7 +197,7 @@ jobs:
 
           root = Path(".")
           exclude_dirs = {".git", "stock", "node_modules"}
-          exclude_files = {".github/workflows/guardrails.yml"}
+          exclude_files = {".github/workflows/guardrails.yml", ".github/CODEOWNERS", "scripts/hooks/guard.py", "tests/test_multi_ai_guard.py"}
 
           forbidden_patterns = [
               (re.compile(r"\.claude/"), "ツール固有フォルダ '.claude/'"),
