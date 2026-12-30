@@ -5,7 +5,7 @@
  * 内部原価（円）やモデル ID（Hydrogen / Neon / Carbon）は顧客向けレスポンスへ一切返さない。
  */
 
-export const LINQ_APP_VERSION = "2026-12-30.p0";
+export const LINQ_APP_VERSION = "2026-12-30.p1";
 export const TERMS_VERSION = "2026-12-16.v2";
 
 /**
@@ -82,7 +82,7 @@ export const THINKING_LEVEL_BY_STAGE = Object.freeze({
 
 export function resolveThinkingLevel(stageRaw) {
   const stage = String(stageRaw || "hearing").toLowerCase();
-  return THINKING_LEVEL_BY_STAGE[stage] || "low";
+  return Object.hasOwn(THINKING_LEVEL_BY_STAGE, stage) ? THINKING_LEVEL_BY_STAGE[stage] : "low";
 }
 
 /** 難しい工程（設計・実装・独立レビュー・デバッグ） */
@@ -295,7 +295,7 @@ const NON_EXECUTABLE_DOC_EXT_RE = /\.(?:md|markdown|txt|csv|tsv)$/i;
 const NEGATION_TAIL_RE = /(?:は|を)?(?:不要|なし|無し|いらない|使わない|入れない|やめる|対応外|含まない|除外)/;
 
 export function detectOutOfScopeInRequest(text) {
-  const src = String(text || "");
+  const src = String(text || "").normalize("NFKC");
   if (!src.trim()) return [];
   const hits = [];
   for (const rule of OUT_OF_SCOPE_RULES) {

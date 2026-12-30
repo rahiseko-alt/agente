@@ -2159,4 +2159,131 @@ await test("20. P0 観測性・版数同期・キャッシュヘッダ・上流4
   assert.ok(legacyDb._metrics.ddlCount > 0, "欠落時のみフォールバック DDL が実行されること");
 });
 
+await test("21. ブラインドテスト検出修正回帰（BS-13文字列金額拒否・BS-16巨大添付/履歴413・BS-18 constructor防御・BS-19環境変数/ティア名マスク・BS-30全角対象外遮断）", async () => {
+  // BS-18: resolveThinkingLevel("constructor") must not hit Object.prototype
+  assert.equal(resolveThinkingLevel("constructor"), "low");
+  assert.equal(resolveThinkingLevel("__proto__"), "low");
+  assert.equal(resolveThinkingLevel("toString"), "low");
+
+  // BS-30: Full-width ASCII out-of-scope requests must be blocked via NFKC normalization
+  assert.ok(detectOutOfScopeInRequest("Ｓｔｒｉｐｅで決済したい").length >= 1);
+  assert.ok(detectOutOfScopeInRequest("Ｆｉｒｅｂａｓｅで共有DB").length >= 1);
+
+  const db = createMockD1();
+  const env = makeEnv(db);
+  const jwt = await makeValidJwt("bt12-reg@example.com");
+
+  const consentRes = await handleWorkerRequest(
+    new Request("https://linq.example/api/consent", {
+      method: "POST",
+      headers: { "Cf-Access-Jwt-Assertion": jwt, "Content-Type": "application/json" },
+      body: JSON.stringify({
+        termsVersion: TERMS_VERSION,
+        termsSha256: await computeSha256Hex(TERMS_TEXT),
+        scrolledToBottom: true,
+        checkboxChecked: true,
+      }),
+    }),
+    env
+  );
+  assert.equal(consentRes.status, 200);
+
+  // BS-13: String addCredits: "1000" rejected with 400
+  const strGrantRes = await handleWorkerRequest(
+    new Request("https://linq.example/api/admin/credits", {
+      method: "POST",
+      headers: { Authorization: `Bearer ${TEST_ADMIN_TOKEN}`, "Content-Type": "application/json" },
+      body: JSON.stringify({ email: "bt12-reg@example.com", addCredits: "1000", idempotencyKey: "str-grant-1" }),
+    }),
+    env
+  );
+  assert.equal(strGrantRes.status, 400, "文字列の addCredits は 400 で拒否すること");
+
+  // BS-16: Oversized history & oversized base64 attachment rejected with 413 before upstream
+  let upstreamCalls = 0;
+  const countFetch = async () => {
+    upstreamCalls += 1;
+    return new Response(JSON.stringify({ candidates: [] }), { status: 200 });
+  };
+  const hugeHistory = Array.from({ length: 40 }, (_, i) => ({
+    role: i % 2 === 0 ? "user" : "ai",
+    text: "あ".repeat(2000),
+  }));
+  const hist413Res = await handleWorkerRequest(
+    new Request("https://linq.example/api/chat", {
+      method: "POST",
+      headers: { "Cf-Access-Jwt-Assertion": jwt, "Content-Type": "application/json" },
+      body: JSON.stringify({ text: "hello", history: hugeHistory, stage: "hearing", mode: "normal" }),
+    }),
+    env,
+    undefined,
+    countFetch
+  );
+  assert.equal(hist413Res.status, 413, "巨大 history は切り詰め前に 413 拒否すること");
+
+  const b64413Res = await handleWorkerRequest(
+    new Request("https://linq.example/api/chat", {
+      method: "POST",
+      headers: { "Cf-Access-Jwt-Assertion": jwt, "Content-Type": "application/json" },
+      body: JSON.stringify({
+        text: "画像確認",
+        attachments: [{ name: "bomb.png", mime: "image/png", base64: "A".repeat(200_000) }],
+        stage: "hearing",
+        mode: "normal",
+      }),
+    }),
+    env,
+    undefined,
+    countFetch
+  );
+  assert.equal(b64413Res.status, 413, "巨大 base64 添付は 413 拒否すること");
+
+  // BS-30 end-to-end: full-width Stripe request blocked at 0 upstream calls
+  const fwRes = await handleWorkerRequest(
+    new Request("https://linq.example/api/chat", {
+      method: "POST",
+      headers: { "Cf-Access-Jwt-Assertion": jwt, "Content-Type": "application/json" },
+      body: JSON.stringify({ text: "Ｓｔｒｉｐｅで決済したい", stage: "hearing", mode: "normal" }),
+    }),
+    env,
+    undefined,
+    countFetch
+  );
+  assert.equal(fwRes.status, 200);
+  const fwData = await fwRes.json();
+  assert.ok(Array.isArray(fwData.blockedOutOfScope) && fwData.blockedOutOfScope.length >= 1);
+  assert.equal(upstreamCalls, 0, "413 および全角対象外ブロックで上流 API は0回であること");
+
+  // BS-19: GEMINI_API_KEY and Hydrogen masked in diagnostic_logs.error_detail
+  const leak429Fetch = async () =>
+    new Response(
+      JSON.stringify({
+        error: {
+          message: "Quota exceeded for AIzaSySecretKeyLeak9876543210 using GEMINI_API_KEY model gemini-2.5-pro Hydrogen",
+        },
+      }),
+      { status: 429, headers: { "Content-Type": "application/json" } }
+    );
+  const err429Res = await handleWorkerRequest(
+    new Request("https://linq.example/api/chat", {
+      method: "POST",
+      headers: { "Cf-Access-Jwt-Assertion": jwt, "Content-Type": "application/json" },
+      body: JSON.stringify({ text: "通常質問", stage: "constructor", mode: "normal" }),
+    }),
+    env,
+    undefined,
+    leak429Fetch
+  );
+  assert.equal(err429Res.status, 503);
+  const err429Data = await err429Res.json();
+  const diagRow = db._raw
+    .prepare("SELECT error_detail FROM diagnostic_logs WHERE request_id = ?")
+    .get(err429Data.requestId);
+  assert.ok(diagRow, "診断ログが記録されていること");
+  assert.ok(!diagRow.error_detail.includes("GEMINI_API_KEY"), "GEMINI_API_KEY がマスクされること");
+  assert.ok(!diagRow.error_detail.includes("Hydrogen"), "Hydrogen がマスクされること");
+  assert.ok(!diagRow.error_detail.includes("AIzaSy"), "AIzaSy がマスクされること");
+  assert.ok(!diagRow.error_detail.includes("gemini-"), "gemini- モデル名がマスクされること");
+});
+
 console.log(`ALL ${passed} CUSTOMER WORKER TESTS PASSED.`);

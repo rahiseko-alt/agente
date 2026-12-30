@@ -31,6 +31,8 @@ import {
   sha256Hex,
   computeFilesDigestSha256,
   buildStandardZipBytes,
+  sanitizeFilePath,
+  computeCanonicalBrainHash,
 } from "../linq-core.js";
 import {
   checkJavaScriptSyntax,
@@ -769,6 +771,57 @@ const VALID_10_SLOTS_TEXT = [
     customSlotSpecs: SHARED_CFG.requirementSlots,
   });
   assert.equal(restoredUnsafePartial.state.flowState.buildPlan.partialFile, null);
+}
+
+// Blind test regressions: BS-32, BS-33, BS-47, BS-48
+{
+  // BS-32 & BS-33: sanitizeFilePath rejects absolute paths, sensitive dotfiles, and prototype-pollution segments
+  assert.equal(sanitizeFilePath("/etc/shadow"), "");
+  assert.equal(sanitizeFilePath(".env"), "");
+  assert.equal(sanitizeFilePath(".env.local"), "");
+  assert.equal(sanitizeFilePath("__proto__/evil.js"), "");
+  assert.equal(sanitizeFilePath("constructor/evil.js"), "");
+  assert.equal(sanitizeFilePath("prototype/evil.js"), "");
+  assert.equal(sanitizeFilePath(".git/config"), "");
+  assert.equal(sanitizeFilePath("./src/app.js"), "src/app.js");
+
+  const protoBackup = {
+    v: 4,
+    stage: "build",
+    parts: { oss: [], skill: [], lib: [], mcp: [] },
+    flowState: { projectId: "proj-proto-block", specVersion: 1 },
+    filesCount: 1,
+    files: [["__proto__/evil.js", "x"]],
+    chatHistory: [],
+  };
+  const protoRes = await validateAndBuildRestoredSession(protoBackup, {
+    customSlotSpecs: SHARED_CFG.requirementSlots,
+  });
+  assert.equal(protoRes.ok, false, "__proto__/evil.js backup must be rejected");
+
+  // BS-47: missing local <script src="./missing.js"> flagged while present file & external URL pass
+  const missingScriptIssues = runMechanicalStaticChecks(
+    new Map([["index.html", '<!doctype html><html><head></head><body><script src="./missing.js"></script></body></html>']]),
+    SHARED_CFG.secrets,
+  );
+  assert.ok(
+    missingScriptIssues.some((msg) => msg.includes("./missing.js")),
+    `expected missing script issue, got: ${missingScriptIssues.join("; ")}`
+  );
+  const okScriptIssues = runMechanicalStaticChecks(
+    new Map([
+      ["index.html", '<!doctype html><html><head></head><body><script src="https://cdn.example/lib.js"></script><script src="./app.js"></script></body></html>'],
+      ["app.js", "console.log('ok');\n"],
+    ]),
+    SHARED_CFG.secrets,
+  );
+  assert.equal(okScriptIssues.length, 0, `valid script refs must pass, got: ${okScriptIssues.join("; ")}`);
+
+  // BS-48: computeCanonicalBrainHash matches real agente-brain.json and catches tampered copy
+  const realBrain = JSON.parse(fs.readFileSync(path.join(__dirname, "..", "agente-brain.json"), "utf8"));
+  assert.equal(await computeCanonicalBrainHash(realBrain), realBrain.sourceHash);
+  const tamperedBrain = { ...realBrain, customerDirectives: "TAMPERED_DIRECTIVES" };
+  assert.notEqual(await computeCanonicalBrainHash(tamperedBrain), realBrain.sourceHash);
 }
 
 console.log("OK: structural_audit_suite.mjs 全構造検証・異常系テスト合格");
