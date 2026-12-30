@@ -142,8 +142,31 @@ export function bootLinqStudio() {
   let sharedRequirementSlots = null;
 
   // Customer Self-Serve Mode State (ADR-0010)
+  const CLIENT_APP_VERSION = "2026-12-30.p0";
   const CUSTOMER_MODE_KEY = "linq_customer_mode_v1";
   const USER_PROFILE_KEY = "linq_user_profile_v1";
+  const PENDING_DRAFT_KEY = "linq_pending_draft_v1";
+  let multiTabWarned = false;
+  let versionMismatchNotified = false;
+
+  function savePendingDraft(rawText) {
+    const val = String(rawText || "");
+    if (!val.trim()) return;
+    try {
+      sessionStorage.setItem(PENDING_DRAFT_KEY, val);
+    } catch (_) {}
+  }
+
+  function consumePendingDraft() {
+    try {
+      const val = sessionStorage.getItem(PENDING_DRAFT_KEY);
+      if (val !== null) {
+        sessionStorage.removeItem(PENDING_DRAFT_KEY);
+        return val;
+      }
+    } catch (_) {}
+    return "";
+  }
   const PROFILE_FIELD_SPECS = [
     { key: "industry", label: "業種・お仕事内容", maxLen: 300, multiline: false },
     { key: "users_and_approver", label: "使う人・人数・決裁者", maxLen: 300, multiline: false },
@@ -191,6 +214,8 @@ export function bootLinqStudio() {
     sessionStatus: isHostedCustomerApp ? "loading" : "idle",
     sessionError: "",
     sessionHttpStatus: 0,
+    serverAppVersion: "",
+    versionMismatch: false,
     email: "",
     mode: (() => {
       try {
@@ -532,19 +557,34 @@ export function bootLinqStudio() {
 
   function formatCustomerApiError(status, data, fallbackMessage) {
     const code = String((data && data.error) || "").trim().toUpperCase();
+    const requestId = data && typeof data.requestId === "string" ? data.requestId.trim() : "";
+    const withReqId = (msg) => {
+      if (requestId && !msg.includes(requestId)) {
+        return `${msg}（問合せID: ${requestId}）`;
+      }
+      return msg;
+    };
     if (code === "AI_SERVICE_UNAVAILABLE") {
-      return "現在 AI サービスの準備が整っていないため応答できません。少し待ってから再度お試しいただくか、管理者へお問い合わせください。";
+      return withReqId("現在 AI サービスの準備が整っていないため応答できません。少し待ってから再度お試しいただくか、管理者へお問い合わせください。");
+    }
+    if (code === "AI_RATE_LIMITED") {
+      return withReqId("現在アクセスが集中しているため一時的に制限されています。少し待ってからもう一度お試しください。");
+    }
+    if (code === "AI_UPSTREAM_TIMEOUT") {
+      return withReqId("AI サービスからの応答がタイムアウトしました。少し待ってからもう一度お試しください。");
     }
     if (code === "AI_UPSTREAM_FAILED") {
-      return "AI サービスとの通信で一時的なエラーが発生しました。少し待ってからもう一度お試しください。";
+      return withReqId("AI サービスとの通信で一時的なエラーが発生しました。少し待ってからもう一度お試しください。");
     }
     if (code === "DB_NOT_CONFIGURED") {
-      return "サーバー設定の準備中のため処理できませんでした。管理者へお問い合わせください。";
+      return withReqId("サーバー設定の準備中のため処理できませんでした。管理者へお問い合わせください。");
     }
     if (code === "INTERNAL_ERROR") {
-      return (data && typeof data.message === "string" && data.message.trim())
-        ? data.message.trim()
-        : "サーバー内部で一時的なエラーが発生しました。少し待ってから再度お試しください。";
+      return withReqId(
+        (data && typeof data.message === "string" && data.message.trim())
+          ? data.message.trim()
+          : "サーバー内部で一時的なエラーが発生しました。少し待ってから再度お試しください。"
+      );
     }
     if (
       status === 401 ||
@@ -555,34 +595,34 @@ export function bootLinqStudio() {
       code.startsWith("INVALID_JWT_") ||
       code === "UNSUPPORTED_JWT_ALG"
     ) {
-      return "ログイン状態を確認できませんでした。ページを再読み込みして、もう一度ログインしてください。";
+      return withReqId("ログイン状態を確認できませんでした。ページを再読み込みして、もう一度ログインしてください。");
     }
     if (code === "CONSENT_REQUIRED") {
-      return "利用規約への同意が必要です。画面に表示された規約をご確認のうえ同意してください。";
+      return withReqId("利用規約への同意が必要です。画面に表示された規約をご確認のうえ同意してください。");
     }
     if (status === 402 || code === "QUOTA_EXHAUSTED") {
-      return "今月の利用枠に達しました。来月のリセット後、または追加クレジットの付与後に再開できます。";
+      return withReqId("今月の利用枠に達しました。来月のリセット後、または追加クレジットの付与後に再開できます。");
     }
     if (status === 413 || code === "INPUT_TOO_LARGE") {
-      return "入力または添付資料が大きすぎます。内容を短く分けて送信してください。";
+      return withReqId("入力または添付資料が大きすぎます。内容を短く分けて送信してください。");
     }
     if (code === "EMPTY_INPUT") {
-      return "メッセージを入力してから送信してください。";
+      return withReqId("メッセージを入力してから送信してください。");
     }
     if (code === "INVALID_JSON") {
-      return "送信データの形式に問題がありました。ページを再読み込みしてもう一度お試しください。";
+      return withReqId("送信データの形式に問題がありました。ページを再読み込みしてもう一度お試しください。");
     }
     if (status === 404 || code === "NOT_FOUND") {
-      return "接続先が見つかりませんでした。ページを再読み込みしてもう一度お試しください。";
+      return withReqId("接続先が見つかりませんでした。ページを再読み込みしてもう一度お試しください。");
     }
     if (data && typeof data.message === "string" && data.message.trim()) {
-      return data.message.trim();
+      return withReqId(data.message.trim());
     }
     const baseMsg = fallbackMessage || "一時的な通信エラーが発生しました。少し待ってからもう一度お試しください。";
     if (typeof status === "number" && status > 0 && status !== 200 && !baseMsg.includes(`HTTP ${status}`)) {
-      return `${baseMsg}（HTTP ${status}）`;
+      return withReqId(`${baseMsg}（HTTP ${status}）`);
     }
-    return baseMsg;
+    return withReqId(baseMsg);
   }
 
   function isCustomerAuthErrorCode(codeRaw) {
@@ -923,6 +963,9 @@ export function bootLinqStudio() {
         customerState.sessionError = "";
         customerState.sessionHttpStatus = 200;
         customerState.email = String(data.email || "");
+        const serverVer = String(data.appVersion || "").trim();
+        customerState.serverAppVersion = serverVer;
+        customerState.versionMismatch = Boolean(serverVer && serverVer !== CLIENT_APP_VERSION);
         customerState.consentRequired = Boolean(data.consentRequired);
         customerState.termsVersion = String(data.termsVersion || "");
         customerState.termsSha256 = String(data.termsSha256 || "");
@@ -3176,24 +3219,37 @@ export function bootLinqStudio() {
         const maxCtxChars = Math.max(0, 19800 - baseSysPrompt.length);
         const sysPrompt = (baseSysPrompt + contextBlock.slice(0, maxCtxChars)).slice(0, 19800);
         assertOutboundPromptSafe(`${sysPrompt}\n${userText}`);
-        const apiRes = await fetchCustomerApi(
-          "/api/chat",
-          {
-            method: "POST",
-            headers: { "Content-Type": "application/json" },
-            signal: ctrl.signal,
-            body: JSON.stringify({
-              sessionId: flowState.projectId,
-              text: userText,
-              history: [],
-              stage: stageKey,
-              mode: customerState.mode,
-              systemPrompt: sysPrompt,
-            }),
-          },
-          "一時的な通信エラーが発生しました。"
-        );
+        const isRetryableTransient = (r) => {
+          if (!r || r.ok || r.aborted || r.authExpired || r.consentRequired) return false;
+          const errCode = String((r.data && r.data.error) || "").trim().toUpperCase();
+          return r.status === 503 || errCode === "AI_RATE_LIMITED" || errCode === "AI_UPSTREAM_TIMEOUT";
+        };
+        const callAutoChat = () =>
+          fetchCustomerApi(
+            "/api/chat",
+            {
+              method: "POST",
+              headers: { "Content-Type": "application/json" },
+              signal: ctrl.signal,
+              body: JSON.stringify({
+                sessionId: flowState.projectId,
+                text: userText,
+                history: [],
+                stage: stageKey,
+                mode: customerState.mode,
+                systemPrompt: sysPrompt,
+              }),
+            },
+            "一時的な通信エラーが発生しました。"
+          );
+        let apiRes = await callAutoChat();
         if (isStale() || apiRes.aborted) return { ok: false, aborted: true, text: "", truncated: false, error: "ABORTED" };
+        if (isRetryableTransient(apiRes)) {
+          await new Promise((resolve) => setTimeout(resolve, 1500));
+          if (isStale()) return { ok: false, aborted: true, text: "", truncated: false, error: "ABORTED" };
+          apiRes = await callAutoChat();
+          if (isStale() || apiRes.aborted) return { ok: false, aborted: true, text: "", truncated: false, error: "ABORTED" };
+        }
         if (apiRes.authExpired) {
           return {
             ok: false,
@@ -4188,6 +4244,7 @@ export function bootLinqStudio() {
     if (customerState.active) {
       const ready = await ensureCustomerSessionReady();
       if (!ready.ok) {
+        if (ready.authExpired) savePendingDraft(text);
         renderCustomerRecoveryNotice(ready.authExpired ? "auth_expired" : "error", ready.error);
         return;
       }
@@ -4252,6 +4309,7 @@ export function bootLinqStudio() {
           return;
         }
         if (apiRes.authExpired) {
+          savePendingDraft(text);
           setStage(currentStage);
           liveBubble.textContent = apiRes.error;
           renderCustomerRecoveryNotice("auth_expired", apiRes.error);
@@ -5322,6 +5380,15 @@ export function bootLinqStudio() {
   if (btnImportBackupEl) btnImportBackupEl.addEventListener("click", () => { keyModal.classList.remove("open"); promptRestoreBackupJson(); });
 
   window.addEventListener("pagehide", saveSessionState);
+  window.addEventListener("storage", (ev) => {
+    if (ev && ev.key === "linq_session_v2" && !multiTabWarned) {
+      multiTabWarned = true;
+      addMsg(
+        "ai",
+        "⚠ 別タブで同じ LinQ の作業が更新されました。データの上書きを防ぐため、1つのタブだけで操作してください。"
+      );
+    }
+  });
 
   populateModelSelectFromCatalog(getSavedKey().provider, getSavedKey().model);
   refreshKeyBadge();
@@ -5339,6 +5406,9 @@ export function bootLinqStudio() {
       customerMode: customerState.active,
       customerSessionStatus: customerState.sessionStatus,
       customerSessionError: customerState.sessionError,
+      clientAppVersion: CLIENT_APP_VERSION,
+      serverAppVersion: customerState.serverAppVersion,
+      versionMismatch: customerState.versionMismatch,
       userProfile: normalizeUserProfile(customerState.profile),
       isSending,
       isRestoringSession,
@@ -5404,6 +5474,11 @@ export function bootLinqStudio() {
       addMsg("ai", `ローカル実AI接続済み: ${detectedBackend.label}`);
     }
     const restored = await restoreSessionState();
+    const restoredDraft = consumePendingDraft();
+    if (restoredDraft && chatInput && !chatInput.value.trim()) {
+      chatInput.value = restoredDraft;
+      resizeChatInput();
+    }
     if (!restored) {
       setStage("hearing");
       if (!customerState.active) {
@@ -5412,6 +5487,27 @@ export function bootLinqStudio() {
           "こんにちは。作りたい仕組みや困りごとを教えてください。\n既存SaaS・公式MCP・安全な実績OSSをリンクし、最小のツナギと機械検証ゲートで8工程を順に進めます。"
         );
       }
+    }
+    if (customerState.active && customerState.versionMismatch && !versionMismatchNotified) {
+      versionMismatchNotified = true;
+      addMsg(
+        "ai",
+        "ℹ 新しいバージョンの LinQ が公開されています。作業内容は安全に保存されますので、下のボタンから再読み込みして最新化してください。"
+      );
+      const wrap = document.createElement("div");
+      wrap.style.marginTop = "4px";
+      const reloadBtn = document.createElement("button");
+      reloadBtn.type = "button";
+      reloadBtn.className = "m-btn ready customer-reload-version-btn";
+      reloadBtn.style.padding = "8px 14px";
+      reloadBtn.style.fontSize = "12px";
+      reloadBtn.textContent = "🔄 最新バージョンへ再読み込み";
+      reloadBtn.addEventListener("click", () => {
+        saveSessionState();
+        window.location.reload();
+      });
+      wrap.appendChild(reloadBtn);
+      chatLogEl.appendChild(wrap);
     }
     if (customerState.active && customerState.sessionStatus === "auth_expired") {
       renderCustomerRecoveryNotice("auth_expired", customerState.sessionError);

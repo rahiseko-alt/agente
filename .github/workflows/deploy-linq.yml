@@ -58,6 +58,14 @@ jobs:
           python3 tools/live-monitor/build_brain.py --check
           node --test workers/tests/worker_customer_suite.mjs
 
+      - name: D1 スキーマ適用（冪等マイグレーション）
+        env:
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+        run: |
+          set -euo pipefail
+          npx --yes wrangler@4.173.1 d1 execute linq-customer-db --remote --file=./workers/schema.sql
+
       - name: Cloudflare Workers 本番デプロイ（シークレット原子的注入）
         env:
           CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}

@@ -13,6 +13,7 @@ import { DatabaseSync } from "node:sqlite";
 import { webcrypto } from "node:crypto";
 import { buildGeminiContents, handleWorkerRequest, normalizeHistoryForGemini } from "../linq-api.js";
 import {
+  LINQ_APP_VERSION,
   PROFILE_FIELDS,
   TERMS_TEXT,
   TERMS_VERSION,
@@ -31,31 +32,71 @@ const SCHEMA_SQL = fs.readFileSync(path.resolve("workers/schema.sql"), "utf8");
 const BRAIN_JSON = JSON.parse(fs.readFileSync(path.resolve("tools/live-monitor/agente-brain.json"), "utf8"));
 
 /** Cloudflare D1 API 互換の SQLite アダプタ */
-function createMockD1() {
+function createMockD1({ skipSchema = false } = {}) {
   const db = new DatabaseSync(":memory:");
-  db.exec(SCHEMA_SQL);
+  if (!skipSchema) {
+    db.exec(SCHEMA_SQL);
+  }
+  const metrics = {
+    batchCalls: 0,
+    ddlCount: 0,
+  };
+  const trackSql = (sql) => {
+    if (/^\s*CREATE\s+(?:TABLE|INDEX)\b/i.test(String(sql || ""))) {
+      metrics.ddlCount += 1;
+    }
+  };
   return {
     _raw: db,
+    _metrics: metrics,
     prepare(sql) {
       let bound = [];
       return {
+        _sql: sql,
+        _bound: bound,
         bind(...params) {
           bound = params;
+          this._bound = params;
           return this;
         },
-        async run() {
+        _execSync() {
+          trackSql(sql);
           const res = db.prepare(sql).run(...bound);
           return { success: true, changes: res.changes, meta: { changes: res.changes } };
         },
+        async run() {
+          return this._execSync();
+        },
         async first() {
+          trackSql(sql);
           const row = db.prepare(sql).get(...bound);
           return row === undefined ? null : row;
         },
         async all() {
+          trackSql(sql);
           const rows = db.prepare(sql).all(...bound);
           return { results: rows };
         },
       };
+    },
+    async batch(stmts) {
+      metrics.batchCalls += 1;
+      const results = [];
+      db.exec("BEGIN");
+      try {
+        for (const st of stmts || []) {
+          if (st && typeof st._execSync === "function") {
+            results.push(st._execSync());
+          } else if (st && typeof st.run === "function") {
+            results.push(await st.run());
+          }
+        }
+        db.exec("COMMIT");
+        return results;
+      } catch (err) {
+        try { db.exec("ROLLBACK"); } catch (_) {}
+        throw err;
+      }
     },
   };
 }
@@ -1443,10 +1484,10 @@ await test("14. 会話履歴ロール正規化（ai->model）・10往復/25往�
 
 await test("15. 工程別 maxOutputTokens（plan/build/debug=16384）・予約額スケール・MAX_TOKENS途切れ検知・単体HTML優先ルール", async () => {
   // 1) resolveMaxOutputTokens
-  for (const st of ["hearing", "requirements", "explore", "review", "done"]) {
+  for (const st of ["hearing", "requirements", "explore", "done"]) {
     assert.equal(resolveMaxOutputTokens(st), 4096, `${st} は 4096`);
   }
-  for (const st of ["plan", "build", "debug"]) {
+  for (const st of ["plan", "build", "debug", "review"]) {
     assert.equal(resolveMaxOutputTokens(st), 16384, `${st} は 16384`);
   }
 
@@ -1537,10 +1578,9 @@ await test("16. ADR-0012 工程別 thinkingLevel（minimal禁止）・thought除
   for (const st of ["hearing", "requirements", "explore", "done"]) {
     assert.equal(resolveThinkingLevel(st), "low", `${st} は low`);
   }
-  for (const st of ["plan", "build", "debug"]) {
+  for (const st of ["plan", "build", "debug", "review"]) {
     assert.equal(resolveThinkingLevel(st), "medium", `${st} は medium`);
   }
-  assert.equal(resolveThinkingLevel("review"), "high", "review は high");
   for (const st of ["hearing", "requirements", "explore", "plan", "build", "debug", "review", "done", "unknown"]) {
     assert.notEqual(resolveThinkingLevel(st), "minimal", "minimal は絶対に使わない");
   }
@@ -1633,7 +1673,7 @@ await test("16. ADR-0012 工程別 thinkingLevel（minimal禁止）・thought除
     mockFetch
   );
   assert.equal(resp.status, 200);
-  assert.equal(capturedThinking[1], "high", "review 工程は thinkingLevel=high を送信すること");
+  assert.equal(capturedThinking[1], "medium", "review 工程は thinkingLevel=medium を送信すること");
 });
 
 await test("17. 実消費（usage_events）とメーター（user_quotas / quota_reservations）の厳密同期・期限切れ解放・過去ズレ自動補正", async () => {
@@ -1933,6 +1973,190 @@ await test("19. 第2段コード検査の高精度化（.zebra-stripe・解説�
       `${fp} で ${expectedRuleId} が検知されること（実際: ${JSON.stringify(hits[0].rules)}）`
     );
   }
+});
+
+await test("20. P0 観測性・版数同期・キャッシュヘッダ・上流429分類・マスク・batch原子的精算・ランタイムDDLゼロ・フォールバック", async () => {
+  // 1) 版数同期 & _headers
+  const appJs = fs.readFileSync(path.resolve("tools/live-monitor/linq-app.js"), "utf8");
+  const verMatch = appJs.match(/const CLIENT_APP_VERSION = "([^"]+)";/);
+  assert.ok(verMatch, "linq-app.js に CLIENT_APP_VERSION が定義されていること");
+  assert.equal(verMatch[1], LINQ_APP_VERSION, "LINQ_APP_VERSION と CLIENT_APP_VERSION が一致すること");
+
+  const headersText = fs.readFileSync(path.resolve("tools/live-monitor/_headers"), "utf8");
+  assert.match(headersText, /Cache-Control:\s*no-cache,\s*must-revalidate/i, "_headers に Cache-Control が設定されていること");
+
+  // 2) Pre-migrated DB: /api/me headers + appVersion + requestId + DDLゼロ
+  const db = createMockD1();
+  const env = makeEnv(db);
+  const jwt = await makeValidJwt("p0-diag@example.com");
+
+  const meRes = await handleWorkerRequest(
+    new Request("https://linq.example/api/me", {
+      method: "GET",
+      headers: { "Cf-Access-Jwt-Assertion": jwt },
+    }),
+    env
+  );
+  assert.equal(meRes.status, 200);
+  assert.equal(meRes.headers.get("X-LinQ-App-Version"), LINQ_APP_VERSION);
+  const meRidHeader = meRes.headers.get("X-LinQ-Request-Id");
+  assert.ok(meRidHeader && meRidHeader.length >= 8, "X-LinQ-Request-Id ヘッダが付与されること");
+  const meData = await meRes.json();
+  assert.equal(meData.appVersion, LINQ_APP_VERSION);
+  assert.equal(meData.requestId, meRidHeader);
+
+  // 同意記録
+  const consentRes = await handleWorkerRequest(
+    new Request("https://linq.example/api/consent", {
+      method: "POST",
+      headers: { "Cf-Access-Jwt-Assertion": jwt, "Content-Type": "application/json" },
+      body: JSON.stringify({
+        termsVersion: TERMS_VERSION,
+        termsSha256: await computeSha256Hex(TERMS_TEXT),
+        scrolledToBottom: true,
+        checkboxChecked: true,
+      }),
+    }),
+    env
+  );
+  assert.equal(consentRes.status, 200);
+
+  // 3) 上流 429 (APIキーと内部モデル名混入) -> 503 AI_RATE_LIMITED + requestId + マスク済み diagnostic_logs
+  const rateLimitFetch = async () =>
+    new Response(
+      JSON.stringify({
+        error: {
+          code: 429,
+          message: `Quota exceeded for key AIzaSySecretTestKey1234567890 on models/gemini-2.5-pro-preview (${TEST_API_KEY})`,
+        },
+      }),
+      { status: 429, headers: { "Content-Type": "application/json" } }
+    );
+
+  const errChatRes = await handleWorkerRequest(
+    new Request("https://linq.example/api/chat", {
+      method: "POST",
+      headers: { "Cf-Access-Jwt-Assertion": jwt, "Content-Type": "application/json" },
+      body: JSON.stringify({ text: "テスト質問です", stage: "hearing", mode: "normal" }),
+    }),
+    env,
+    undefined,
+    rateLimitFetch
+  );
+  assert.equal(errChatRes.status, 503, "上流429は503 AI_RATE_LIMITEDへ変換されること");
+  const errChatData = await errChatRes.json();
+  assert.equal(errChatData.error, "AI_RATE_LIMITED");
+  assert.ok(errChatData.requestId, "エラーレスポンスに requestId が含まれること");
+  const errReqId = errChatData.requestId;
+  const errBodyStr = JSON.stringify(errChatData);
+  assert.ok(!errBodyStr.includes(TEST_API_KEY), "顧客レスポンスに API キーが漏れないこと");
+  assert.ok(!errBodyStr.includes("AIzaSy"), "顧客レスポンスに AIzaSy キーが漏れないこと");
+  assert.ok(!errBodyStr.includes("gemini-"), "顧客レスポンスにモデル名が漏れないこと");
+
+  // 4) 正常完了 -> diagnostic_logs にトークン/finishReason 記録 + db.batch() 実行 + 予約残0
+  const okFetch = async () =>
+    new Response(
+      JSON.stringify({
+        candidates: [
+          {
+            finishReason: "STOP",
+            content: { parts: [{ text: "[STAGE:hearing]\n了解しました。" }] },
+          },
+        ],
+        usageMetadata: {
+          promptTokenCount: 120,
+          candidatesTokenCount: 45,
+          thoughtsTokenCount: 30,
+        },
+      }),
+      { status: 200, headers: { "Content-Type": "application/json" } }
+    );
+
+  const batchBefore = db._metrics.batchCalls;
+  const okChatRes = await handleWorkerRequest(
+    new Request("https://linq.example/api/chat", {
+      method: "POST",
+      headers: { "Cf-Access-Jwt-Assertion": jwt, "Content-Type": "application/json" },
+      body: JSON.stringify({ text: "正常完了テスト", stage: "review", mode: "normal" }),
+    }),
+    env,
+    undefined,
+    okFetch
+  );
+  assert.equal(okChatRes.status, 200);
+  const okChatData = await okChatRes.json();
+  assert.equal(okChatData.finishReason, "STOP");
+  assert.ok(okChatData.requestId);
+  assert.ok(db._metrics.batchCalls > batchBefore, "原子的精算に db.batch() が使われること");
+  const leftResv = db._raw.prepare("SELECT COUNT(*) AS cnt FROM quota_reservations").get();
+  assert.equal(Number(leftResv.cnt), 0, "正常精算後に quota_reservations が0件であること");
+
+  // 5) 移行済み DB のウォームリクエストで DDL ゼロ
+  assert.equal(db._metrics.ddlCount, 0, "移行済み DB ではランタイム CREATE TABLE/INDEX DDL が0回であること");
+
+  // 6) GET /api/admin/diagnostics: 未認証/誤トークン=403, 正トークン=200 + フィルタ + マスク確認
+  const noAuthDiag = await handleWorkerRequest(
+    new Request("https://linq.example/api/admin/diagnostics", { method: "GET" }),
+    env
+  );
+  assert.equal(noAuthDiag.status, 403);
+
+  const badAuthDiag = await handleWorkerRequest(
+    new Request("https://linq.example/api/admin/diagnostics", {
+      method: "GET",
+      headers: { Authorization: "Bearer wrong-token" },
+    }),
+    env
+  );
+  assert.equal(badAuthDiag.status, 403);
+
+  const diagAllRes = await handleWorkerRequest(
+    new Request("https://linq.example/api/admin/diagnostics", {
+      method: "GET",
+      headers: { Authorization: `Bearer ${TEST_ADMIN_TOKEN}` },
+    }),
+    env
+  );
+  assert.equal(diagAllRes.status, 200);
+  const diagAllData = await diagAllRes.json();
+  assert.equal(diagAllData.ok, true);
+  assert.ok(diagAllData.total >= 2);
+  const okLog = diagAllData.logs.find((r) => r.requestId === okChatData.requestId);
+  assert.ok(okLog, "正常リクエストの診断ログが存在すること");
+  assert.equal(okLog.candidatesTokens, 45);
+  assert.equal(okLog.thoughtsTokens, 30);
+  assert.equal(okLog.finishReason, "STOP");
+
+  const diagErrOnlyRes = await handleWorkerRequest(
+    new Request(`https://linq.example/api/admin/diagnostics?errorsOnly=1&requestId=${encodeURIComponent(errReqId)}`, {
+      method: "GET",
+      headers: { Authorization: `Bearer ${TEST_ADMIN_TOKEN}` },
+    }),
+    env
+  );
+  assert.equal(diagErrOnlyRes.status, 200);
+  const diagErrOnlyData = await diagErrOnlyRes.json();
+  assert.equal(diagErrOnlyData.total, 1);
+  const errLog = diagErrOnlyData.logs[0];
+  assert.equal(errLog.requestId, errReqId);
+  assert.equal(errLog.errorCode, "AI_RATE_LIMITED");
+  assert.ok(!errLog.errorDetail.includes(TEST_API_KEY), "診断ログ詳細に API キーが残らないこと");
+  assert.ok(!errLog.errorDetail.includes("AIzaSy"), "診断ログ詳細に AIzaSy キーが残らないこと");
+  assert.ok(!errLog.errorDetail.includes("gemini-"), "診断ログ詳細に内部モデル名が残らないこと");
+
+  // 7) diagnostic_logs テーブル欠落 DB でも runWithSchemaFallback で復旧できること
+  const legacyDb = createMockD1();
+  legacyDb._raw.exec("DROP TABLE diagnostic_logs");
+  const legacyEnv = makeEnv(legacyDb);
+  const fallbackRes = await handleWorkerRequest(
+    new Request("https://linq.example/api/admin/diagnostics", {
+      method: "GET",
+      headers: { Authorization: `Bearer ${TEST_ADMIN_TOKEN}` },
+    }),
+    legacyEnv
+  );
+  assert.equal(fallbackRes.status, 200, "テーブル欠落時も runWithSchemaFallback で 200 復旧すること");
+  assert.ok(legacyDb._metrics.ddlCount > 0, "欠落時のみフォールバック DDL が実行されること");
 });
 
 console.log(`ALL ${passed} CUSTOMER WORKER TESTS PASSED.`);

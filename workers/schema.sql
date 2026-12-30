@@ -94,3 +94,33 @@ CREATE INDEX IF NOT EXISTS idx_chat_logs_email_created
 
 CREATE INDEX IF NOT EXISTS idx_chat_logs_created
   ON chat_logs (created_at DESC);
+
+CREATE TABLE IF NOT EXISTS diagnostic_logs (
+  id INTEGER PRIMARY KEY AUTOINCREMENT,
+  request_id TEXT NOT NULL,
+  email TEXT NOT NULL DEFAULT '',
+  session_id TEXT NOT NULL DEFAULT '',
+  endpoint TEXT NOT NULL DEFAULT '',
+  mode TEXT NOT NULL DEFAULT '',
+  stage TEXT NOT NULL DEFAULT '',
+  http_status INTEGER NOT NULL DEFAULT 0,
+  upstream_status INTEGER NOT NULL DEFAULT 0,
+  finish_reason TEXT NOT NULL DEFAULT '',
+  error_code TEXT NOT NULL DEFAULT '',
+  error_detail TEXT NOT NULL DEFAULT '',
+  input_tokens INTEGER NOT NULL DEFAULT 0,
+  candidates_tokens INTEGER NOT NULL DEFAULT 0,
+  thoughts_tokens INTEGER NOT NULL DEFAULT 0,
+  elapsed_ms INTEGER NOT NULL DEFAULT 0,
+  created_at TEXT NOT NULL
+);
+
+CREATE INDEX IF NOT EXISTS idx_diagnostic_logs_created
+  ON diagnostic_logs (created_at DESC);
+
+CREATE INDEX IF NOT EXISTS idx_diagnostic_logs_request_id
+  ON diagnostic_logs (request_id);
+
+CREATE INDEX IF NOT EXISTS idx_diagnostic_logs_email_created
+  ON diagnostic_logs (email, created_at DESC);
+
