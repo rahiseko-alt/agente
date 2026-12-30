@@ -5,6 +5,7 @@
  * 内部原価（円）やモデル ID（Hydrogen / Neon / Carbon）は顧客向けレスポンスへ一切返さない。
  */
 
+export const LINQ_APP_VERSION = "2026-12-30.p0";
 export const TERMS_VERSION = "2026-12-16.v2";
 
 /**
@@ -61,7 +62,7 @@ export const ALLOWED_MODES = Object.freeze(["normal", "high", "ultra"]);
 export const MAX_INPUT_CHARS = 60_000;
 export const MAX_OUTPUT_TOKENS = 4096;
 export const MAX_OUTPUT_TOKENS_BUILD = 16384;
-export const BUILD_OUTPUT_STAGES = new Set(["plan", "build", "debug"]);
+export const BUILD_OUTPUT_STAGES = new Set(["plan", "build", "debug", "review"]);
 
 export function resolveMaxOutputTokens(stageRaw) {
   const stage = String(stageRaw || "hearing").toLowerCase();
@@ -75,7 +76,7 @@ export const THINKING_LEVEL_BY_STAGE = Object.freeze({
   plan: "medium",
   build: "medium",
   debug: "medium",
-  review: "high",
+  review: "medium",
   done: "low",
 });
 

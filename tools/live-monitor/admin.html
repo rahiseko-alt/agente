@@ -489,6 +489,73 @@
     }
     .expand-btn:hover { border-color: var(--accent); color: #fff; }
 
+    .view-tabs {
+      display: flex;
+      gap: 8px;
+      flex-wrap: wrap;
+    }
+    .view-tab {
+      border: 1px solid rgba(148, 163, 184, 0.28);
+      background: rgba(15, 23, 42, 0.72);
+      color: #cbd5e1;
+      border-radius: 10px;
+      padding: 8px 14px;
+      font-size: 12.5px;
+      font-weight: 700;
+      font-family: inherit;
+      cursor: pointer;
+    }
+    .view-tab.active {
+      border-color: var(--accent);
+      background: rgba(14, 42, 84, 0.85);
+      color: #f8fafc;
+    }
+    .view-hidden { display: none !important; }
+    .diag-toolbar {
+      display: flex;
+      flex-wrap: wrap;
+      align-items: center;
+      justify-content: space-between;
+      gap: 10px;
+      margin-bottom: 12px;
+    }
+    .diag-list {
+      display: flex;
+      flex-direction: column;
+      gap: 10px;
+    }
+    .diag-card {
+      background: rgba(8, 13, 24, 0.86);
+      border: 1px solid rgba(148, 163, 184, 0.2);
+      border-radius: 12px;
+      padding: 12px;
+      display: flex;
+      flex-direction: column;
+      gap: 6px;
+    }
+    .diag-card.is-err {
+      border-color: rgba(248, 113, 113, 0.45);
+      background: rgba(69, 10, 10, 0.22);
+    }
+    .diag-meta-grid {
+      display: flex;
+      flex-wrap: wrap;
+      gap: 6px 14px;
+      font-size: 11.5px;
+      color: #cbd5e1;
+    }
+    .diag-detail {
+      margin: 0;
+      padding: 8px 10px;
+      border-radius: 8px;
+      background: rgba(15, 23, 42, 0.85);
+      border: 1px solid rgba(148, 163, 184, 0.16);
+      color: #e2e8f0;
+      font-size: 11.5px;
+      white-space: pre-wrap;
+      word-break: break-word;
+      font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+    }
     @media (max-width: 960px) {
       .layout { grid-template-columns: 1fr; }
       .users-panel { position: static; max-height: none; }
@@ -540,7 +607,12 @@
       ADMIN_API_TOKEN を入力して「履歴を読み込む」を押してください。
     </div>
 
-    <div class="layout">
+    <div class="view-tabs" role="tablist" aria-label="管理画面ビュー切替">
+      <button type="button" class="view-tab active" id="tabChats" role="tab" aria-selected="true" aria-controls="chatsView">チャット履歴</button>
+      <button type="button" class="view-tab" id="tabDiagnostics" role="tab" aria-selected="false" aria-controls="diagnosticsView">診断・エラーログ</button>
+    </div>
+
+    <div class="layout" id="chatsView" role="tabpanel" aria-labelledby="tabChats">
       <aside class="card users-panel" aria-label="ユーザー一覧">
         <div class="panel-head">
           <h2 class="panel-title">ユーザー一覧</h2>
@@ -585,6 +657,29 @@
         </div>
       </section>
     </div>
+
+    <section class="card view-hidden" id="diagnosticsView" role="tabpanel" aria-labelledby="tabDiagnostics" aria-label="診断・エラーログ一覧">
+      <div class="diag-toolbar">
+        <form class="search-form" id="diagFilterForm" autocomplete="off">
+          <input type="text" id="diagEmailInput" placeholder="メールアドレス（部分一致）" aria-label="診断ログ メールアドレス検索">
+          <input type="text" id="diagRequestIdInput" placeholder="問合せID（requestId 部分一致）" aria-label="診断ログ 問合せID検索">
+          <label class="check-label" for="diagErrorsOnly" style="font-size:12px;">
+            <input type="checkbox" id="diagErrorsOnly">
+            <span>エラー・途中終了のみ</span>
+          </label>
+          <button type="submit" class="btn btn-sm btn-primary" id="btnLoadDiagnostics">再読込</button>
+          <button type="button" class="btn btn-sm" id="btnResetDiagFilter">解除</button>
+        </form>
+        <div class="pager">
+          <button type="button" class="btn btn-sm" id="diagPrevBtn" disabled>◀ 前へ</button>
+          <span class="pager-info" id="diagPagerInfo">0 件</span>
+          <button type="button" class="btn btn-sm" id="diagNextBtn" disabled>次へ ▶</button>
+        </div>
+      </div>
+      <div class="diag-list" id="diagList">
+        <div class="empty-state">まだ診断ログを読み込んでいません。</div>
+      </div>
+    </section>
   </main>
 
   <script>
@@ -595,6 +690,7 @@
       const COLLAPSE_THRESHOLD = 900;
 
       const state = {
+        activeTab: "chats",
         emailFilter: "",
         limit: 50,
         offset: 0,
@@ -604,6 +700,16 @@
         loading: false,
         loadSeq: 0,
         abortCtrl: null,
+        diagEmailFilter: "",
+        diagRequestIdFilter: "",
+        diagErrorsOnly: false,
+        diagLimit: 50,
+        diagOffset: 0,
+        diagTotal: 0,
+        diagLogs: [],
+        diagLoading: false,
+        diagLoadSeq: 0,
+        diagAbortCtrl: null,
         lastVerifiedToken: "",
       };
 
@@ -614,6 +720,11 @@
       const btnLoadLogs = document.getElementById("btnLoadLogs");
       const btnClearSession = document.getElementById("btnClearSession");
       const statusBar = document.getElementById("statusBar");
+
+      const tabChats = document.getElementById("tabChats");
+      const tabDiagnostics = document.getElementById("tabDiagnostics");
+      const chatsView = document.getElementById("chatsView");
+      const diagnosticsView = document.getElementById("diagnosticsView");
 
       const usersCountBadge = document.getElementById("usersCountBadge");
       const btnAllUsers = document.getElementById("btnAllUsers");
@@ -632,9 +743,62 @@
       const pagerInfoBottom = document.getElementById("pagerInfoBottom");
       const logsListEl = document.getElementById("logsList");
 
+      const diagFilterForm = document.getElementById("diagFilterForm");
+      const diagEmailInput = document.getElementById("diagEmailInput");
+      const diagRequestIdInput = document.getElementById("diagRequestIdInput");
+      const diagErrorsOnly = document.getElementById("diagErrorsOnly");
+      const btnLoadDiagnostics = document.getElementById("btnLoadDiagnostics");
+      const btnResetDiagFilter = document.getElementById("btnResetDiagFilter");
+      const diagPrevBtn = document.getElementById("diagPrevBtn");
+      const diagNextBtn = document.getElementById("diagNextBtn");
+      const diagPagerInfo = document.getElementById("diagPagerInfo");
+      const diagListEl = document.getElementById("diagList");
+
       function setStatus(text, kind) {
         statusBar.textContent = text;
         statusBar.className = kind ? "status-bar " + kind : "status-bar";
+      }
+
+      function clearAllDataViews(message) {
+        state.lastVerifiedToken = "";
+        try { sessionStorage.removeItem(TOKEN_SESSION_KEY); } catch (_) {}
+        state.total = 0;
+        state.offset = 0;
+        state.logs = [];
+        state.users = [];
+        renderUsers();
+        logsListEl.replaceChildren();
+        const emptyChat = document.createElement("div");
+        emptyChat.className = "empty-state";
+        emptyChat.textContent = message;
+        logsListEl.appendChild(emptyChat);
+        renderPager();
+
+        state.diagTotal = 0;
+        state.diagOffset = 0;
+        state.diagLogs = [];
+        diagListEl.replaceChildren();
+        const emptyDiag = document.createElement("div");
+        emptyDiag.className = "empty-state";
+        emptyDiag.textContent = message;
+        diagListEl.appendChild(emptyDiag);
+        renderDiagPager();
+      }
+
+      function switchTab(tab) {
+        const next = tab === "diagnostics" ? "diagnostics" : "chats";
+        state.activeTab = next;
+        const isDiag = next === "diagnostics";
+        tabChats.classList.toggle("active", !isDiag);
+        tabChats.setAttribute("aria-selected", isDiag ? "false" : "true");
+        tabDiagnostics.classList.toggle("active", isDiag);
+        tabDiagnostics.setAttribute("aria-selected", isDiag ? "true" : "false");
+        chatsView.classList.toggle("view-hidden", isDiag);
+        diagnosticsView.classList.toggle("view-hidden", !isDiag);
+        btnLoadLogs.textContent = isDiag ? "診断ログを読み込む" : "履歴を読み込む";
+        if (isDiag && adminTokenInput.value.trim() && state.diagLogs.length === 0 && !state.diagLoading) {
+          fetchDiagnostics(0);
+        }
       }
 
       function formatJstTime(iso) {
@@ -872,6 +1036,117 @@
         }
       }
 
+      function renderDiagnostics() {
+        diagListEl.replaceChildren();
+        const logs = Array.isArray(state.diagLogs) ? state.diagLogs : [];
+
+        if (!logs.length) {
+          const empty = document.createElement("div");
+          empty.className = "empty-state";
+          empty.textContent = "条件に一致する診断ログはありません。";
+          diagListEl.appendChild(empty);
+          return;
+        }
+
+        for (let i = 0; i < logs.length; i++) {
+          const item = logs[i] || {};
+          const httpStatus = Number(item.httpStatus || 0);
+          const upstreamStatus = Number(item.upstreamStatus || 0);
+          const finishReason = String(item.finishReason || "");
+          const errorCode = String(item.errorCode || "");
+          const errorDetail = String(item.errorDetail || "");
+          const isErr =
+            httpStatus >= 400 ||
+            errorCode !== "" ||
+            (finishReason !== "" && finishReason.toUpperCase() !== "STOP");
+
+          const card = document.createElement("article");
+          card.className = isErr ? "diag-card is-err" : "diag-card";
+
+          const meta = document.createElement("div");
+          meta.className = "log-meta";
+
+          const timeEl = document.createElement("span");
+          timeEl.className = "log-time";
+          const createdAtVal = String(item.createdAt || "");
+          timeEl.textContent = formatJstTime(createdAtVal);
+          timeEl.title = createdAtVal;
+          meta.appendChild(timeEl);
+
+          const statusBadge = document.createElement("span");
+          statusBadge.className = isErr ? "badge badge-blocked" : "badge badge-ok";
+          statusBadge.textContent =
+            "HTTP " + String(httpStatus || "-") + (upstreamStatus ? " / 上流 " + String(upstreamStatus) : "");
+          meta.appendChild(statusBadge);
+
+          const ridBadge = document.createElement("span");
+          ridBadge.className = "badge";
+          ridBadge.textContent = "ID: " + String(item.requestId || "-");
+          meta.appendChild(ridBadge);
+
+          const epBadge = document.createElement("span");
+          epBadge.className = "badge";
+          epBadge.textContent = String(item.endpoint || "-");
+          meta.appendChild(epBadge);
+
+          if (item.stage) {
+            const stBadge = document.createElement("span");
+            stBadge.className = "badge badge-stage";
+            stBadge.textContent = "工程: " + String(item.stage);
+            meta.appendChild(stBadge);
+          }
+
+          if (item.mode) {
+            const mVal = String(item.mode).toLowerCase();
+            const mBadge = document.createElement("span");
+            mBadge.className =
+              "badge " +
+              (mVal === "ultra"
+                ? "badge-mode-ultra"
+                : mVal === "high"
+                  ? "badge-mode-high"
+                  : "badge-mode-normal");
+            mBadge.textContent = "モード: " + mVal.toUpperCase();
+            meta.appendChild(mBadge);
+          }
+
+          if (errorCode) {
+            const errBadge = document.createElement("span");
+            errBadge.className = "badge badge-blocked";
+            errBadge.textContent = errorCode;
+            meta.appendChild(errBadge);
+          }
+
+          card.appendChild(meta);
+
+          const grid = document.createElement("div");
+          grid.className = "diag-meta-grid";
+          grid.appendChild(createSubMetaItem("ユーザー", String(item.email || "-")));
+          grid.appendChild(createSubMetaItem("finishReason", finishReason || "-"));
+          grid.appendChild(
+            createSubMetaItem(
+              "トークン(入/出/思)",
+              Number(item.inputTokens || 0).toLocaleString() +
+                " / " +
+                Number(item.candidatesTokens || 0).toLocaleString() +
+                " / " +
+                Number(item.thoughtsTokens || 0).toLocaleString()
+            )
+          );
+          grid.appendChild(createSubMetaItem("所要時間", Number(item.elapsedMs || 0).toLocaleString() + " ms"));
+          card.appendChild(grid);
+
+          if (errorDetail) {
+            const pre = document.createElement("pre");
+            pre.className = "diag-detail";
+            pre.textContent = errorDetail;
+            card.appendChild(pre);
+          }
+
+          diagListEl.appendChild(card);
+        }
+      }
+
       function renderPager() {
         const total = Math.max(0, Number(state.total || 0));
         const limit = Math.max(1, Number(state.limit || 50));
@@ -910,7 +1185,42 @@
         btnNextBottom.disabled = state.loading || !hasNext;
       }
 
-      function formatApiError(status, data) {
+      function renderDiagPager() {
+        const total = Math.max(0, Number(state.diagTotal || 0));
+        const limit = Math.max(1, Number(state.diagLimit || 50));
+        const offset = Math.max(0, Number(state.diagOffset || 0));
+        const count = Array.isArray(state.diagLogs) ? state.diagLogs.length : 0;
+
+        const hasPrev = offset > 0;
+        const hasNext = offset + count < total;
+
+        let infoText = "0 件";
+        if (total > 0 && count > 0) {
+          const from = offset + 1;
+          const to = offset + count;
+          const page = Math.floor(offset / limit) + 1;
+          const totalPages = Math.max(1, Math.ceil(total / limit));
+          infoText =
+            from.toLocaleString() +
+            "〜" +
+            to.toLocaleString() +
+            " / 全 " +
+            total.toLocaleString() +
+            " 件（" +
+            page +
+            " / " +
+            totalPages +
+            " ページ）";
+        } else if (total > 0) {
+          infoText = "全 " + total.toLocaleString() + " 件";
+        }
+
+        diagPagerInfo.textContent = infoText;
+        diagPrevBtn.disabled = state.diagLoading || !hasPrev;
+        diagNextBtn.disabled = state.diagLoading || !hasNext;
+      }
+
+      function formatApiError(status, data, endpointLabel) {
         const code = String((data && data.error) || "").toUpperCase();
         if (status === 403 || code === "FORBIDDEN") {
           return "認証に失敗しました。ADMIN_API_TOKEN が正しいか確認してください。";
@@ -922,9 +1232,9 @@
           return "サーバー側の D1 データベースが未設定です。";
         }
         if (status === 404) {
-          return "管理者 API（/api/admin/chats）が見つかりません。Workers 本番環境から開いているか確認してください。";
+          return "管理者 API（" + (endpointLabel || "/api/admin/chats") + "）が見つかりません。Workers 本番環境から開いているか確認してください。";
         }
-        return "履歴の読み込みに失敗しました（HTTP " + String(status) + "）。";
+        return "読み込みに失敗しました（HTTP " + String(status) + "）。";
       }
 
       async function fetchChats(requestedOffset) {
@@ -974,21 +1284,9 @@
 
           if (!res.ok) {
             if (res.status === 403 || String(data.error || "").toUpperCase() === "FORBIDDEN") {
-              state.lastVerifiedToken = "";
-              try { sessionStorage.removeItem(TOKEN_SESSION_KEY); } catch (_) {}
-              state.total = 0;
-              state.offset = 0;
-              state.logs = [];
-              state.users = [];
-              renderUsers();
-              logsListEl.replaceChildren();
-              const empty = document.createElement("div");
-              empty.className = "empty-state";
-              empty.textContent = "認証に失敗したため、表示していた履歴をクリアしました。";
-              logsListEl.appendChild(empty);
-              renderPager();
+              clearAllDataViews("認証に失敗したため、表示していた内容をクリアしました。");
             }
-            setStatus(formatApiError(res.status, data), "err");
+            setStatus(formatApiError(res.status, data, "/api/admin/chats"), "err");
             return;
           }
 
@@ -1026,6 +1324,96 @@
         }
       }
 
+      async function fetchDiagnostics(requestedOffset) {
+        const token = adminTokenInput.value.trim();
+        if (!token) {
+          setStatus("ADMIN_API_TOKEN を入力してから「診断ログを読み込む」を押してください。", "err");
+          adminTokenInput.focus();
+          return;
+        }
+
+        const targetOffset =
+          requestedOffset !== undefined && Number.isFinite(Number(requestedOffset))
+            ? Math.max(0, Math.trunc(Number(requestedOffset)))
+            : state.diagOffset;
+
+        if (state.diagAbortCtrl) {
+          try { state.diagAbortCtrl.abort(); } catch (_) {}
+        }
+        const ctrl = new AbortController();
+        state.diagAbortCtrl = ctrl;
+        const mySeq = ++state.diagLoadSeq;
+
+        state.diagLoading = true;
+        btnLoadDiagnostics.disabled = true;
+        btnLoadLogs.disabled = true;
+        renderDiagPager();
+        setStatus("診断・エラーログを読み込んでいます…", "loading");
+
+        const params = new URLSearchParams();
+        if (state.diagEmailFilter) params.set("email", state.diagEmailFilter);
+        if (state.diagRequestIdFilter) params.set("requestId", state.diagRequestIdFilter);
+        if (state.diagErrorsOnly) params.set("errorsOnly", "1");
+        params.set("limit", String(state.diagLimit));
+        params.set("offset", String(targetOffset));
+
+        try {
+          const res = await fetch("/api/admin/diagnostics?" + params.toString(), {
+            method: "GET",
+            headers: {
+              Authorization: "Bearer " + token,
+              Accept: "application/json",
+            },
+            signal: ctrl.signal,
+          });
+          const rawData = await res.json().catch(function () { return null; });
+          const data = rawData && typeof rawData === "object" && !Array.isArray(rawData) ? rawData : {};
+          if (mySeq !== state.diagLoadSeq) return;
+
+          if (!res.ok) {
+            if (res.status === 403 || String(data.error || "").toUpperCase() === "FORBIDDEN") {
+              clearAllDataViews("認証に失敗したため、表示していた内容をクリアしました。");
+            }
+            setStatus(formatApiError(res.status, data, "/api/admin/diagnostics"), "err");
+            return;
+          }
+
+          state.lastVerifiedToken = token;
+          syncStoredToken(token);
+
+          state.diagTotal = Number(data.total || 0);
+          state.diagLimit = Number(data.limit || state.diagLimit);
+          state.diagOffset = Number.isFinite(Number(data.offset)) ? Number(data.offset) : targetOffset;
+          state.diagLogs = Array.isArray(data.logs) ? data.logs : [];
+
+          renderDiagnostics();
+          renderDiagPager();
+
+          setStatus(
+            "✓ 診断ログ読込完了 — 対象 " +
+              state.diagTotal.toLocaleString() +
+              " 件中 " +
+              state.diagLogs.length.toLocaleString() +
+              " 件を表示しています。",
+            "ok"
+          );
+        } catch (err) {
+          if (err && err.name === "AbortError") return;
+          if (mySeq !== state.diagLoadSeq) return;
+          setStatus("診断ログの通信エラーが発生しました。ネットワーク状態を確認して再試行してください。", "err");
+        } finally {
+          if (mySeq === state.diagLoadSeq) {
+            state.diagLoading = false;
+            btnLoadDiagnostics.disabled = false;
+            btnLoadLogs.disabled = false;
+            renderDiagPager();
+          }
+          if (state.diagAbortCtrl === ctrl) {
+            state.diagAbortCtrl = null;
+          }
+        }
+      }
+
       function selectEmailFilter(email) {
         const cleaned = String(email || "").trim().toLowerCase();
         state.emailFilter = cleaned;
@@ -1038,9 +1426,20 @@
         }
       }
 
+      tabChats.addEventListener("click", function () {
+        switchTab("chats");
+      });
+      tabDiagnostics.addEventListener("click", function () {
+        switchTab("diagnostics");
+      });
+
       authForm.addEventListener("submit", function (ev) {
         ev.preventDefault();
-        fetchChats(0);
+        if (state.activeTab === "diagnostics") {
+          fetchDiagnostics(0);
+        } else {
+          fetchChats(0);
+        }
       });
 
       btnToggleToken.addEventListener("click", function () {
@@ -1059,30 +1458,31 @@
           try { state.abortCtrl.abort(); } catch (_) {}
           state.abortCtrl = null;
         }
+        if (state.diagAbortCtrl) {
+          try { state.diagAbortCtrl.abort(); } catch (_) {}
+          state.diagAbortCtrl = null;
+        }
         state.loadSeq += 1;
+        state.diagLoadSeq += 1;
         state.loading = false;
-        state.lastVerifiedToken = "";
+        state.diagLoading = false;
         adminTokenInput.value = "";
         adminTokenInput.type = "password";
         btnToggleToken.textContent = "表示";
         btnToggleToken.setAttribute("aria-pressed", "false");
         rememberToken.checked = false;
-        try { sessionStorage.removeItem(TOKEN_SESSION_KEY); } catch (_) {}
         state.emailFilter = "";
-        state.offset = 0;
-        state.total = 0;
-        state.users = [];
-        state.logs = [];
         emailSearchInput.value = "";
+        state.diagEmailFilter = "";
+        state.diagRequestIdFilter = "";
+        state.diagErrorsOnly = false;
+        diagEmailInput.value = "";
+        diagRequestIdInput.value = "";
+        diagErrorsOnly.checked = false;
         btnLoadLogs.disabled = false;
-        renderUsers();
-        logsListEl.replaceChildren();
-        const empty = document.createElement("div");
-        empty.className = "empty-state";
-        empty.textContent = "トークンと表示内容をクリアしました。";
-        logsListEl.appendChild(empty);
-        renderPager();
-        setStatus("トークンと表示中の履歴をクリアしました。", "");
+        btnLoadDiagnostics.disabled = false;
+        clearAllDataViews("トークンと表示内容をクリアしました。");
+        setStatus("トークンと表示中の内容をクリアしました。", "");
       });
 
       btnAllUsers.addEventListener("click", function () {
@@ -1096,6 +1496,33 @@
 
       btnResetFilter.addEventListener("click", function () {
         selectEmailFilter("");
+      });
+
+      diagFilterForm.addEventListener("submit", function (ev) {
+        ev.preventDefault();
+        state.diagEmailFilter = String(diagEmailInput.value || "").trim().toLowerCase();
+        state.diagRequestIdFilter = String(diagRequestIdInput.value || "").trim();
+        state.diagErrorsOnly = Boolean(diagErrorsOnly.checked);
+        fetchDiagnostics(0);
+      });
+
+      diagErrorsOnly.addEventListener("change", function () {
+        state.diagErrorsOnly = Boolean(diagErrorsOnly.checked);
+        if (adminTokenInput.value.trim()) {
+          fetchDiagnostics(0);
+        }
+      });
+
+      btnResetDiagFilter.addEventListener("click", function () {
+        state.diagEmailFilter = "";
+        state.diagRequestIdFilter = "";
+        state.diagErrorsOnly = false;
+        diagEmailInput.value = "";
+        diagRequestIdInput.value = "";
+        diagErrorsOnly.checked = false;
+        if (adminTokenInput.value.trim()) {
+          fetchDiagnostics(0);
+        }
       });
 
       limitSelect.addEventListener("change", function () {
@@ -1120,14 +1547,29 @@
         fetchChats(nextOffset);
       }
 
+      function goDiagPrev() {
+        if (state.diagOffset <= 0) return;
+        const nextOffset = Math.max(0, state.diagOffset - state.diagLimit);
+        fetchDiagnostics(nextOffset);
+      }
+
+      function goDiagNext() {
+        if (state.diagOffset + state.diagLogs.length >= state.diagTotal) return;
+        const nextOffset = state.diagOffset + state.diagLimit;
+        fetchDiagnostics(nextOffset);
+      }
+
       btnPrevTop.addEventListener("click", goPrev);
       btnPrevBottom.addEventListener("click", goPrev);
       btnNextTop.addEventListener("click", goNext);
       btnNextBottom.addEventListener("click", goNext);
+      diagPrevBtn.addEventListener("click", goDiagPrev);
+      diagNextBtn.addEventListener("click", goDiagNext);
 
       restoreStoredToken();
       renderUsers();
       renderPager();
+      renderDiagPager();
     })();
   </script>
 </body>

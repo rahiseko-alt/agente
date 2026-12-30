@@ -12,6 +12,7 @@ tools/live-monitor/*（実ブラウザ画面）と workers/linq-api.js（実 Wor
 - FS-4: 第2段コード検査で .zebra-stripe / 解説文 / README 0誤爆 + 本物の Stripe('pk_test_123') コード確実遮断
 - FS-5: 第1段個人設定 existing_tools の Stripe/Supabase 0誤爆 + constraints_memo H-1 のクレジット消費0遮断
 - FS-6: 第1段ブロック発生時に承認済み要件ロック・探索証跡・生成済みファイルが破壊されないこと
+- FS-7: 版数不一致通知（自動リロードなし）・401認証切れ時の下書き保存＆復元・自動構築中503(AI_RATE_LIMITED)の1回自動リトライ完走
 """
 
 import json
@@ -51,9 +52,12 @@ const d1 = {
         bound = params;
         return this;
       },
-      async run() {
+      _execSync() {
         const r = db.prepare(sql).run(...bound);
         return { success: true, changes: r.changes, meta: { changes: r.changes } };
+      },
+      async run() {
+        return this._execSync();
       },
       async first() {
         const r = db.prepare(sql).get(...bound);
@@ -63,6 +67,24 @@ const d1 = {
         return { results: db.prepare(sql).all(...bound) };
       },
     };
+  },
+  async batch(stmts) {
+    const results = [];
+    db.exec("BEGIN");
+    try {
+      for (const st of stmts || []) {
+        if (st && typeof st._execSync === "function") {
+          results.push(st._execSync());
+        } else if (st && typeof st.run === "function") {
+          results.push(await st.run());
+        }
+      }
+      db.exec("COMMIT");
+      return results;
+    } catch (err) {
+      try { db.exec("ROLLBACK"); } catch (_) {}
+      throw err;
+    }
   },
 };
 
@@ -76,6 +98,9 @@ const env = {
 
 let authMode = "ok"; // ok | jwt401 | redirect302
 let chatAuthFailOnce = false;
+let chat401Once = false;
+let chat503Once = false;
+let appVersionOverride = "";
 let scenarioMode = "devmap_full"; // devmap_full | benign_keywords | real_stripe_code
 let upstreamCalls = 0;
 
@@ -180,12 +205,16 @@ const server = http.createServer(async (req, res) => {
     authMode = urlObj.searchParams.get("auth") || "ok";
     scenarioMode = urlObj.searchParams.get("scenario") || "devmap_full";
     chatAuthFailOnce = urlObj.searchParams.get("chat_auth_fail_once") === "1";
+    chat401Once = urlObj.searchParams.get("chat_401_once") === "1";
+    chat503Once = urlObj.searchParams.get("chat_503_once") === "1";
+    appVersionOverride = urlObj.searchParams.get("app_version") || "";
     upstreamCalls = 0;
     db.prepare("DELETE FROM user_quotas").run();
     db.prepare("DELETE FROM quota_reservations").run();
     db.prepare("DELETE FROM usage_events").run();
     db.prepare("DELETE FROM user_profiles").run();
     db.prepare("DELETE FROM chat_logs").run();
+    db.prepare("DELETE FROM diagnostic_logs").run();
     const existingTools = urlObj.searchParams.get("existing_tools") || "";
     const constraintsMemo = urlObj.searchParams.get("constraints_memo") || "";
     if (existingTools || constraintsMemo) {
@@ -203,8 +232,17 @@ const server = http.createServer(async (req, res) => {
     if (urlObj.searchParams.has("chat_auth_fail_once")) {
       chatAuthFailOnce = urlObj.searchParams.get("chat_auth_fail_once") === "1";
     }
+    if (urlObj.searchParams.has("chat_401_once")) {
+      chat401Once = urlObj.searchParams.get("chat_401_once") === "1";
+    }
+    if (urlObj.searchParams.has("chat_503_once")) {
+      chat503Once = urlObj.searchParams.get("chat_503_once") === "1";
+    }
+    if (urlObj.searchParams.has("app_version")) {
+      appVersionOverride = urlObj.searchParams.get("app_version") || "";
+    }
     res.writeHead(200, { "Content-Type": "application/json" });
-    res.end(JSON.stringify({ authMode, scenarioMode, chatAuthFailOnce }));
+    res.end(JSON.stringify({ authMode, scenarioMode, chatAuthFailOnce, chat401Once, chat503Once, appVersionOverride }));
     return;
   }
   if (urlObj.pathname === "/__test/state") {
@@ -236,6 +274,25 @@ const server = http.createServer(async (req, res) => {
         return;
       }
     }
+    if (urlObj.pathname === "/api/chat" && chat401Once) {
+      chat401Once = false;
+      res.writeHead(401, { "Content-Type": "application/json" });
+      res.end(JSON.stringify({ error: "AUTH_REQUIRED" }));
+      return;
+    }
+    if (urlObj.pathname === "/api/chat" && chat503Once) {
+      let parsedBody = {};
+      try {
+        parsedBody = JSON.parse(bodyText || "{}");
+      } catch {}
+      const reqText = String(parsedBody.text || "");
+      if (reqText.includes("app.js") && reqText.includes("のみを作成")) {
+        chat503Once = false;
+        res.writeHead(503, { "Content-Type": "application/json" });
+        res.end(JSON.stringify({ error: "AI_RATE_LIMITED", requestId: "req-retry-test" }));
+        return;
+      }
+    }
     if (urlObj.pathname === "/api/chat" && chatAuthFailOnce) {
       let parsedBody = {};
       try {
@@ -260,6 +317,15 @@ const server = http.createServer(async (req, res) => {
     webResp.headers.forEach((v, k) => {
       outHeaders[k] = v;
     });
+    if (urlObj.pathname === "/api/me" && appVersionOverride && webResp.status === 200) {
+      const meObj = await webResp.json();
+      meObj.appVersion = appVersionOverride;
+      outHeaders["x-linq-app-version"] = appVersionOverride;
+      delete outHeaders["content-length"];
+      res.writeHead(200, outHeaders);
+      res.end(JSON.stringify(meObj));
+      return;
+    }
     res.writeHead(webResp.status, outHeaders);
     res.end(Buffer.from(await webResp.arrayBuffer()));
     return;
@@ -533,10 +599,66 @@ def main():
             ctx6.close()
             print("PASS [FS-6]: Stage 1 block preserves requirements lock, exploration evidence, and saved files")
 
+            # ------------------------------------------------------------------
+            # FS-7: Version mismatch notice (no auto-reload), 401 draft save/restore, 1x 503 AI_RATE_LIMITED retry
+            # ------------------------------------------------------------------
+            api_get(f"{base_url}__test/reset?auth=ok&scenario=devmap_full&app_version=2099-01-01.future&chat_401_once=1")
+            ctx7 = browser.new_context(viewport={"width": 1280, "height": 800})
+            page7 = ctx7.new_page()
+            page7.on("pageerror", lambda e: page_errors.append(f"FS-7: {e}"))
+            nav_count_7 = {"count": 0}
+            page7.on("framenavigated", lambda frame: nav_count_7.__setitem__("count", nav_count_7["count"] + 1) if frame == page7.main_frame else None)
+            page7.goto(f"{base_url}?mode=customer", wait_until="load")
+            page7.evaluate("() => window.__LINQ_STUDIO__.getReadyPromise()")
+            page7.wait_for_timeout(400)
+            d7a = page7.evaluate("() => window.__LINQ_STUDIO__.getDiagnosticState()")
+            assert d7a["versionMismatch"] is True, d7a
+            assert page7.locator(".customer-reload-version-btn:not(:disabled)").count() == 1
+            assert nav_count_7["count"] == 1, f"Unexpected auto-reload: nav_count={nav_count_7['count']}"
+
+            draft_msg = "下書き保存テスト用の入力文"
+            page7.fill("#chatInput", draft_msg)
+            page7.click(".send-btn")
+            page7.wait_for_function(
+                "() => !window.__LINQ_STUDIO__.getDiagnosticState().isSending && document.querySelectorAll('.customer-relogin-btn:not(:disabled)').length === 1",
+                timeout=10000,
+            )
+            saved_draft = page7.evaluate("() => sessionStorage.getItem('linq_pending_draft_v1')")
+            assert saved_draft == draft_msg, f"Draft not saved: {saved_draft!r}"
+
+            api_get(f"{base_url}__test/config?auth=ok&app_version=")
+            page7.reload(wait_until="load")
+            page7.evaluate("() => window.__LINQ_STUDIO__.getReadyPromise()")
+            page7.wait_for_timeout(300)
+            restored_draft_val = page7.input_value("#chatInput")
+            assert restored_draft_val == draft_msg, f"Draft not restored: {restored_draft_val!r}"
+            cleared_draft = page7.evaluate("() => sessionStorage.getItem('linq_pending_draft_v1')")
+            assert cleared_draft is None, f"Draft key should be consumed: {cleared_draft!r}"
+            ctx7.close()
+
+            api_get(f"{base_url}__test/reset?auth=ok&scenario=devmap_full&chat_503_once=1")
+            ctx7b = browser.new_context(viewport={"width": 1280, "height": 800})
+            page7b = ctx7b.new_page()
+            page7b.on("pageerror", lambda e: page_errors.append(f"FS-7b: {e}"))
+            page7b.goto(f"{base_url}?mode=customer", wait_until="load")
+            page7b.evaluate("(v) => localStorage.setItem('linq_session_v2', v)", paused_snapshot_raw)
+            page7b.reload(wait_until="load")
+            page7b.evaluate("() => window.__LINQ_STUDIO__.getReadyPromise()")
+            page7b.wait_for_function("() => document.querySelectorAll('.resume-build-btn:not(:disabled)').length >= 1", timeout=10000)
+            page7b.click(".resume-build-btn:not(:disabled)")
+            page7b.wait_for_function(
+                "() => { const d = window.__LINQ_STUDIO__.getDiagnosticState(); return d.filesCount === 5 && d.reviewPassed && !d.isSending && !d.reviewRunning; }",
+                timeout=25000,
+            )
+            st7b = api_get(f"{base_url}__test/state")
+            assert st7b["resCount"] == 0, st7b
+            ctx7b.close()
+            print("PASS [FS-7]: Version mismatch notice (no auto-reload), 401 draft save/restore, and 1x 503 AI_RATE_LIMITED auto-retry")
+
             browser.close()
 
         assert not page_errors, f"Uncaught page errors: {page_errors}"
-        print("ALL 6 FULLSTACK INTEGRATION E2E TESTS PASSED (0 page errors).")
+        print("ALL 7 FULLSTACK INTEGRATION E2E TESTS PASSED (0 page errors).")
     finally:
         proc.terminate()
         try:
