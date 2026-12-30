@@ -20,4 +20,4 @@ __pycache__/
 .local/
 docs/lessons/.lessons.lock
 .lessons.lock
-
+*.py[cod]
